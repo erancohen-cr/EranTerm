@@ -322,10 +322,9 @@ function renderNavTree() {
     caretEl.onclick = e => { e.stopPropagation(); navOpenGroups[open ? 'delete' : 'add'](name); renderNavTree(); };
     const row = tintGroup(el('button', { className: 'navitem tgrp', title: `Open group ${name}`, onclick: () => openGroupInAll(name),
       oncontextmenu: e => { e.preventDefault(); navGroupMenu(name, members); } },
-      caretEl, el('span', { className: 'lbl', textContent: name }), el('span', { className: 'count lbl', textContent: members.length }),
-      muteBtn(idsOfGroup(name), `all servers in ${name}`, 'span', 'sm')), name === UNGROUPED ? '' : name);
+      caretEl, el('span', { className: 'lbl', textContent: name }), el('span', { className: 'count lbl', textContent: members.length })), name === UNGROUPED ? '' : name);
     return [row, ...(open ? members.map(s => el('button', { className: 'navitem tsrv', title: `Click: connect in the background · Double click: open and focus (${s.host})`, onclick: e => { if (e.detail < 2) openInBackground(s); }, ondblclick: () => openServer(s), oncontextmenu: e => { e.preventDefault(); navServerMenu(s); } }, // double click: open (or just switch to it) and focus
-      avMark(s.id, 'server'), el('span', { className: 'lbl', textContent: s.name }), muteBtn([s.id], s.name, 'span', 'sm'))) : [])];
+      avMark(s.id, 'server'), el('span', { className: 'lbl', textContent: s.name }))) : [])];
   }));
   paintAvail();
 }
