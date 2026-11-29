@@ -2,9 +2,11 @@
 // One SSH exec per section, nothing installed on the server, no sudo.
 // Linux/macOS: sh printing tagged lines. Windows: PowerShell printing JSON (sent -EncodedCommand, see winlogs.js).
 // Each section returns { summary: [{label, v, t}], cols: [{k, label, t}], rows: [{…}] }; t = how the UI formats a value
-// ('bytes' | 'pct' | 'dur' | 'num' | text when absent).
-const { psCommand } = require('./winlogs');
+// ('bytes' | 'pct' | 'dur' | 'num' | text when absent). Counter tiles the UI can filter by carry either all: true (the
+// total: click shows every row) or q: [[column, regex], …] (click shows the rows where every column matches).
+const { psCommand, psQuote } = require('./winlogs');
 
+const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lines = out => String(out || '').split('\n').map(l => l.replace(/\r$/, ''));
 const tagged = (out, tag) => lines(out).filter(l => l.startsWith(tag + ' ')).map(l => l.slice(tag.length + 1));
 const num = x => (x === '' || x == null || !Number.isFinite(Number(x)) ? null : Number(x));
@@ -107,7 +109,7 @@ ps -eo pid=,$u=,pcpu=,pmem=,rss=,etime=,args= | grep -v ' ps -eo pid=,'`;
 function parseProcUnix(out) {
   const rows = lines(out).map(l => l.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
     .map(([, pid, user, cpu, mem, rss, et, cmd]) => ({ pid: +pid, user, cpu: +cpu, mem: +mem, rss: +rss * 1024, age: etimeSec(et), cmd }));
-  return { summary: [{ label: 'Processes', v: rows.length, t: 'num' }], cols: PROC_COLS, rows };
+  return { summary: [{ label: 'Processes', v: rows.length, t: 'num', all: true }], cols: PROC_COLS, rows };
 }
 
 // CPU % from the perf counters (per core → divide by cores). Owners need admin (-IncludeUserName); blank without it.
@@ -124,7 +126,7 @@ $now = Get-Date
 function parseProcWin(out) {
   // pid 0 = System Idle Process: its "CPU" is idle time
   const rows = arr(psJson(out)).filter(p => p.pid !== 0).map(p => ({ pid: +p.pid, user: p.user || '', cpu: num(p.cpu), mem: num(p.mem), rss: num(p.rss), age: num(p.age), cmd: p.cmd || '' }));
-  return { summary: [{ label: 'Processes', v: rows.length, t: 'num' }], cols: PROC_COLS, rows };
+  return { summary: [{ label: 'Processes', v: rows.length, t: 'num', all: true }], cols: PROC_COLS, rows };
 }
 
 // ---------- Services ----------
@@ -153,7 +155,7 @@ function parseSvcUnix(out) {
       }
     }
     return {
-      summary: [{ label: 'Services', v: rows.length, t: 'num' }, { label: 'Running', v: count(rows, r => r.pid), t: 'num' }],
+      summary: [{ label: 'Services', v: rows.length, t: 'num', all: true }, { label: 'Running', v: count(rows, r => r.pid), t: 'num', q: [['state', '^running$']] }],
       cols: [{ k: 'name', label: 'Label' }, { k: 'state', label: 'State' }, { k: 'pid', label: 'PID', t: 'id' },
         { k: 'exit', label: 'Last exit' }, { k: 'domain', label: 'Domain' }],
       rows,
@@ -164,7 +166,7 @@ function parseSvcUnix(out) {
     const st = { '+': 'running', '-': 'stopped', '?': 'unknown' };
     const rows = sv.map(l => l.match(/^\s*\[\s*([+?-])\s*\]\s+(.+)$/)).filter(Boolean).map(m => ({ name: m[2].trim(), state: st[m[1]] }));
     return {
-      summary: [{ label: 'Services', v: rows.length, t: 'num' }, { label: 'Running', v: count(rows, r => r.state === 'running'), t: 'num' }],
+      summary: [{ label: 'Services', v: rows.length, t: 'num', all: true }, { label: 'Running', v: count(rows, r => r.state === 'running'), t: 'num', q: [['state', '^running$']] }],
       cols: [{ k: 'name', label: 'Name' }, { k: 'state', label: 'State' }],
       rows,
     };
@@ -183,8 +185,8 @@ function parseSvcUnix(out) {
     if (!seen.has(unit) && !unit.includes('@.')) rows.push({ name: unit.replace(/\.service$/, ''), desc: '', state: 'dead', startup: st }); // templates skipped
   }
   return {
-    summary: [{ label: 'Services', v: rows.length, t: 'num' }, { label: 'Running', v: count(rows, r => r.state === 'running'), t: 'num' },
-      { label: 'Failed', v: count(rows, r => r.state === 'failed'), t: 'num' }],
+    summary: [{ label: 'Services', v: rows.length, t: 'num', all: true }, { label: 'Running', v: count(rows, r => r.state === 'running'), t: 'num', q: [['state', '^running$']] },
+      { label: 'Failed', v: count(rows, r => r.state === 'failed'), t: 'num', q: [['state', '^failed$']] }],
     cols: [{ k: 'name', label: 'Name' }, { k: 'desc', label: 'Description' }, { k: 'state', label: 'State' }, { k: 'startup', label: 'Startup' }],
     rows,
   };
@@ -197,8 +199,8 @@ const SVC_WIN = `@(Get-CimInstance Win32_Service | ForEach-Object {
 function parseSvcWin(out) {
   const rows = arr(psJson(out)).map(s => ({ name: s.name, desc: s.desc || '', state: s.state || '', startup: s.startup || '', account: s.account || '', pid: s.pid || null }));
   return {
-    summary: [{ label: 'Services', v: rows.length, t: 'num' }, { label: 'Running', v: count(rows, r => r.state === 'Running'), t: 'num' },
-      { label: 'Auto but stopped', v: count(rows, r => /^Auto/.test(r.startup) && r.state === 'Stopped'), t: 'num' }],
+    summary: [{ label: 'Services', v: rows.length, t: 'num', all: true }, { label: 'Running', v: count(rows, r => r.state === 'Running'), t: 'num', q: [['state', '^Running$']] },
+      { label: 'Auto but stopped', v: count(rows, r => /^Auto/.test(r.startup) && r.state === 'Stopped'), t: 'num', q: [['startup', '^Auto'], ['state', '^Stopped$']] }],
     cols: [{ k: 'name', label: 'Name' }, { k: 'desc', label: 'Display name' }, { k: 'state', label: 'State' }, { k: 'startup', label: 'Startup' },
       { k: 'account', label: 'Account' }, { k: 'pid', label: 'PID', t: 'id' }],
     rows,
@@ -210,8 +212,9 @@ const START_COLS = [
   { k: 'name', label: 'Name' }, { k: 'type', label: 'Type' }, { k: 'when', label: 'Starts' },
   { k: 'cmd', label: 'Command' }, { k: 'loc', label: 'Location' }, { k: 'user', label: 'User' },
 ];
-const startSummary = rows => [{ label: 'Items', v: rows.length, t: 'num' },
-  { label: 'At boot', v: count(rows, r => /boot/.test(r.when)), t: 'num' }, { label: 'At login', v: count(rows, r => /login/.test(r.when)), t: 'num' }];
+const startSummary = rows => [{ label: 'Items', v: rows.length, t: 'num', all: true },
+  { label: 'At boot', v: count(rows, r => /boot/.test(r.when)), t: 'num', q: [['when', 'boot']] },
+  { label: 'At login', v: count(rows, r => /login/.test(r.when)), t: 'num', q: [['when', 'login']] }];
 // ponytail: macOS Login Items (System Settings) need a GUI session or root (sfltool), so they're not listed.
 const START_UNIX = `if [ "$(uname -s)" = Darwin ]; then
   for f in /Library/LaunchDaemons/*.plist /Library/LaunchAgents/*.plist "$HOME"/Library/LaunchAgents/*.plist; do
@@ -299,11 +302,13 @@ function parseStartWin(out) {
 }
 
 // ---------- Packages (everything the package managers know) and Apps (what was installed on top of the OS) ----------
-const bySource = (rows, what) => {
+// Total + one counter per value of `key` (most first). prefix: the counter also covers values that start with it
+// (Windows packages count "installer (this user)" and "installer, system" under "installer").
+const bySource = (rows, what, key = 'source', prefix = false) => {
   const n = {};
-  for (const r of rows) n[r.source] = (n[r.source] || 0) + 1;
-  return [{ label: what, v: rows.length, t: 'num' },
-    ...Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v, t: 'num' }))];
+  for (const r of rows) n[r[key]] = (n[r[key]] || 0) + 1;
+  return [{ label: what, v: rows.length, t: 'num', all: true },
+    ...Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: k, v, t: 'num', q: [[key, `^${esc(k)}${prefix ? '' : '$'}`]] }))];
 };
 const BREW = 'b=$(command -v brew || ls /opt/homebrew/bin/brew /usr/local/bin/brew 2>/dev/null | head -n 1)'; // ssh sessions often lack brew's PATH
 // "name-1.2.3-r0" (apk) → [name, version]
@@ -459,7 +464,7 @@ function winRows(out) {
 function parsePkgWin(out) {
   const rows = winRows(out).map(({ sys, ...r }) => ({ ...r, source: sys ? `${r.source}, system` : r.source }));
   return {
-    summary: bySource(rows.map(r => ({ source: r.source.replace(/ \(.*|, system/g, '') })), 'Packages'),
+    summary: bySource(rows.map(r => ({ source: r.source.replace(/ \(.*|, system/g, '') })), 'Packages', 'source', true),
     cols: [{ k: 'name', label: 'Name' }, { k: 'version', label: 'Version' }, { k: 'vendor', label: 'Publisher' }, { k: 'date', label: 'Installed' },
       { k: 'size', label: 'Size', t: 'bytes' }, { k: 'source', label: 'Source' }],
     rows,
@@ -474,24 +479,28 @@ function parseAppsWin(out) {
 // ---------- Devices (USB, PCI, input, disks, network cards, displays, Bluetooth …) ----------
 const DEV_COLS = [
   { k: 'name', label: 'Name' }, { k: 'type', label: 'Type' }, { k: 'vendor', label: 'Vendor' },
-  { k: 'id', label: 'ID' }, { k: 'detail', label: 'Details' }, { k: 'status', label: 'Status' },
+  { k: 'id', label: 'ID' }, { k: 'serial', label: 'Serial number' }, { k: 'detail', label: 'Details' }, { k: 'status', label: 'Status' },
 ];
-const devResult = rows => ({ summary: bySource(rows.map(r => ({ source: r.type })), 'Devices'), cols: DEV_COLS, rows });
+// "Not Provided", all zeros and the like are no serial at all
+const serialOf = x => { const t = String(x ?? '').trim(); return !t || /^(not provided|none|default string|to be filled.*|0+|n\/a|unknown)$/i.test(t) ? '' : t; };
+const devResult = rows => ({ summary: bySource(rows, 'Devices', 'type'), cols: DEV_COLS, rows });
 // Linux: sysfs for USB and network (always there; lsusb often isn't), lspci names when installed, input devices
 // from /proc, physical disks from lsblk. macOS: system_profiler JSON (after a SPJSON line).
 const DEV_UNIX = `if [ "$(uname -s)" = Darwin ]; then
   echo SPJSON
-  system_profiler SPUSBHostDataType SPUSBDataType SPThunderboltDataType SPBluetoothDataType SPCameraDataType SPDisplaysDataType SPNVMeDataType SPSPIDataType SPAudioDataType -json -detailLevel mini 2>/dev/null
+  system_profiler SPHardwareDataType SPUSBHostDataType SPUSBDataType SPThunderboltDataType SPBluetoothDataType SPCameraDataType SPDisplaysDataType SPNVMeDataType SPSPIDataType SPAudioDataType -json -detailLevel basic 2>/dev/null
 else
   for d in /sys/bus/usb/devices/*; do
     [ -f "$d/idVendor" ] || continue
-    printf 'USB %s:%s\\t%s\\t%s\\t%s\\t%s\\n' "$(cat "$d/idVendor")" "$(cat "$d/idProduct")" "$(cat "$d/manufacturer" 2>/dev/null)" "$(cat "$d/product" 2>/dev/null)" "$(cat "$d/bDeviceClass" 2>/dev/null)" "$(cat "$d/speed" 2>/dev/null)"
+    printf 'USB %s:%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$(cat "$d/idVendor")" "$(cat "$d/idProduct")" "$(cat "$d/manufacturer" 2>/dev/null)" "$(cat "$d/product" 2>/dev/null)" "$(cat "$d/bDeviceClass" 2>/dev/null)" "$(cat "$d/speed" 2>/dev/null)" "$(cat "$d/serial" 2>/dev/null)"
   done
   if command -v lspci >/dev/null 2>&1; then lspci -mm 2>/dev/null | sed 's/^/PCI /'
   else for d in /sys/bus/pci/devices/*; do [ -f "$d/class" ] && printf 'PCX %s\\t%s\\t%s\\t%s\\n' "\${d##*/}" "$(cat "$d/vendor")" "$(cat "$d/device")" "$(cat "$d/class")"; done
   fi
   sed 's/^/IN /' /proc/bus/input/devices 2>/dev/null
-  lsblk -dbP -o NAME,SIZE,TYPE,MODEL,TRAN,VENDOR 2>/dev/null | sed 's/^/BLK /'
+  lsblk -dbP -o NAME,SIZE,TYPE,MODEL,TRAN,VENDOR,SERIAL 2>/dev/null | sed 's/^/BLK /'
+  # the machine itself; product_serial is readable by root only, so it is often blank
+  d=/sys/class/dmi/id; [ -r $d/product_name ] && printf 'SYS %s\\t%s\\t%s\\n' "$(cat $d/sys_vendor 2>/dev/null)" "$(cat $d/product_name 2>/dev/null)" "$(cat $d/product_serial 2>/dev/null)"
   for n in /sys/class/net/*; do
     [ -e "$n/device" ] || continue
     printf 'NET %s\\t%s\\t%s\\t%s\\n' "\${n##*/}" "$(cat "$n/address" 2>/dev/null)" "$(cat "$n/operstate" 2>/dev/null)" "$(basename "$(readlink -f "$n/device/driver")" 2>/dev/null)"
@@ -503,7 +512,7 @@ const USB_SPEED = { 1.5: '1.5 Mb/s', 12: '12 Mb/s', 480: '480 Mb/s', 5000: '5 Gb
 
 function parseDevLinux(out) {
   const rows = [];
-  const add = (name, type, x = {}) => rows.push({ name: name || '', type, vendor: x.vendor || '', id: x.id || '', detail: x.detail || '', status: x.status || '' });
+  const add = (name, type, x = {}) => rows.push({ name: name || '', type, vendor: x.vendor || '', id: x.id || '', serial: serialOf(x.serial), detail: x.detail || '', status: x.status || '' });
   let inp = null;
   const flushIn = () => {
     if (inp?.name) {
@@ -526,8 +535,8 @@ function parseDevLinux(out) {
     }
     flushIn();
     if (tag === 'USB') {
-      const [id, vendor, product, cls, speed] = v.split('\t');
-      add(product || 'USB device', cls === '09' ? 'USB hub' : 'USB', { vendor, id, detail: USB_SPEED[speed] || (speed ? `${speed} Mb/s` : '') });
+      const [id, vendor, product, cls, speed, serial] = v.split('\t');
+      add(product || 'USB device', cls === '09' ? 'USB hub' : 'USB', { vendor, id, serial, detail: USB_SPEED[speed] || (speed ? `${speed} Mb/s` : '') });
     } else if (tag === 'PCI') { // lspci -mm: 00:02.0 "VGA compatible controller" "Intel Corporation" "HD Graphics 620" -r02 "Lenovo" "ThinkPad"
       const slot = v.split(' ')[0], q = [...v.matchAll(/"([^"]*)"/g)].map(m => m[1]);
       add(q[2], 'PCI', { vendor: q[1], id: slot, detail: q[0] });
@@ -537,8 +546,11 @@ function parseDevLinux(out) {
     } else if (tag === 'BLK') { // NAME="sda" SIZE="1234" TYPE="disk" MODEL="…" TRAN="sata" VENDOR="…"
       const f = Object.fromEntries([...v.matchAll(/(\w+)="([^"]*)"/g)].map(m => [m[1], m[2].trim()]));
       if (f.TYPE === 'disk' || f.TYPE === 'rom') {
-        add(f.MODEL || f.NAME, f.TYPE === 'rom' ? 'CD/DVD' : 'Disk', { vendor: f.VENDOR, id: `/dev/${f.NAME}`, detail: [num(f.SIZE) ? `${(num(f.SIZE) / 1e9).toFixed(1)} GB` : '', f.TRAN].filter(Boolean).join(' · ') });
+        add(f.MODEL || f.NAME, f.TYPE === 'rom' ? 'CD/DVD' : 'Disk', { vendor: f.VENDOR, id: `/dev/${f.NAME}`, serial: f.SERIAL, detail: [num(f.SIZE) ? `${(num(f.SIZE) / 1e9).toFixed(1)} GB` : '', f.TRAN].filter(Boolean).join(' · ') });
       }
+    } else if (tag === 'SYS') {
+      const [vendor, model, serial] = v.split('\t');
+      add(model, 'Computer', { vendor, serial });
     } else if (tag === 'NET') {
       const [name, mac, state, driver] = v.split('\t');
       add(name, 'Network card', { id: mac, detail: driver ? `driver ${driver}` : '', status: state });
@@ -551,12 +563,13 @@ function parseDevLinux(out) {
 // system_profiler -json: { SPUSBHostDataType: [...], … }; each type nests devices under _items.
 function parseDevMac(json) {
   const rows = [];
-  const add = (name, type, x = {}) => rows.push({ name: name || '', type, vendor: x.vendor || '', id: x.id || '', detail: x.detail || '', status: x.status || '' });
+  const add = (name, type, x = {}) => rows.push({ name: name || '', type, vendor: x.vendor || '', id: x.id || '', serial: serialOf(x.serial), detail: x.detail || '', status: x.status || '' });
+  for (const h of json.SPHardwareDataType || []) add(h.machine_name || h._name, 'Computer', { vendor: 'Apple', id: h.machine_model, serial: h.serial_number, detail: h.chip_type || h.cpu_type || '' });
   const walk = (items, f, depth = 0) => { for (const it of items || []) { f(it, depth); walk(it._items, f, depth + 1); } };
   const usb = (it, depth) => { // depth 0 = the bus / controller itself
     if (!depth) return;
     const vid = it.USBDeviceKeyVendorID || it.vendor_id || '', pid = it.USBDeviceKeyProductID || it.product_id || '';
-    add(it._name, /\bhub\b/i.test(it._name || '') ? 'USB hub' : 'USB', { vendor: it.USBDeviceKeyVendorName || it.manufacturer || '', id: vid && pid ? `${vid}:${pid}` : vid, detail: it.USBDeviceKeyLinkSpeed || it.device_speed || '' });
+    add(it._name, /\bhub\b/i.test(it._name || '') ? 'USB hub' : 'USB', { vendor: it.USBDeviceKeyVendorName || it.manufacturer || '', id: vid && pid ? `${vid}:${pid}` : vid, serial: it.USBDeviceKeySerialNumber || it.serial_num, detail: it.USBDeviceKeyLinkSpeed || it.device_speed || '' });
   };
   walk(json.SPUSBHostDataType, usb);
   walk(json.SPUSBDataType, usb);
@@ -571,10 +584,10 @@ function parseDevMac(json) {
   walk(json.SPCameraDataType, it => add(it._name, 'Camera', { id: it['spcamera_model-id'] }));
   for (const g of json.SPDisplaysDataType || []) {
     add(g._name, 'GPU', { vendor: (g.spdisplays_vendor || '').replace(/^sppci_vendor_/, ''), detail: g.sppci_cores ? `${g.sppci_cores} cores` : '' });
-    for (const d of g.spdisplays_ndrvs || []) add(d._name, 'Display', { detail: d._spdisplays_resolution || d._spdisplays_pixels || '', status: d.spdisplays_main === 'spdisplays_yes' ? 'main' : '' });
+    for (const d of g.spdisplays_ndrvs || []) add(d._name, 'Display', { serial: d['_spdisplays_display-serial-number'], detail: d._spdisplays_resolution || d._spdisplays_pixels || '', status: d.spdisplays_main === 'spdisplays_yes' ? 'main' : '' });
   }
-  walk(json.SPNVMeDataType, (it, depth) => { if (depth) add(it._name, 'Disk', { id: it.bsd_name ? `/dev/${it.bsd_name}` : '', detail: [it.size, 'NVMe'].filter(Boolean).join(' · '), status: it.smart_status }); });
-  walk(json.SPSPIDataType, it => add(it._name, /keyboard/i.test(it._name) ? 'Keyboard' : 'Input', { vendor: it.f_manufacturer, id: it.a_product_id }));
+  walk(json.SPNVMeDataType, (it, depth) => { if (depth) add(it._name, 'Disk', { id: it.bsd_name ? `/dev/${it.bsd_name}` : '', serial: it.device_serial, detail: [it.size, 'NVMe'].filter(Boolean).join(' · '), status: it.smart_status }); });
+  walk(json.SPSPIDataType, it => add(it._name, /keyboard/i.test(it._name) ? 'Keyboard' : 'Input', { vendor: it.f_manufacturer, id: it.a_product_id, serial: it.d_serial_num }));
   walk(json.SPAudioDataType, (it, depth) => { if (depth) add(it._name, 'Audio', { vendor: it.coreaudio_device_manufacturer, detail: (it.coreaudio_device_transport || '').replace(/^coreaudio_device_type_/, '') }); });
   return devResult(rows);
 }
@@ -594,13 +607,48 @@ const WIN_DEV_TYPE = {
   Net: 'Network card', DiskDrive: 'Disk', CDROM: 'CD/DVD', HDC: 'Storage controller', SCSIAdapter: 'Storage controller',
   HIDClass: 'Input', Mouse: 'Mouse / pointer', Keyboard: 'Keyboard', USB: 'USB', Display: 'GPU', Monitor: 'Display',
   Image: 'Camera', Camera: 'Camera', MEDIA: 'Audio', AudioEndpoint: 'Audio', Bluetooth: 'Bluetooth', WPD: 'Portable device',
-  Printer: 'Printer', Battery: 'Battery', SmartCardReader: 'Smart card reader', Biometric: 'Biometric',
+  Printer: 'Printer', Battery: 'Battery', SmartCardReader: 'Smart card reader', Biometric: 'Biometric', ThisComputer: 'Computer',
 };
-const DEV_WIN = `@(Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -and $_.Present -ne $false } | ForEach-Object {
-  [pscustomobject]@{ name = $_.Name; type = $_.PNPClass; vendor = $_.Manufacturer; id = $_.DeviceID; status = $_.Status } }) | ConvertTo-Json -Compress`;
+// USB\VID_046D&PID_C534\5&2A1B… is a made-up instance id ("&" inside); USB\VID_0781&PID_5581\4C530001… is a serial.
+const usbSerial = id => { const m = String(id).match(/^USB\\VID_\w+&PID_\w+\\([^\\&]+)$/i); return m ? m[1] : ''; };
+// Serials: disks from Win32_DiskDrive (matched on the PnP id), USB from the instance id when it is a real serial,
+// and the machine's own from the BIOS.
+const DEV_WIN = `$ser = @{}; Get-CimInstance Win32_DiskDrive | ForEach-Object { $ser[$_.PNPDeviceID] = "$($_.SerialNumber)".Trim() }
+$rows = @(Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -and $_.Present -ne $false } | ForEach-Object {
+  [pscustomobject]@{ name = $_.Name; type = $_.PNPClass; vendor = $_.Manufacturer; id = $_.DeviceID; status = $_.Status; serial = $ser[$_.DeviceID] } })
+$cs = Get-CimInstance Win32_ComputerSystem
+$rows += [pscustomobject]@{ name = $cs.Model; type = 'ThisComputer'; vendor = $cs.Manufacturer; id = ''; status = ''; serial = (Get-CimInstance Win32_BIOS).SerialNumber }
+ConvertTo-Json -InputObject $rows -Compress`;
 function parseDevWin(out) {
   return devResult(arr(psJson(out)).filter(d => !WIN_DEV_HIDE.test(d.type || ''))
-    .map(d => ({ name: (d.name || '').trim(), type: WIN_DEV_TYPE[d.type] || d.type || '', vendor: d.vendor || '', id: d.id || '', detail: d.type || '', status: d.status || '' })));
+    .map(d => ({ name: (d.name || '').trim(), type: WIN_DEV_TYPE[d.type] || d.type || '', vendor: d.vendor || '', id: d.id || '',
+      serial: serialOf(d.serial || usbSerial(d.id)), detail: d.type === 'ThisComputer' ? '' : d.type || '', status: d.status || '' })));
+}
+
+// ---------- actions ----------
+const SVC_ACTIONS = ['start', 'stop', 'restart'];
+// Start / stop / restart one service. os: 'linux' | 'macos' | 'windows'; domain (macOS): 'system' | 'user'.
+// Names come from the server's own list but are still checked: nothing outside [\w@.:+-] (and spaces on Windows).
+function svcCmd(os, name, action, domain) {
+  if (!SVC_ACTIONS.includes(action)) throw new Error(`Unknown service action: ${action}`);
+  const n = String(name || '');
+  if (!(os === 'windows' ? /^[\w@.:+\- ]{1,256}$/ : /^[\w@.:+-]{1,256}$/).test(n)) throw new Error(`Invalid service name: ${n}`);
+  if (os === 'windows') {
+    const verb = { start: 'Start-Service', stop: 'Stop-Service', restart: 'Restart-Service' }[action];
+    return psCommand(`${verb} -Name ${psQuote(n)}${action === 'start' ? '' : ' -Force'} -ErrorAction Stop`);
+  }
+  if (os === 'macos') { // launchd: kickstart starts it (-k: kill first = restart); SIGTERM stops it (KeepAlive jobs come back)
+    const target = domain === 'user' ? `gui/$(id -u)/${n}` : `system/${n}`;
+    return action === 'stop' ? `launchctl kill SIGTERM ${target}` : `launchctl kickstart${action === 'restart' ? ' -k' : ''} ${target}`;
+  }
+  const unit = /\.[a-z]+$/.test(n) ? n : `${n}.service`;
+  return `if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl ${action} ${unit}; else service ${n} ${action}; fi`;
+}
+// Kill one process on Windows (Unix uses maint.js killCmd). Same PID rule: plain integer, never 0 / 4 (System).
+function winKillCmd(pid, force) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 4) throw new Error(`Refusing to kill PID ${pid}`);
+  return psCommand(`Stop-Process -Id ${n}${force ? ' -Force' : ''} -ErrorAction Stop`);
 }
 
 const SECTIONS = {
@@ -621,4 +669,4 @@ function section(name) {
 const invCmd = (name, win) => (win ? psCommand('[Console]::OutputEncoding = [Text.Encoding]::UTF8\n' + section(name).win) : section(name).unix);
 const parseInv = (name, win, out) => (win ? section(name).parseWin : section(name).parseUnix)(out);
 
-module.exports = { invCmd, parseInv, SECTIONS: Object.keys(SECTIONS), etimeSec, CAP_UNIX, PROC_UNIX, SVC_UNIX, START_UNIX, PKG_UNIX, APPS_UNIX, DEV_UNIX };
+module.exports = { invCmd, parseInv, svcCmd, winKillCmd, SECTIONS: Object.keys(SECTIONS), etimeSec, CAP_UNIX, PROC_UNIX, SVC_UNIX, START_UNIX, PKG_UNIX, APPS_UNIX, DEV_UNIX };

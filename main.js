@@ -12,7 +12,7 @@ const util = require('node:util');
 const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd } = require('./maint');
 const winlogs = require('./winlogs');
-const { invCmd, parseInv } = require('./inventory');
+const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -894,6 +894,15 @@ ipcMain.handle('inv:get', async (_e, connId, section) => {
   return parseInv(section, win, await exec(getConn(connId).conn, invCmd(section, win), true));
 });
 
+// Start / stop / restart a service from Inventory. Linux and macOS system services need root (sudoExec);
+// macOS user agents run as the login user. Windows: the SSH login must be an administrator.
+ipcMain.handle('inv:service', async (_e, connId, name, action, domain) => {
+  const os = await connOs(connId);
+  const cmd = svcCmd(os === 'windows' || os === 'macos' ? os : 'linux', name, action, domain);
+  if (os === 'windows' || (os === 'macos' && domain === 'user')) return exec(getConn(connId).conn, cmd, true);
+  return sudoExec(connId, cmd);
+});
+
 // ---------- maintenance actions (need root) ----------
 // Runs cmd with stdin input; rejects on non-zero exit.
 const execInput = (conn, cmd, input) => new Promise((resolve, reject) => {
@@ -915,7 +924,7 @@ async function sudoExec(connId, cmd) {
   try {
     return await exec(c.conn, `sudo -n ${script}`, true);
   } catch (err) {
-    if (!/password is required|a terminal is required|askpass/i.test(err.message)) throw err;
+    if (!/password is required|a terminal is required|askpass|interactive authentication is required/i.test(err.message)) throw err; // last one: sudo-rs (Ubuntu 25.10+)
     const s = withCreds(servers().find(x => x.id === c.serverId));
     if (!s?.passwordEnc) {
       throw new Error('This needs root. Allow passwordless sudo for this user, or save the user\'s password on the server so EranTerm can enter it.');
@@ -926,6 +935,7 @@ async function sudoExec(connId, cmd) {
 }
 
 ipcMain.handle('ssh:kill', async (_e, connId, pid, force) => {
+  if (await isWin(connId)) return exec(getConn(connId).conn, winKillCmd(pid, force), true); // other users' processes need an admin login
   const cmd = killCmd(pid, force); // validates the PID
   try { await exec(getConn(connId).conn, cmd, true); } // own processes: no sudo needed
   catch (err) {

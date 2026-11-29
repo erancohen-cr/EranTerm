@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('api', {
     os: connId => ipcRenderer.invoke('ssh:os', connId),
     kill: (connId, pid, force) => ipcRenderer.invoke('ssh:kill', connId, pid, force),
     inventory: (connId, section) => ipcRenderer.invoke('inv:get', connId, section),
+    service: (connId, name, action, domain) => ipcRenderer.invoke('inv:service', connId, name, action, domain),
     onData: on('ssh:data'),
     onClosed: on('ssh:closed'),
     onConnClosed: on('ssh:connClosed'),

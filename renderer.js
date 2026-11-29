@@ -3163,7 +3163,9 @@ async function openServer(s) {
     ['devices', 'Devices', 'type', 1, { cat: 'HARDWARE', cls: 'g-dev', peek: sumPeek, icon: 'M4 6h16v10H4z M8 20h8 M12 16v4 M7 9h2 M7 12h4' }],
   ];
   // busy: sections loading now. open: the expanded card (cards view).
-  const inv = { tab: 'capacity', data: {}, at: {}, sort: {}, busy: new Set(), view: invView(), open: null };
+  // pick: per section, the label of the counter tile used as a filter (kept across refreshes).
+  const inv = { tab: 'capacity', data: {}, at: {}, sort: {}, busy: new Set(), view: invView(), open: null, pick: {} };
+  const invPicked = d => d.summary.find(x => x.q && x.label === inv.pick[inv.tab]); // gone after a refresh = no filter
   const fmtAge = x => (x == null ? '—' : x < 60 ? `${x}s` : x < 3600 ? `${Math.floor(x / 60)}m` : x < 86400
     ? `${Math.floor(x / 3600)}h ${Math.floor((x % 3600) / 60)}m` : `${Math.floor(x / 86400)}d ${Math.floor((x % 86400) / 3600)}h`);
   const invFmt = (val, t) => (val == null || val === '' ? '—' : t === 'bytes' ? fmtSize(val) : t === 'pct' ? `${val}%`
@@ -3172,7 +3174,9 @@ async function openServer(s) {
     const d = inv.data[inv.tab];
     if (!d) return [];
     const f = q('.invFilter').value.trim().toLowerCase();
-    const rows = f ? d.rows.filter(r => d.cols.some(c => String(r[c.k] ?? '').toLowerCase().includes(f))) : d.rows.slice();
+    const pick = invPicked(d)?.q.map(([k, re]) => [k, new RegExp(re, 'i')]);
+    let rows = pick ? d.rows.filter(r => pick.every(([k, re]) => re.test(String(r[k] ?? '')))) : d.rows.slice();
+    if (f) rows = rows.filter(r => d.cols.some(c => String(r[c.k] ?? '').toLowerCase().includes(f)));
     const [k, dir] = inv.sort[inv.tab] || INV_TABS.find(x => x[0] === inv.tab).slice(2);
     return rows.sort((a, b) => {
       const x = a[k], y = b[k];
@@ -3209,21 +3213,34 @@ async function openServer(s) {
     const busy = inv.busy.has(inv.tab);
     q('.invTime').textContent = busy ? 'loading…' : inv.at[inv.tab] ? 'loaded ' + new Date(inv.at[inv.tab]).toLocaleTimeString() : '';
     q('.invReload').disabled = busy;
-    iq('.invsum').replaceChildren(...(d?.summary || []).map(x => el('div', {}, el('small', { textContent: x.label }),
-      el('b', { className: x.t ? 'mono' : '', textContent: invFmt(x.v, x.t), title: String(x.v ?? '') }))));
+    // Counter tiles with a filter (x.q) or the total (x.all) are buttons: a counter shows only its rows, the total
+    // (or the active counter again) shows them all.
+    const picked = d && invPicked(d);
+    iq('.invsum').replaceChildren(...(d?.summary || []).map(x => {
+      const on = x.q ? picked === x : !!x.all && !picked;
+      const tile = el(x.q || x.all ? 'button' : 'div', { className: (x.q || x.all ? 'pick' : '') + (on ? ' on' : ''),
+        title: x.q ? (on ? 'Click to show all rows' : `Show only: ${x.label}`) : x.all ? 'Show all rows' : String(x.v ?? '') },
+      el('small', { textContent: x.label }), el('b', { className: x.t ? 'mono' : '', textContent: invFmt(x.v, x.t) }));
+      if (x.q || x.all) {
+        tile.type = 'button';
+        tile.onclick = e => { e.stopPropagation(); inv.pick[inv.tab] = x.q && !on ? x.label : null; paintInv(); };
+      }
+      return tile;
+    }));
     if (!d) {
       iq('.invmsg').textContent = busy ? 'Loading… (on Windows the first load can take up to a minute)' : '';
       iq('.invtable thead').replaceChildren(); iq('.invtable tbody').replaceChildren(); return;
     }
     const [sk, sdir] = inv.sort[inv.tab] || INV_TABS.find(x => x[0] === inv.tab).slice(2);
+    const act = INV_ACTIONS[inv.tab]; // per-row buttons (Services, Processes)
     iq('.invtable thead').replaceChildren(el('tr', {}, ...d.cols.map(c => el('th', {
       className: (c.t ? 'r ' : '') + (c.k === sk ? 'on' : ''), textContent: c.label + (c.k === sk ? (sdir > 0 ? ' ▲' : ' ▼') : ''),
       title: 'Sort by ' + c.label,
       onclick: () => { inv.sort[inv.tab] = [c.k, c.k === sk ? -sdir : c.t ? -1 : 1]; paintInv(); },
-    }))));
+    })), act ? el('th', { className: 'r invact' }) : null));
     const rows = invRows();
     iq('.invmsg').textContent = !d.rows.length ? 'Nothing found on this server.'
-      : rows.length < d.rows.length ? `${rows.length} of ${d.rows.length} rows match the filter.` : '';
+      : rows.length < d.rows.length ? `${rows.length} of ${d.rows.length} rows shown${picked ? ` (${picked.label}${q('.invFilter').value.trim() ? ' + text filter' : ''})` : ''}.` : '';
     iq('.invtable tbody').replaceChildren(...rows.map(r => el('tr', {}, ...d.cols.map(c => {
       const txt = invFmt(r[c.k], c.t);
       if (c.k === 'pct' && r.pct != null) { // usage bar for disks
@@ -3232,8 +3249,51 @@ async function openServer(s) {
         return el('td', { className: 'r' }, bar, txt);
       }
       return el('td', { className: c.t ? 'r mono' : c.k === 'cmd' ? 'wide mono' : INV_WIDE.has(c.k) ? 'wide' : '', textContent: txt, title: c.t ? '' : String(r[c.k] ?? '') });
-    }))));
+    }), act ? el('td', { className: 'r actions invact' }, ...act(r)) : null)));
   }
+  // ---- row actions: start / stop / restart a service, end a process (each asks first, then reloads its section) ----
+  const SVC_VERB = { start: ['▶', 'Start'], stop: ['■', 'Stop'], restart: ['⟳', 'Restart'] };
+  async function serviceAction(r, action) {
+    const [, verb] = SVC_VERB[action];
+    const okd = await ask({
+      title: `${verb} service ${r.name}?`, ok: verb, danger: action !== 'start',
+      body: [
+        r.desc ? el('p', { textContent: r.desc }) : null,
+        el('p', { className: 'hint', textContent: action === 'stop' ? 'Anything that depends on it stops working until it is started again. '
+          + 'On Linux and for macOS system services this uses sudo; on Windows the login must be an administrator.'
+          : 'On Linux and for macOS system services this uses sudo; on Windows the login must be an administrator.' }),
+      ].filter(Boolean),
+    });
+    if (!okd) return;
+    try {
+      await api.ssh.service(v.connId, r.name, action, r.domain);
+      toast(`${verb}: ${r.name}`);
+    } catch (err) { toast(`${verb} ${r.name}: ${cleanErr(err)}`, true); }
+    setTimeout(() => loadInv('services'), 1000); // let it settle before reading its state
+  }
+  async function invKill(r) {
+    const force = el('input', { type: 'checkbox' });
+    const okd = await ask({
+      title: `End process ${r.pid}?`, ok: 'End process', danger: true,
+      body: [
+        el('p', { className: 'mono actcmd', textContent: r.cmd }),
+        el('p', { className: 'hint', textContent: `User ${r.user || '—'} · CPU ${r.cpu ?? '—'}% · Memory ${r.mem ?? '—'}%. Asks it to exit cleanly first; `
+          + 'other users\' processes need sudo (Linux / macOS) or an administrator login (Windows).' }),
+        el('label', { className: 'row' }, force, ' Force kill — stops it immediately, no clean-up'),
+      ],
+    });
+    if (!okd) return;
+    try {
+      await api.ssh.kill(v.connId, r.pid, force.checked);
+      toast(`Ended ${r.pid} (${String(r.cmd).split(/\s/)[0].split(/[\\/]/).pop()})`);
+    } catch (err) { toast(`End ${r.pid}: ${cleanErr(err)}`, true); }
+    setTimeout(() => loadInv('processes'), 800);
+  }
+  const INV_ACTIONS = {
+    services: r => (/^running$/i.test(r.state) ? ['stop', 'restart'] : ['start'])
+      .map(a => iconBtn(SVC_VERB[a][0], `${SVC_VERB[a][1]} ${r.name}`, e => { e?.stopPropagation?.(); serviceAction(r, a); }, 'icon' + (a === 'start' ? '' : ' danger'))),
+    processes: r => (r.pid > 4 ? [iconBtn('🗑', `End process ${r.pid}`, e => { e?.stopPropagation?.(); invKill(r); }, 'icon danger')] : []),
+  };
   async function loadInv(tab = inv.tab) {
     if (!v.connId || inv.busy.has(tab)) return;
     inv.busy.add(tab); paintInv();
