@@ -400,6 +400,40 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 /* ---------- metrics tab (System Resources) ---------- */
 .panel.stats { overflow: auto; }
 .stwrap { flex: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* ---------- inventory tab ---------- */
+.panel.inv { overflow: auto; }
+.invFilter { width: 220px; }
+.invtabs { margin-bottom: 0; }
+.invtabs[hidden], .invcards[hidden], .invbody[hidden] { display: none; }
+.invview { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.invview button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 6px 10px; }
+.invview button + button { border-left: 1px solid var(--line); }
+.invview button.on { background: var(--accent-dim); color: var(--accent); font-weight: 600; }
+.invbody { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.invcard { cursor: pointer; }
+.invcard:hover { border-color: var(--accent); }
+.invcard.open { grid-column: 1 / -1; cursor: default; gap: 14px; min-width: 0; overflow-x: auto; }
+.invcard.open .ghead { cursor: pointer; }
+.invchev { font-size: 14px; }
+.invpeek { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 6px; }
+.invpeek > div { display: flex; flex-direction: column; min-width: 0; }
+.invpeek b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.invpeek small { color: var(--muted); font-size: 11px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invcard.open .invpeek { display: none; }
+.invsum { display: flex; flex-wrap: wrap; gap: 10px; }
+.invsum:empty, .invmsg:empty { display: none; }
+.invsum > div { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 14px; display: flex; flex-direction: column; min-width: 110px; }
+.invsum small { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.invtable th { cursor: pointer; user-select: none; white-space: nowrap; }
+.invtable th.on { color: var(--fg); background: var(--panel2); }
+.invtable td { white-space: nowrap; }
+.invtable td.r { text-align: right; font-variant-numeric: tabular-nums; }
+.invtable td.wide { width: 100%; max-width: 0; min-width: 120px; overflow: hidden; text-overflow: ellipsis; } /* one line; full text in the tooltip */
+.invbar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.invbar i { display: block; height: 100%; background: var(--accent); }
+.invbar.warn i { background: #e0a030; }
+.invbar.bad i { background: #e05050; }
 .sthead { display: flex; align-items: center; gap: 10px; }
 .sthead h2 { margin: 0; font-size: 18px; }
 .gauges { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 16px; }
@@ -415,6 +449,11 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .g-cpu .gicon { stroke: var(--blue); }
 .g-mem .gicon { stroke: #a879f0; }
 .g-disk .gicon { stroke: var(--warn); }
+.g-svc .gicon { stroke: #a879f0; }
+.g-start .gicon { stroke: var(--accent); }
+.g-pkg .gicon { stroke: #2bb5a8; }
+.g-apps .gicon { stroke: #e46aa0; }
+.g-dev .gicon { stroke: var(--blue); }
 .gaction { padding: 5px; color: var(--muted); }
 .gaction svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .g-mem .gaction:hover { color: #a879f0; border-color: #a879f066; }

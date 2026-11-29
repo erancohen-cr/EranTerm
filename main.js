@@ -12,6 +12,7 @@ const util = require('node:util');
 const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd } = require('./maint');
 const winlogs = require('./winlogs');
+const { invCmd, parseInv } = require('./inventory');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -886,6 +887,12 @@ ipcMain.handle('ssh:metrics', async (_e, connId) => {
 });
 ipcMain.handle('ssh:top', async (_e, connId, sortBy) =>
   parseTop(await exec(getConn(connId).conn, TOP_CMD(sortBy === 'mem' ? 'mem' : 'cpu'))));
+
+// Inventory: one section per call, loaded when its tab opens (see inventory.js).
+ipcMain.handle('inv:get', async (_e, connId, section) => {
+  const win = await isWin(connId);
+  return parseInv(section, win, await exec(getConn(connId).conn, invCmd(section, win), true));
+});
 
 // ---------- maintenance actions (need root) ----------
 // Runs cmd with stdin input; rejects on non-zero exit.
