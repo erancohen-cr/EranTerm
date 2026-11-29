@@ -2256,8 +2256,8 @@ async function openServer(s) {
     root.classList.add('localsrv');
   }
   q('.saddr').textContent = s.local ? 'This computer (local shell)' : typeOf(s) === 'rdp' // the server page is the SSH side of an RDP entry
-    ? `${s.domain ? s.domain + '\\' : ''}${s.username}@${s.host}:${s.sshPort || 22} (SSH)`
-    : `${s.username}@${s.host}:${s.port}`;
+    ? `${s.domain ? s.domain + '\\' : ''}${s.username}@${s.host}${s.sshPort && s.sshPort != 22 ? ':' + s.sshPort : ''} (SSH)`
+    : `${s.username}@${s.host}${s.port != 22 ? ':' + s.port : ''}`;
   q('.sdetails').textContent = q('.sdetails').title = s.details || '';
   q('.sdetails').hidden = !s.details;
   // OS / kernel in the header: read after the first connection, so look again shortly after connecting
