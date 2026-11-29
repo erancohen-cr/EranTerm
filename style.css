@@ -426,7 +426,7 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .invsum > div, .invsum > button { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 14px; gap: 0; height: auto; display: flex; flex-direction: column; min-width: 110px; }
 .invsum small { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .invsum > button.pick { font: inherit; text-align: left; color: inherit; cursor: pointer; align-items: flex-start; }
-.invsum > button.pick:hover { border-color: var(--accent); }
+.invsum > button.pick:hover:not(.on) { border-color: var(--muted); } /* not the accent: that is the selected look */
 .invsum > button.pick.on { border-color: var(--accent); background: var(--accent-dim); box-shadow: 0 0 0 1px var(--accent) inset; }
 .invsum > button.pick.on small { color: var(--accent); }
 .invtable th { cursor: pointer; user-select: none; white-space: nowrap; }
@@ -434,6 +434,7 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .invtable td { white-space: nowrap; }
 .invtable td.r { text-align: right; font-variant-numeric: tabular-nums; }
 .invtable .invact { width: 1%; white-space: nowrap; }
+.invtable .invact button.svc-restart { font-size: 24px; padding-bottom: 4px; } /* ⟳ draws much smaller than ▶ / ■ */
 .invtable td.wide { width: 100%; max-width: 0; min-width: 120px; overflow: hidden; text-overflow: ellipsis; } /* one line; full text in the tooltip */
 .invbar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); margin-right: 8px; vertical-align: middle; overflow: hidden; }
 .invbar i { display: block; height: 100%; background: var(--accent); }

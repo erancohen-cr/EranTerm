@@ -3212,6 +3212,7 @@ async function openServer(s) {
     if (!cards || !inv.open) q('.invcards').after(ib); // under the tabs, or parked (hidden) when no card is open
     ib.hidden = cards && !inv.open;
     q('.invFilter').disabled = q('.invCsv').disabled = cards && !inv.open;
+    q('.invClear').disabled = !q('.invFilter').value && !Object.values(inv.pick).some(Boolean);
     q('.invtabs').replaceChildren(...INV_TABS.map(([k, l]) => el('button', { type: 'button', className: inv.tab === k ? 'on' : '', textContent: l,
       onclick: () => { inv.tab = k; paintInv(); if (!inv.data[k]) loadInv(); } })));
     const d = inv.data[inv.tab];
@@ -3296,7 +3297,7 @@ async function openServer(s) {
   }
   const INV_ACTIONS = {
     services: r => (/^running$/i.test(r.state) ? ['stop', 'restart'] : ['start'])
-      .map(a => iconBtn(SVC_VERB[a][0], `${SVC_VERB[a][1]} ${r.name}`, e => { e?.stopPropagation?.(); serviceAction(r, a); }, 'icon' + (a === 'start' ? '' : ' danger'))),
+      .map(a => iconBtn(SVC_VERB[a][0], `${SVC_VERB[a][1]} ${r.name}`, e => { e?.stopPropagation?.(); serviceAction(r, a); }, 'icon' + (a === 'start' ? '' : ' danger') + (a === 'restart' ? ' svc-restart' : ''))),
     processes: r => (r.pid > 4 ? [iconBtn('🗑', `End process ${r.pid}`, e => { e?.stopPropagation?.(); invKill(r); }, 'icon danger')] : []),
   };
   async function loadInv(tab = inv.tab) {
@@ -3325,6 +3326,7 @@ async function openServer(s) {
   q('.invAuto').value = String(invRefresh());
   q('.invAuto').onchange();
   q('.invFilter').oninput = paintInv;
+  q('.invClear').onclick = () => { q('.invFilter').value = ''; inv.pick = {}; paintInv(); };
   q('.invCsv').onclick = () => {
     const d = inv.data[inv.tab];
     if (!d) return;
