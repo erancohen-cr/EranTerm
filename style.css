@@ -1161,3 +1161,11 @@ body.vresizing { cursor: row-resize; user-select: none; }
 /* Environments page: icon buttons as big as the server row buttons */
 #envsView button.icon { width: 30px; height: 28px; padding: 0; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 #envsView .envcard .envhead, #envsView .envghead { gap: 6px; }
+
+/* server form: compact two-column rows */
+#serverDlg { width: 540px; }
+#serverDlg label { margin-bottom: 6px; }
+#serverDlg .two { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+#serverDlg .two.hp { grid-auto-flow: row; grid-template-columns: 1fr 110px; }
+#serverDlg .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#serverDlg .hint { margin: 0 0 6px; }

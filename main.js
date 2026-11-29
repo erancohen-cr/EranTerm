@@ -472,7 +472,7 @@ ipcMain.handle('servers:save', async (_e, s) => {
     passwordEnc: s.password ? enc(s.password) : prev?.passwordEnc || '',
     os: type === 'rdp' ? 'windows' : prev?.host === String(s.host) ? prev.os || '' : '', // new host: detect again
     noProbe: !!s.noProbe, // keep alive checks off for this server
-    autoName: prev && String(s.name || s.host) !== prev.name ? false : s.autoName !== undefined ? !!s.autoName : prev?.autoName, // renaming by hand ends the auto name
+    autoName: s.autoName !== undefined ? !!s.autoName : prev && String(s.name || s.host) !== prev.name ? false : prev?.autoName, // an explicit flag (the form's checkbox) wins; renaming by hand ends the auto name
     // named by IP for now: the hostname replaces it once known
   };
   if (rec.team && isTeamAdmin()) await teamPut('server', rec.id, cloud.splitServer(rec).shared);
@@ -794,6 +794,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
           : (await exec(conn, OS_INFO_CMD).catch(() => '')).trim().replace(/\s+/g, ' ');
         patchServer(serverId, { osInfo: distro.slice(0, 200), kernel: os === 'windows' ? '' : c.uname.slice(0, 300), osAt: Date.now() });
         if (os !== 'windows') autoRename(serverId, c.uname.split(/\s+/)[1]); // `uname -a`: Linux <hostname> <kernel> …
+        else if (servers().find(x => x.id === serverId)?.autoName) autoRename(serverId, (await exec(conn, 'hostname').catch(() => '')).trim().split(/\s+/)[0]); // Windows: `hostname` works in cmd and PowerShell
       });
     }).catch(() => {});
     resolve(connId);

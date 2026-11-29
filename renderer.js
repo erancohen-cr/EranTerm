@@ -953,12 +953,14 @@ function editServer(s = {}) {
   f.elements.probe.checked = !s.noProbe;
   f.elements.muted.checked = !!s.id && isMuted(s.id);
   f.elements.multi.checked = false;
+  f.elements.inherit.checked = !!s.autoName;
   $('#multiRow').hidden = !!s.id; // adding several is for new servers only
   syncMulti();
   // Team server, not an admin: shared fields are read-only; the login fields stay editable (saved locally).
   const lock = !canEdit(s);
   $('#serverTeamNote').hidden = !lock;
   for (const k of ['name', 'host', 'port', 'group', 'tags', 'details', 'domain', 'sshPort']) f.elements[k].readOnly = lock;
+  f.elements.inherit.disabled = lock;
   f.elements.type.disabled = lock;
   $('#serverDlg').returnValue = ''; // Esc must not reuse the last 'save'
   $('#serverDlg').showModal();
@@ -979,11 +981,13 @@ function syncMulti() {
   const f = $('#serverForm'), on = f.elements.multi.checked;
   f.querySelectorAll('.single-only').forEach(x => (x.hidden = on));
   f.querySelectorAll('.multi-only').forEach(x => (x.hidden = !on));
+  f.elements.name.disabled = !on && f.elements.inherit.checked; // inherit: named after the host
   f.querySelector('.name-prefix').hidden = !on || f.elements.nameMode.value !== 'prefix';
   f.elements.host.required = !on;
   f.elements.hosts.required = on;
 }
 $('#serverForm').elements.multi.onchange = syncMulti;
+$('#serverForm').elements.inherit.onchange = syncMulti;
 $('#serverForm').elements.nameMode.onchange = syncMulti;
 // Show only the fields that apply; swap the default port when the type changes.
 function syncFormType() {
@@ -1033,7 +1037,8 @@ $('#serverDlg').addEventListener('close', async () => {
       if (e.muted.checked && ids.length) await setMute(ids, true);
       toast(`Added ${ids.length} server${ids.length === 1 ? '' : 's'}`);
     } else {
-      const saved = await api.servers.save({ ...base(), id: e.id.value || undefined, name: e.name.value, host: e.host.value });
+      const saved = await api.servers.save({ ...base(), id: e.id.value || undefined, host: e.host.value,
+        name: e.inherit.checked ? e.host.value : e.name.value, autoName: e.inherit.checked }); // inherit: the IP is the temporary name
       if (saved?.id && e.muted.checked !== isMuted(saved.id)) await setMute([saved.id], e.muted.checked);
     }
   } catch (err) { toast(`Save failed: ${cleanErr(err)}`, true); }
