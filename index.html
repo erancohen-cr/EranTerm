@@ -177,6 +177,7 @@
           <button class="navitem" data-panel="term" title="Terminal"><i>›_</i><span class="lbl">Terminal</span></button>
           <button class="navitem" data-panel="logs" title="Logs"><i>≡</i><span class="lbl">Logs</span></button>
           <button class="navitem" data-panel="stats" title="Metrics"><i>◔</i><span class="lbl">Metrics</span></button>
+          <button class="navitem" data-panel="inv" title="Inventory"><i>▦</i><span class="lbl">Inventory</span></button>
           <button class="navitem histnav" title="History: actions and log lines for this server (docked at the bottom)"><i>🕘</i><span class="lbl">History</span></button>
         </aside>
 
@@ -254,6 +255,35 @@
               </tr></thead>
               <tbody class="stRows"></tbody>
             </table>
+          </div>
+        </div>
+
+        <!-- Inventory (each section loads when its tab opens; ⟳ loads it again) -->
+        <div class="panel inv" hidden>
+          <div class="stwrap">
+            <div class="sthead">
+              <h2>Inventory</h2>
+              <span class="invTime muted mono"></span>
+              <span class="grow"></span>
+              <span class="invview" role="group" aria-label="View">
+                <button type="button" data-view="tabs" title="Tabs view: one section at a time">▤ Tabs</button>
+                <button type="button" data-view="cards" title="Cards view: a card per section, click one to expand it">▦ Cards</button>
+              </span>
+              <input class="invFilter" type="search" placeholder="Filter rows…" spellcheck="false">
+              <button class="invCsv" title="Copy this table as CSV">⧉ Copy CSV</button>
+              <select class="invAuto" title="Refresh automatically while Inventory is on screen (default: Settings → Inventory)">
+                <option value="0">Auto-refresh off</option><option value="10">Every 10 s</option><option value="30">Every 30 s</option>
+                <option value="60">Every 1 min</option><option value="300">Every 5 min</option>
+              </select>
+              <button class="invReload" title="Load again now">⟳ Refresh</button>
+            </div>
+            <div class="sitabs invtabs"></div>
+            <div class="gauges invcards" hidden></div>
+            <div class="invbody">
+              <div class="invsum"></div>
+              <div class="invmsg muted"></div>
+              <table class="grid sttable invtable"><thead></thead><tbody></tbody></table>
+            </div>
           </div>
         </div>
 
@@ -585,6 +615,7 @@
         <button type="button" data-tab="general">General</button>
         <button type="button" data-tab="appearance">Appearance</button>
         <button type="button" data-tab="keys">Keyboard</button>
+        <button type="button" data-tab="inventory">Inventory</button>
         <button type="button" data-tab="account">Account</button>
         <button type="button" data-tab="team" hidden>Team</button>
         <button type="button" data-tab="avail">Keep alive</button>
@@ -599,7 +630,7 @@
         <select name="theme"><option value="system">System (follow macOS)</option><option value="light">Light</option><option value="dark">Dark</option></select>
       </label>
       <label>Server connection default module
-        <select name="defaultPanel"><option value="files">File Manager</option><option value="term">Terminal</option><option value="logs">Logs</option><option value="stats">Metrics</option></select>
+        <select name="defaultPanel"><option value="files">File Manager</option><option value="term">Terminal</option><option value="logs">Logs</option><option value="stats">Metrics</option><option value="inv">Inventory</option></select>
       </label>
       <label>File Manager: open folders and files with
         <select name="fmClick"><option value="single">A single click</option><option value="double">A double click</option></select>
@@ -624,6 +655,18 @@
       </fieldset>
       <p class="hint">Unticked colors follow the light / dark theme. Warning and error lines in Logs keep their own colors.</p>
       <button type="button" id="appearReset" class="sm">Reset to defaults</button>
+      </section>
+      <section class="spane" data-pane="inventory" hidden>
+      <label>Default view
+        <select name="invView"><option value="tabs">Tabs (one section at a time)</option><option value="cards">Cards (a card per section)</option></select>
+      </label>
+      <label>Start sampling
+        <select name="invStart"><option value="open">When Inventory is opened</option><option value="connect">When connecting to the server</option></select>
+      </label>
+      <label>Refresh rate
+        <select name="invRefresh"><option value="0">Only once (refresh by hand)</option><option value="10">Every 10 seconds</option><option value="30">Every 30 seconds</option><option value="60">Every minute</option><option value="300">Every 5 minutes</option></select>
+      </label>
+      <p class="hint">"When connecting" loads every section in the background as soon as a server connects, so Inventory opens ready. Automatic refresh runs only while Inventory is on screen; each server page can change its own rate from the Inventory header. Windows servers take a few seconds per section, so short rates mostly suit Linux and macOS.</p>
       </section>
       <section class="spane" data-pane="keys" hidden>
       <div id="keysBox"></div>

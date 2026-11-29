@@ -67,7 +67,7 @@ function fromCloud(remote, local) {
 
 // ---------- team (pure) ----------
 // Server fields each person keeps for themselves on a team server (their login, alerts, last seen…).
-const SERVER_LOCAL = ['userId', 'passwordEnc', 'lastSeen', 'os', 'alerts', 'logPaths', 'starred', 'noProbe'];
+const SERVER_LOCAL = ['userId', 'passwordEnc', 'lastSeen', 'os', 'osInfo', 'kernel', 'osAt', 'alerts', 'logPaths', 'starred', 'noProbe'];
 // Fields a person may override; stored only when they differ from the team's value.
 const SERVER_OVERRIDE = ['username', 'keyPath'];
 // Personal list + team items (marked team: true), with this machine's overlay applied to team servers.

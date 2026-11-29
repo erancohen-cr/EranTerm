@@ -322,10 +322,9 @@ function renderNavTree() {
     caretEl.onclick = e => { e.stopPropagation(); navOpenGroups[open ? 'delete' : 'add'](name); renderNavTree(); };
     const row = tintGroup(el('button', { className: 'navitem tgrp', title: `Open group ${name}`, onclick: () => openGroupInAll(name),
       oncontextmenu: e => { e.preventDefault(); navGroupMenu(name, members); } },
-      caretEl, el('span', { className: 'lbl', textContent: name }), el('span', { className: 'count lbl', textContent: members.length }),
-      muteBtn(idsOfGroup(name), `all servers in ${name}`, 'span', 'sm')), name === UNGROUPED ? '' : name);
+      caretEl, el('span', { className: 'lbl', textContent: name }), el('span', { className: 'count lbl', textContent: members.length })), name === UNGROUPED ? '' : name);
     return [row, ...(open ? members.map(s => el('button', { className: 'navitem tsrv', title: `Click: connect in the background · Double click: open and focus (${s.host})`, onclick: e => { if (e.detail < 2) openInBackground(s); }, ondblclick: () => openServer(s), oncontextmenu: e => { e.preventDefault(); navServerMenu(s); } }, // double click: open (or just switch to it) and focus
-      avMark(s.id, 'server'), el('span', { className: 'lbl', textContent: s.name }), muteBtn([s.id], s.name, 'span', 'sm'))) : [])];
+      avMark(s.id, 'server'), el('span', { className: 'lbl', textContent: s.name }))) : [])];
   }));
   paintAvail();
 }
@@ -502,8 +501,14 @@ function paintAvail() {
 // OS popup (HTML5 Notification = native notification in Electron). Off in Settings → notifications.
 const notifyOn = () => { try { return localStorage.getItem('notify') !== 'off'; } catch { return true; } };
 // Module a server page opens on (Settings → "Open servers in"). Default: File Manager.
-const PANELS = ['files', 'term', 'logs', 'stats'];
+const PANELS = ['files', 'term', 'logs', 'stats', 'inv'];
 const defaultPanel = () => { try { const p = localStorage.getItem('defaultPanel'); return PANELS.includes(p) ? p : 'files'; } catch { return 'files'; } };
+// Inventory view a server page starts in (Settings → "Inventory: show sections as"): 'tabs' | 'cards'.
+const invView = () => { try { return localStorage.getItem('invView') === 'cards' ? 'cards' : 'tabs'; } catch { return 'tabs'; } };
+// Settings → Inventory: when sampling starts ('open' | 'connect') and the default refresh rate in seconds (0 = only once).
+const invStart = () => { try { return localStorage.getItem('invStart') === 'connect' ? 'connect' : 'open'; } catch { return 'open'; } };
+const INV_RATES = [0, 10, 30, 60, 300];
+const invRefresh = () => { try { const n = Number(localStorage.getItem('invRefresh')); return INV_RATES.includes(n) ? n : 0; } catch { return 0; } };
 function notify(title, body) {
   try { if (notifyOn()) new Notification(title, { body }); } catch { /* notifications blocked */ }
 }
@@ -1187,6 +1192,9 @@ async function openSettings(focusKey = false) {
   f.elements.availSec.value = aiSettings.avail.intervalSec;
   f.elements.notify.checked = notifyOn();
   f.elements.defaultPanel.value = defaultPanel();
+  f.elements.invView.value = invView();
+  f.elements.invStart.value = invStart();
+  f.elements.invRefresh.value = String(invRefresh());
   f.elements.restoreTabs.checked = restoreTabsOn();
   f.elements.fmClick.value = fmSingleClick() ? 'single' : 'double';
   f.elements.navMode.value = navTreeOn() ? 'tree' : 'flat';
@@ -1460,7 +1468,7 @@ $('#settingsForm').addEventListener('submit', async e => {
       await api.settings.setAvail({ on: f.availOn.checked, intervalSec: f.availSec.value });
     }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
-    try { localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav(); localStorage.setItem('appearance', JSON.stringify(readAppear(f))); } catch { /* ignore */ }
+    try { localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav(); localStorage.setItem('appearance', JSON.stringify(readAppear(f))); } catch { /* ignore */ }
     $('#settingsDlg').close('save');
     toast(`Settings saved. AI: ${aiSettings.providers[f.aiProvider.value].label}`);
   } catch (err) {
@@ -2256,8 +2264,8 @@ async function openServer(s) {
     root.classList.add('localsrv');
   }
   q('.saddr').textContent = s.local ? 'This computer (local shell)' : typeOf(s) === 'rdp' // the server page is the SSH side of an RDP entry
-    ? `${s.domain ? s.domain + '\\' : ''}${s.username}@${s.host}:${s.sshPort || 22} (SSH)`
-    : `${s.username}@${s.host}:${s.port}`;
+    ? `${s.domain ? s.domain + '\\' : ''}${s.username}@${s.host}${s.sshPort && s.sshPort != 22 ? ':' + s.sshPort : ''} (SSH)`
+    : `${s.username}@${s.host}${s.port != 22 ? ':' + s.port : ''}`;
   q('.sdetails').textContent = q('.sdetails').title = s.details || '';
   q('.sdetails').hidden = !s.details;
   // OS / kernel in the header: read after the first connection, so look again shortly after connecting
@@ -2287,6 +2295,7 @@ async function openServer(s) {
     }
     if (name === 'files' && !fm.loaded) loadDir('');
     if (name === 'stats') loadStats(); // measure every time the tab is opened
+    if (name === 'inv') v.invOpen?.(); // loads the current section the first time
   }
   root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => (b.onclick = () => pickPanel(b.dataset.panel)));
 
@@ -3129,6 +3138,136 @@ async function openServer(s) {
   };
   v.checkAlerts = checkAlerts;
 
+  // ---- Inventory: one table per section, loaded on first open, cached for this page ----
+  const INV_WIDE = new Set(['loc', 'desc', 'vendor', 'id']); // long text columns: one line with an ellipsis (full text in the tooltip), like cmd
+  const sumPeek = d => d.summary.slice(0, 3).map(x => [invFmt(x.v, x.t), x.label.toLowerCase()]); // card numbers = the section's summary
+  // [key, title, default sort column, sort direction, card: {cat, icon path, color class, peek(data) → [[value, label], …]}]
+  const INV_TABS = [
+    ['capacity', 'Capacity & mounts', 'mount', 1, { cat: 'STORAGE', icon: 'M5 3h14v18H5z M5 9h14 M5 15h14 M8 6h3 M8 12h3 M8 18h3', cls: 'g-disk',
+      peek: d => {
+        const full = d.rows.reduce((a, r) => (r.pct > (a?.pct ?? -1) ? r : a), null);
+        return [[d.rows.length, d.rows.length === 1 ? 'mount' : 'mounts'], full && [`${full.pct}%`, `fullest: ${full.mount}`],
+          [invFmt(d.summary.find(x => x.label === 'Memory')?.v, 'bytes'), 'memory']];
+      } }],
+    ['processes', 'Processes', 'cpu', -1, { cat: 'RUNNING', icon: 'M3 12h4l3-8 4 16 3-8h4', cls: 'g-cpu',
+      peek: d => {
+        const top = d.rows.reduce((a, r) => ((r.cpu ?? -1) > (a?.cpu ?? -1) ? r : a), null);
+        const name = top ? String(top.cmd).split(/\s/)[0].split(/[\\/]/).pop() : '';
+        return [[d.rows.length, 'processes'], top && [`${top.cpu}%`, `top CPU: ${name}`]];
+      } }],
+    ['services', 'Services', 'name', 1, { cat: 'BACKGROUND', cls: 'g-svc', peek: sumPeek,
+      icon: 'M12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M4.9 4.9l2.1 2.1 M17 17l2.1 2.1 M4.9 19.1 7 17 M17 7l2.1-2.1' }],
+    ['startup', 'Startup', 'type', 1, { cat: 'AUTO-START', cls: 'g-start', peek: sumPeek, icon: 'M12 3v8 M6.3 6.8a8 8 0 1 0 11.4 0' }],
+    ['packages', 'Packages', 'name', 1, { cat: 'SOFTWARE', cls: 'g-pkg', peek: sumPeek, icon: 'M3 7l9-4 9 4-9 4-9-4z M3 7v10l9 4 9-4V7 M12 11v10' }],
+    ['apps', 'Apps', 'name', 1, { cat: 'INSTALLED BY USERS', cls: 'g-apps', peek: sumPeek, icon: 'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z' }],
+    ['devices', 'Devices', 'type', 1, { cat: 'HARDWARE', cls: 'g-dev', peek: sumPeek, icon: 'M4 6h16v10H4z M8 20h8 M12 16v4 M7 9h2 M7 12h4' }],
+  ];
+  // busy: sections loading now. open: the expanded card (cards view).
+  const inv = { tab: 'capacity', data: {}, at: {}, sort: {}, busy: new Set(), view: invView(), open: null };
+  const fmtAge = x => (x == null ? '—' : x < 60 ? `${x}s` : x < 3600 ? `${Math.floor(x / 60)}m` : x < 86400
+    ? `${Math.floor(x / 3600)}h ${Math.floor((x % 3600) / 60)}m` : `${Math.floor(x / 86400)}d ${Math.floor((x % 86400) / 3600)}h`);
+  const invFmt = (val, t) => (val == null || val === '' ? '—' : t === 'bytes' ? fmtSize(val) : t === 'pct' ? `${val}%`
+    : t === 'dur' ? fmtAge(val) : t === 'num' ? Number(val).toLocaleString() : String(val));
+  const invRows = () => {
+    const d = inv.data[inv.tab];
+    if (!d) return [];
+    const f = q('.invFilter').value.trim().toLowerCase();
+    const rows = f ? d.rows.filter(r => d.cols.some(c => String(r[c.k] ?? '').toLowerCase().includes(f))) : d.rows.slice();
+    const [k, dir] = inv.sort[inv.tab] || INV_TABS.find(x => x[0] === inv.tab).slice(2);
+    return rows.sort((a, b) => {
+      const x = a[k], y = b[k];
+      if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1; // blanks last
+      return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * dir;
+    });
+  };
+  // The summary + table block: moved into the open card in cards view, so keep a reference (q() only finds it while attached).
+  const ib = q('.invbody'), iq = sel => ib.querySelector(sel);
+  const invCard = ([k, title, , , c]) => {
+    const d = inv.data[k], open = inv.view === 'cards' && inv.open === k;
+    const icon = el('span', { className: 'gicon' });
+    icon.innerHTML = `<svg class="gicon" viewBox="0 0 24 24"><path d="${c.icon}"/></svg>`;
+    return el('section', { className: `gcard invcard ${c.cls}` + (open ? ' open' : ''), title: open ? 'Click the header to collapse' : 'Click to expand',
+      onclick: e => { if (open && !e.target.closest('.ghead')) return; inv.open = open ? null : k; inv.tab = k; paintInv(); if (!d) loadInv(); } },
+      el('header', { className: 'ghead' }, icon.firstChild, el('div', {}, el('small', { textContent: c.cat }), el('b', { textContent: title })),
+        el('span', { className: 'grow' }), el('span', { className: 'muted invchev', textContent: open ? '▾' : '▸' })),
+      el('div', { className: 'invpeek' }, ...(d ? c.peek(d).filter(Boolean).map(([val, lab]) => el('div', {}, el('b', { textContent: String(val) }), el('small', { textContent: lab })))
+        : [el('small', { className: 'muted', textContent: inv.busy.has(k) ? 'loading…' : 'not loaded' })])),
+      open ? ib : null);
+  };
+  function paintInv() {
+    const cards = inv.view === 'cards';
+    root.querySelectorAll('.invview button').forEach(b => b.classList.toggle('on', b.dataset.view === inv.view));
+    q('.invtabs').hidden = cards;
+    q('.invcards').hidden = !cards;
+    if (cards) q('.invcards').replaceChildren(...INV_TABS.map(invCard));
+    if (!cards || !inv.open) q('.invcards').after(ib); // under the tabs, or parked (hidden) when no card is open
+    ib.hidden = cards && !inv.open;
+    q('.invFilter').disabled = q('.invCsv').disabled = cards && !inv.open;
+    q('.invtabs').replaceChildren(...INV_TABS.map(([k, l]) => el('button', { type: 'button', className: inv.tab === k ? 'on' : '', textContent: l,
+      onclick: () => { inv.tab = k; paintInv(); if (!inv.data[k]) loadInv(); } })));
+    const d = inv.data[inv.tab];
+    const busy = inv.busy.has(inv.tab);
+    q('.invTime').textContent = busy ? 'loading…' : inv.at[inv.tab] ? 'loaded ' + new Date(inv.at[inv.tab]).toLocaleTimeString() : '';
+    q('.invReload').disabled = busy;
+    iq('.invsum').replaceChildren(...(d?.summary || []).map(x => el('div', {}, el('small', { textContent: x.label }),
+      el('b', { className: x.t ? 'mono' : '', textContent: invFmt(x.v, x.t), title: String(x.v ?? '') }))));
+    if (!d) {
+      iq('.invmsg').textContent = busy ? 'Loading… (on Windows the first load can take up to a minute)' : '';
+      iq('.invtable thead').replaceChildren(); iq('.invtable tbody').replaceChildren(); return;
+    }
+    const [sk, sdir] = inv.sort[inv.tab] || INV_TABS.find(x => x[0] === inv.tab).slice(2);
+    iq('.invtable thead').replaceChildren(el('tr', {}, ...d.cols.map(c => el('th', {
+      className: (c.t ? 'r ' : '') + (c.k === sk ? 'on' : ''), textContent: c.label + (c.k === sk ? (sdir > 0 ? ' ▲' : ' ▼') : ''),
+      title: 'Sort by ' + c.label,
+      onclick: () => { inv.sort[inv.tab] = [c.k, c.k === sk ? -sdir : c.t ? -1 : 1]; paintInv(); },
+    }))));
+    const rows = invRows();
+    iq('.invmsg').textContent = !d.rows.length ? 'Nothing found on this server.'
+      : rows.length < d.rows.length ? `${rows.length} of ${d.rows.length} rows match the filter.` : '';
+    iq('.invtable tbody').replaceChildren(...rows.map(r => el('tr', {}, ...d.cols.map(c => {
+      const txt = invFmt(r[c.k], c.t);
+      if (c.k === 'pct' && r.pct != null) { // usage bar for disks
+        const bar = el('span', { className: 'invbar' + (r.pct >= 90 ? ' bad' : r.pct >= 75 ? ' warn' : '') }, el('i'));
+        bar.firstChild.style.width = `${Math.min(100, r.pct)}%`;
+        return el('td', { className: 'r' }, bar, txt);
+      }
+      return el('td', { className: c.t ? 'r mono' : c.k === 'cmd' ? 'wide mono' : INV_WIDE.has(c.k) ? 'wide' : '', textContent: txt, title: c.t ? '' : String(r[c.k] ?? '') });
+    }))));
+  }
+  async function loadInv(tab = inv.tab) {
+    if (!v.connId || inv.busy.has(tab)) return;
+    inv.busy.add(tab); paintInv();
+    try {
+      inv.data[tab] = await api.ssh.inventory(v.connId, tab);
+      inv.at[tab] = Date.now();
+    } catch (e) { toast(`Inventory (${tab}): ${cleanErr(e)}`, true); }
+    inv.busy.delete(tab); paintInv();
+  }
+  // Cards view shows a peek of every section, so it loads them all; tabs view loads only the open tab.
+  const loadAllInv = (again = false) => { for (const [k] of INV_TABS) if (again || !inv.data[k]) loadInv(k); };
+  v.invOpen = () => { paintInv(); if (inv.view === 'cards' && !inv.open) loadAllInv(); else if (!inv.data[inv.tab]) loadInv(); };
+  root.querySelectorAll('.invview button').forEach(b => (b.onclick = () => { inv.view = b.dataset.view; v.invOpen(); }));
+  q('.invReload').onclick = () => {
+    if (inv.view === 'cards' && !inv.open) loadAllInv(true); else loadInv();
+  };
+  // Auto-refresh: only while this page and its Inventory panel are on screen (like Metrics). Starts at the Settings rate.
+  let invTimer = null;
+  q('.invAuto').onchange = () => {
+    clearInterval(invTimer);
+    const sec = Number(q('.invAuto').value);
+    invTimer = sec ? setInterval(() => { if (v.connId && v.panel === 'inv' && !root.hidden) q('.invReload').onclick(); }, sec * 1000) : null;
+  };
+  q('.invAuto').value = String(invRefresh());
+  q('.invAuto').onchange();
+  q('.invFilter').oninput = paintInv;
+  q('.invCsv').onclick = () => {
+    const d = inv.data[inv.tab];
+    if (!d) return;
+    const cell = x => (x == null ? '' : /[",\n]/.test(String(x)) ? `"${String(x).replace(/"/g, '""')}"` : String(x));
+    const csv = [d.cols.map(c => cell(c.label)), ...invRows().map(r => d.cols.map(c => cell(r[c.k])))].map(r => r.join(',')).join('\n');
+    navigator.clipboard.writeText(csv).then(() => toast('Copied as CSV'));
+  };
+
   // ---- lifecycle ----
   v.onShow = () => { requestAnimationFrame(syncHist); if (v.panel === 'term') active?.t.term.focus(); };
   v.disconnected = msg => {
@@ -3143,6 +3282,7 @@ async function openServer(s) {
     api.hist.destroy(s.id);
     alertState.delete(s.id);
     clearInterval(statsTimer);
+    clearInterval(invTimer);
     stopTail();
     sideTerm?.dispose();
     for (const x of [...sessions]) closeSession(x);
@@ -3252,6 +3392,7 @@ async function openServer(s) {
   setStatus('● CONNECTED', 'on');
   if (!s.local) for (const ms of [3000, 10000]) setTimeout(() => { if (views.has(s.id)) paintSys(); }, ms); // OS detection finishes in the background
   pickPanel(v.panel);
+  if (!s.local && invStart() === 'connect') loadAllInv(); // Settings → Inventory → Start sampling: when connecting
   if (s.local) v.pollMetrics = () => {}; // no metrics without SSH
   v.pollMetrics();
 }
