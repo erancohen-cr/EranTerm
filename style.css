@@ -1129,6 +1129,7 @@ body.vresizing { cursor: row-resize; user-select: none; }
 .sinfo[hidden] { display: none; }
 .sinfo .sphead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 15px; }
 .sinfo .sphead b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sphead .inherited { flex: none; font-size: 11px; color: var(--muted, #888); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
 .sitabs { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .sitabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); padding: 7px 10px; font-weight: 600; }
 .sitabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
@@ -1170,3 +1171,14 @@ body.vresizing { cursor: row-resize; user-select: none; }
 #serverDlg .two.hp { grid-auto-flow: row; grid-template-columns: 1fr 110px; }
 #serverDlg .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 #serverDlg .hint { margin: 0 0 6px; }
+
+/* Broadcast → Add server: "Add all" on a group row */
+.bcmenu summary { display: flex; align-items: center; gap: 6px; }
+.bcmenu summary .bcall { margin-left: auto; padding: 1px 8px; font-size: 11px; }
+#bcastTree summary.gc { background: color-mix(in srgb, var(--gc) 14%, var(--panel)); box-shadow: inset 3px 0 var(--gc); }
+#bcastTree summary.gc:hover { background: color-mix(in srgb, var(--gc) 22%, var(--panel)); }
+#bcastTree summary.gc span { color: var(--gc); }
+#bcastTree summary::before { font-size: 18px; line-height: 1; width: 16px; text-align: center; }
+#bcastConn .ok { color: var(--info); }
+#bcastConn .error { margin: 0; }
+.bcopts .linkbtn { align-self: center; font-size: 12px; text-decoration: underline; padding: 2px 4px; }

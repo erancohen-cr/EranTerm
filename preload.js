@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
     delete: id => ipcRenderer.invoke('servers:delete', id),
     setLogPaths: (id, paths) => ipcRenderer.invoke('servers:setLogPaths', id, paths),
     setAlerts: (id, alerts) => ipcRenderer.invoke('servers:setAlerts', id, alerts),
+    refreshName: id => ipcRenderer.invoke('servers:refreshName', id),
   },
   groups: {
     list: () => ipcRenderer.invoke('groups:list'),
@@ -32,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
+    setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
   envs: {
     list: () => ipcRenderer.invoke('envs:list'), // { list: [{ id, key, name, color, shared, builtin, readOnly, vars }], groups: { name: envId } }

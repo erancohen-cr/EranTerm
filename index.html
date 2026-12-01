@@ -103,7 +103,7 @@
         </div>
         <div id="bcastView" hidden>
           <header class="pagehead">
-            <h1>Broadcast</h1><button id="bcastHelp" class="sc-help icon" title="How Broadcast works (manual)">?</button><span class="badge" id="bcastBadge"></span>
+            <h1>Broadcast</h1><button id="bcastHelp" class="sc-help icon" title="How Broadcast works (manual)">?</button><span class="badge" id="bcastBadge"></span><span class="badge" id="bcastConn" title="Terminals connected / not connected (failed, dropped, connecting or waiting for Reconnect)"></span>
             <span class="grow"></span>
             <button id="bcastReconn" hidden title="Reconnect every Broadcast terminal that failed, dropped or is not connected yet"></button>
             <div class="bcadd">
@@ -123,6 +123,9 @@
           <div class="bcopts">
             <label class="chk" title="On: what you type into a checked terminal goes to every checked terminal. Off: each terminal gets only what you type into it"><input type="checkbox" id="bcastOn" checked> Broadcast Active</label>
             <label class="chk" title="Check or uncheck every terminal"><input type="checkbox" id="bcastAll"> Select all</label>
+            <select id="bcastFilter" hidden><option value="all">All states</option><option value="up">Connected</option><option value="down">Not connected</option></select>
+            <button id="bcastCloseAll" class="linkbtn" title="Close every terminal">Close all</button>
+            <button id="bcastCloseDown" class="linkbtn" title="Close the terminals that are not connected (failed, dropped or waiting for Reconnect)">Close not connected</button>
             <span class="vbtns">
               <button id="bcastShrink" class="vbtn icon" title="Shrink view: small terminals and text. Double-click a terminal to enlarge it for typing"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="1" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="1" width="3.6" height="3.6" rx=".6"/><rect x="1" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="1" y="11.4" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="11.4" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="11.4" width="3.6" height="3.6" rx=".6"/></svg></button>
               <button id="bcastNormal" class="vbtn icon on" title="Normal view"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6.2" height="6.2" rx="1"/><rect x="8.8" y="1" width="6.2" height="6.2" rx="1"/><rect x="1" y="8.8" width="6.2" height="6.2" rx="1"/><rect x="8.8" y="8.8" width="6.2" height="6.2" rx="1"/></svg></button>
@@ -332,6 +335,7 @@
             <span class="tstep"><button class="tprev" title="Previous match (Shift+Enter, ↑)" disabled>▲</button><button class="tnext" title="Next match (Enter, ↓)" disabled>▼</button></span>
             <input class="tsearch" type="search" placeholder="Terminal Search" title="Search the terminal (Cmd/Ctrl+F). Enter = next, Shift+Enter = previous, Esc = clear">
             <select class="tscope" title="Where to search"><option value="cur">Current Tab</option><option value="all">All Tabs</option></select>
+            <button class="tdownload icon" title="Download this session's text as a .txt file">⤓</button>
             <button class="tscripts" title="Show scripts">{ } Scripts</button>
           </div>
           <div class="thosts"><p class="tempty empty" hidden>No open sessions. Click ＋ to start one.</p></div>
@@ -643,6 +647,10 @@
       <label>Server connection default module
         <select name="defaultPanel"><option value="files">File Manager</option><option value="term">Terminal</option><option value="logs">Logs</option><option value="stats">Metrics</option><option value="inv">Inventory</option></select>
       </label>
+      <label>Remote Desktop (RDP) opens with
+        <select name="rdpClient"><option value="freerdp">FreeRDP (logs in with the saved password)</option><option value="windowsapp">Windows App (password on the clipboard)</option></select>
+      </label>
+      <p class="hint" id="rdpHint"></p>
       <label>File Manager: open folders and files with
         <select name="fmClick"><option value="single">A single click</option><option value="double">A double click</option></select>
       </label>

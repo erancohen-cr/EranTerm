@@ -61,13 +61,6 @@ const ago = t => {
   if (s < 86400 * 30) return `${Math.floor(s / 86400)}d ago`;
   return new Date(t).toLocaleDateString();
 };
-const fmtSize = n => {
-  if (n == null) return '—';
-  const u = ['B', 'K', 'M', 'G', 'T'];
-  let i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i ? n.toFixed(1) : n) + ' ' + u[i];
-};
 const basename = p => p.replace(/\/+$/, '').split('/').pop() || '/';
 // Log source names: Windows paths use backslashes; "eventlog:System" is a Windows Event Log.
 const isEventLogSrc = p => /^eventlog:/i.test(p);
@@ -341,6 +334,7 @@ async function navServerMenu(s) {
     star: () => toggleStar(s),
     desktop: () => (rdp ? openRdp(s) : openDesktop(s)),
     delete: () => deleteServer(s),
+    refreshName: () => refreshNames([s]),
   })[await api.menu([
     { id: 'connect', label: views.has(s.id) ? 'Open' : 'Connect' },
     { id: 'bg', label: 'Open in background', enabled: !views.has(s.id) },
@@ -349,14 +343,23 @@ async function navServerMenu(s) {
     { id: 'info', label: 'Server info' },
     { id: 'mute', label: isMuted(s.id) ? 'Unmute notifications' : 'Mute notifications' },
     { id: 'edit', label: 'Edit Server' },
+    { id: 'refreshName', label: 'Refresh host name', enabled: !!s.autoName && canEdit(s) },
     { id: 'star', label: s.starred ? 'Unfavorite' : 'Favorite' },
     { id: 'desktop', label: rdp ? 'Open Remote Desktop' : 'Open desktop' },
     ...(canEdit(s) ? [{ sep: true }, { id: 'delete', label: 'Delete…' }] : []),
   ])]?.();
 }
+// Servers with 'inherit host name': read each hostname now (connects briefly when no tab is open).
+async function refreshNames(list) {
+  const res = await Promise.allSettled(list.map(s => api.servers.refreshName(s.id)));
+  const bad = res.filter(r => r.status === 'rejected');
+  toast(bad.length ? `Refresh host name failed for ${bad.length} of ${list.length}: ${cleanErr(bad[0].reason)}` : list.length === 1 ? `Host name: ${res[0].value}` : `Refreshed ${list.length} host names`, !!bad.length);
+  refreshServers();
+}
 async function navGroupMenu(name, members, inTable = false) {
   const open = navOpenGroups.has(name), closed = members.filter(s => !views.has(s.id));
   const ids = idsOfGroup(name), gm = allMuted(ids);
+  const inherit = members.filter(s => s.autoName && canEdit(s));
   const connectAll = async () => {
     if (closed.length > 5 && !(await ask({ title: `Connect ${closed.length} servers?`, body: `Opens a tab for every server in ${name}.`, ok: 'Connect all' }))) return;
     closed.forEach(openInBackground);
@@ -368,12 +371,19 @@ async function navGroupMenu(name, members, inTable = false) {
     connectAll,
     add: () => editServer({ group: name === UNGROUPED ? '' : name }),
     edit: () => editGroup(name),
+    del: () => deleteGroup(name),
+    delServers: () => deleteGroupServers(name, members),
+    refreshNames: () => refreshNames(inherit),
   })[await api.menu([
     ...(inTable ? [] : [{ id: 'open', label: 'Open group' }, { id: 'fold', label: open ? 'Collapse' : 'Expand' }, { sep: true }]),
-    { id: 'mute', label: gm ? `Unmute all servers in ${name}` : `Mute all servers in ${name}`, enabled: ids.length > 0 },
     { id: 'connectAll', label: `Connect all${closed.length ? ` (${closed.length})` : ''}`, enabled: !!closed.length },
     { id: 'add', label: 'Add server to group…' },
-    ...(name === UNGROUPED ? [] : [{ id: 'edit', label: 'Edit group…' }]),
+    { sep: true },
+    { id: 'mute', label: gm ? `Unmute all servers in ${name}` : `Mute all servers in ${name}`, enabled: ids.length > 0 },
+    { id: 'refreshNames', label: `Refresh hosts names${inherit.length ? ` (${inherit.length})` : ''}`, enabled: !!inherit.length },
+    { sep: true },
+    ...(name === UNGROUPED ? [] : [{ id: 'edit', label: 'Edit group…' }, { id: 'del', label: 'Delete group…' }]),
+    { id: 'delServers', label: `Delete all servers in ${name}…`, enabled: members.some(canEdit) },
   ])]?.();
 }
 $('#navCaret').onclick = e => { e.stopPropagation(); navOpen = !navOpen; renderNavTree(); };
@@ -564,6 +574,7 @@ function showServerInfo(s, tab = 'info') {
 }
 // Label / value rows and a titled card, shared by the server Info windows.
 const dField = (k, v) => (v || v === 0 ? el('div', { className: 'dfield' }, el('span', { className: 'dk', textContent: k }), el('span', { className: 'dv mono', textContent: String(v) })) : null);
+const inheritedTag = s => (s.autoName ? el('small', { className: 'inherited', textContent: 'inherited from host', title: 'The name follows the server hostname (updated on connect, or with Refresh host name)' }) : null);
 const dSec = (title, ...items) => el('section', { className: 'dsec' }, el('h6', { textContent: title }), ...items.filter(Boolean));
 
 // All Servers: click a row = select it and show its details on the right; click again = close; double click = connect.
@@ -580,7 +591,7 @@ async function paintSrvPanel() {
   const { s, table } = await detailsTable(servers.find(x => x.id === selSrv));
   if (selSrv !== s.id) return; // another row was picked while loading
   box.replaceChildren(
-    el('div', { className: 'sphead' }, el('b', { textContent: s.name, title: s.name }), el('span', { className: 'grow' }),
+    el('div', { className: 'sphead' }, el('b', { textContent: s.name, title: s.name }), inheritedTag(s), el('span', { className: 'grow' }),
       iconBtn('×', 'Close details', () => { selSrv = null; paintSrvPanel(); })),
     table,
     el('div', { className: 'spacts' },
@@ -680,7 +691,7 @@ function renderServers() {
       el('span', { className: 'grow' }),
       muteBtn(idsOfGroup(name), `all servers in ${name}`, 'button', 'grpmute'),
       el('span', { className: 'gacts' },
-        ...(name === UNGROUPED ? [] : [iconBtn('✎', `Edit group ${name}`, () => editGroup(name))]),
+        ...(name === UNGROUPED ? [] : [iconBtn('✎', `Edit group ${name}`, () => editGroup(name)), iconBtn('🗑', `Delete group ${name}`, () => deleteGroup(name))]),
         iconBtn('＋', `Add a server to ${name}`, () => editServer({ group: name === UNGROUPED ? '' : name }))))));
     tintGroup(rows.at(-1), name === UNGROUPED ? '' : name);
     if (!shut) rows.push(...members.map(serverRow));
@@ -790,16 +801,42 @@ function editGroup(name = '', env = '') {
         }
         toast(name ? `Group renamed to ${next}` : `Group ${next} created`);
       } else if (dlg.returnValue === 'delete') {
-        if (!await ask({ title: `Delete group "${name}"?`, danger: true, ok: 'Delete group',
-          body: n ? `Its ${n} server${n === 1 ? '' : 's'} will move to ${UNGROUPED}. No servers are deleted.` : 'The group is empty.' })) return;
-        await api.groups.delete(name);
-        if (modeGroup() === name) homeMode = 'all';
-        toast(`Group ${name} deleted`);
+        return deleteGroup(name);
       } else return;
       await refreshServers();
       if ($('#envDlg').open) envGroupsPane();
     } catch (e) { toast(cleanErr(e), true); }
   }, { once: true });
+}
+// Delete every server of a group (the group itself stays).
+async function deleteGroupServers(name, members) {
+  const mine = members.filter(canEdit);
+  if (!mine.length || !await ask({ title: `Delete all servers in "${name}"?`, danger: true, ok: `Delete ${mine.length} server${mine.length === 1 ? '' : 's'}`,
+    body: `${mine.length} server${mine.length === 1 ? '' : 's'} will be deleted with their saved passwords and host keys. The group stays. This cannot be undone.` })) return;
+  try {
+    for (const s of mine) { if (views.has(s.id)) closeServer(s.id); await api.servers.delete(s.id); }
+    toast(`Deleted ${mine.length} server${mine.length === 1 ? '' : 's'} from ${name}`);
+  } catch (e) { toast(cleanErr(e), true); }
+  await refreshServers();
+}
+// Delete a group (Edit group dialog, All Servers row button and menu): keep its servers (ungrouped) or delete them too.
+async function deleteGroup(name) {
+  const n = servers.filter(s => s.group === name).length;
+  try {
+    // Servers in the group: keep them (ungrouped) or delete them with it.
+    const members = servers.filter(s => s.group === name && canEdit(s));
+    const opt = (value, text, checked) => el('label', { className: 'row' }, el('input', { type: 'radio', name: 'gdelMode', value, checked }), ' ' + text);
+    const choice = n ? el('div', {}, opt('ungroup', `Keep the servers: move them to ${UNGROUPED}`, true), opt('delete', `Delete the ${members.length} server${members.length === 1 ? '' : 's'} too (saved password and host key included)`, false)) : null;
+    if (!await ask({ title: `Delete group "${name}"?`, danger: true, ok: 'Delete group',
+      body: n ? [`The group has ${n} server${n === 1 ? '' : 's'}. What should happen to them?`, choice] : 'The group is empty.' })) return;
+    const del = n && choice.querySelector('input:checked').value === 'delete';
+    if (del) for (const s of members) { if (views.has(s.id)) closeServer(s.id); await api.servers.delete(s.id); }
+    await api.groups.delete(name);
+    if (modeGroup() === name) homeMode = 'all';
+    toast(del ? `Group ${name} and its servers deleted` : `Group ${name} deleted`);
+    await refreshServers();
+    if ($('#envDlg').open) envGroupsPane();
+  } catch (e) { toast(cleanErr(e), true); }
 }
 $('#newGroupBtn').onclick = () => editGroup();
 
@@ -899,10 +936,13 @@ function connectServer(s) {
   return openServer(s); // RDP entries connect over SSH too; their Desktop button opens RDP
 }
 
+const rdpMsg = (s, r) => (r.client === 'freerdp' ? `Opening ${s.name} in FreeRDP…`
+  : `Opening ${s.name} in Windows App…` + (r.copied ? ' Password copied to clipboard (cleared in 45 s).' : '')
+    + (r.installing ? ' FreeRDP is installing in the background for next time.' : ''));
 async function openRdp(s) {
   try {
     const r = await api.rdp.open(s.id);
-    toast(`Opening ${s.name} in Windows App…` + (r.copied ? ' Password copied to clipboard (cleared in 45 s).' : ''));
+    toast(rdpMsg(s, r));
     refreshServers();
   } catch (e) { toast(cleanErr(e), true); }
 }
@@ -919,7 +959,7 @@ async function openDesktop(s) {
   if (!s.os) toast(`Detecting the OS of ${s.name}…`);
   try {
     const r = await api.remote.open(s.id);
-    toast(`Opening ${s.name} in ${r.os === 'windows' ? 'Windows App' : 'Screen Sharing'}…` +
+    toast(r.os === 'windows' ? rdpMsg(s, r) : `Opening ${s.name} in Screen Sharing…` +
       (r.copied ? ' Password copied to clipboard (cleared in 45 s).' : ''));
     refreshServers();
   } catch (e) { toast(cleanErr(e), true); }
@@ -1037,8 +1077,10 @@ $('#serverDlg').addEventListener('close', async () => {
       if (e.muted.checked && ids.length) await setMute(ids, true);
       toast(`Added ${ids.length} server${ids.length === 1 ? '' : 's'}`);
     } else {
+      const prev = servers.find(x => x.id === e.id.value);
+      const learned = prev?.autoName && prev.host === e.host.value ? prev.name : e.host.value; // keep the hostname already learned
       const saved = await api.servers.save({ ...base(), id: e.id.value || undefined, host: e.host.value,
-        name: e.inherit.checked ? e.host.value : e.name.value, autoName: e.inherit.checked }); // inherit: the IP is the temporary name
+        name: e.inherit.checked ? learned : e.name.value, autoName: e.inherit.checked }); // inherit: the IP is the temporary name
       if (saved?.id && e.muted.checked !== isMuted(saved.id)) await setMute([saved.id], e.muted.checked);
     }
   } catch (err) { toast(`Save failed: ${cleanErr(err)}`, true); }
@@ -1055,12 +1097,10 @@ async function deleteServer(s) {
 $('#addBtn').onclick = () => editServer({ group: modeGroup() && modeGroup() !== UNGROUPED ? modeGroup() : '' }); // environment: the switcher's
 $('#filter').oninput = renderServers;
 $('#availFilter').onchange = renderServers;
-// Colored availability filter (a native <select> popup ignores option colors on macOS): the hidden select keeps the value.
-{
-  const sel = $('#availFilter');
-  const OPTS = [['all', 'All states', ''], ['up', 'Available', 'up'], ['down', 'Not available', 'down'], ['none', 'Not checked', 'none']];
+// Colored filter (a native <select> popup ignores option colors on macOS): the hidden select keeps the value.
+function coloredFilter(sel, OPTS, title) {
   const label = v => OPTS.find(o => o[0] === v);
-  const btn = el('button', { type: 'button', className: 'afbtn', title: 'Filter by availability (State column)' });
+  const btn = el('button', { type: 'button', className: 'afbtn', title });
   const menu = el('div', { className: 'afmenu', hidden: true });
   const wrap = el('div', { className: 'afilter' }, btn, menu);
   const item = (o, cls) => [el('span', { className: 'afdot ' + o[2] }), el('span', { className: 'aft ' + o[2], textContent: o[1] }), ...(cls ? [el('span', { className: 'afcar', textContent: '▾' })] : [])];
@@ -1073,6 +1113,8 @@ $('#availFilter').onchange = renderServers;
   sel.before(wrap);
   paint();
 }
+coloredFilter($('#availFilter'), [['all', 'All states', ''], ['up', 'Available', 'up'], ['down', 'Not available', 'down'], ['none', 'Not checked', 'none']], 'Filter by availability (State column)');
+coloredFilter($('#bcastFilter'), [['all', 'All states', ''], ['up', 'Connected', 'up'], ['down', 'Not connected', 'down']], 'Filter the terminals by connection state');
 $('#navAll').onclick = () => setMode('all');
 $('#navFav').onclick = () => setMode('fav');
 $('#navUsers').onclick = () => setMode('users');
@@ -1202,6 +1244,11 @@ async function openSettings(focusKey = false) {
   f.elements.invRefresh.value = String(invRefresh());
   f.elements.restoreTabs.checked = restoreTabsOn();
   f.elements.fmClick.value = fmSingleClick() ? 'single' : 'double';
+  f.elements.rdpClient.value = aiSettings.rdp.client;
+  $('#rdpHint').textContent = aiSettings.rdp.installing ? 'FreeRDP is installing in the background…'
+    : aiSettings.rdp.installed ? 'FreeRDP is installed (Homebrew).'
+    : aiSettings.rdp.brew ? 'Choosing FreeRDP installs it with Homebrew in the background (a few minutes).'
+    : 'FreeRDP needs Homebrew (brew.sh), then: brew install freerdp';
   f.elements.navMode.value = navTreeOn() ? 'tree' : 'flat';
   f.elements.navBg.checked = navBgOn();
   f.elements.navBg.disabled = !navTreeOn();
@@ -1472,6 +1519,10 @@ $('#settingsForm').addEventListener('submit', async e => {
     if (f.availOn.checked !== aiSettings.avail.on || Number(f.availSec.value) !== aiSettings.avail.intervalSec) {
       await api.settings.setAvail({ on: f.availOn.checked, intervalSec: f.availSec.value });
     }
+    if (f.rdpClient.value !== aiSettings.rdp.client) {
+      const r = await api.settings.setRdpClient(f.rdpClient.value);
+      if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
+    }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
     try { localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav(); localStorage.setItem('appearance', JSON.stringify(readAppear(f))); } catch { /* ignore */ }
     $('#settingsDlg').close('save');
@@ -1544,6 +1595,7 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   const term = new Terminal({
     cursorBlink: true, fontSize: appear.termSize, fontFamily: 'Menlo, monospace',
     theme: termTheme(),
+    scrollback: 100000, // ponytail: keep the whole session while connected (reconnect builds a fresh terminal); ~100 MB worst case per tab, lower it if memory bites
   });
   allTerms.set(term, () => refit());
   const fit = new FitAddon.FitAddon();
@@ -1941,13 +1993,18 @@ $('#scriptsManual').onclick = () => api.help.manual('scripting');
 // ================= home: Broadcast module =================
 // One terminal per pane (saved servers or localhost); keys typed in a checked pane go to every checked pane.
 const bcast = { panes: [], localNo: 0, scripts: null, mini: false };
-const bcastTargets = () => bcast.panes.filter(p => p.t?.id && p.chk.checked);
+const bcastUp = p => !!p.t?.id && !p.failed;
+const bcastTargets = () => bcast.panes.filter(p => p.t?.id && p.chk.checked && !p.el.hidden); // filtered-out terminals receive nothing
 function bcastSend(from, d) {
   for (const p of $('#bcastOn').checked && from.chk.checked ? bcastTargets() : [from]) if (p.t?.id) api.ssh.write(p.t.id, d);
 }
 function paintBcast() {
   const n = bcast.panes.length, on = bcast.panes.filter(p => p.chk.checked).length;
   $('#bcastBadge').textContent = n ? `${on} of ${n} receiving` : '';
+  const fl = $('#bcastFilter').value;
+  for (const p of bcast.panes) p.el.hidden = fl !== 'all' && bcastUp(p) !== (fl === 'up');
+  const up = bcast.panes.filter(bcastUp).length;
+  $('#bcastConn').replaceChildren(...(n ? [el('span', { className: 'ok', textContent: `● ${up} connected` }), ' · ', el('span', { className: up < n ? 'error' : 'muted', textContent: `● ${n - up} disconnected` })] : []));
   $('#bcastGrid').querySelector('.empty').hidden = n > 0;
   $('#bcastAll').checked = n > 0 && on === n;
   const bad = bcast.panes.filter(p => p.failed).length;
@@ -2007,7 +2064,10 @@ function bcastEnlarge(pane) {
 }
 $('#bcastOn').onchange = paintBcast;
 // Select all: checked when every terminal receives, dash when only some do.
-$('#bcastAll').onchange = e => { for (const p of bcast.panes) p.chk.checked = e.target.checked; paintBcast(); };
+$('#bcastAll').onchange = e => { for (const p of bcast.panes) if (!p.el.hidden) p.chk.checked = e.target.checked; paintBcast(); };
+$('#bcastFilter').onchange = paintBcast;
+$('#bcastCloseAll').onclick = () => { if (bcast.panes.length && confirm(`Close all ${bcast.panes.length} terminals?`)) [...bcast.panes].forEach(bcastClose); };
+$('#bcastCloseDown').onclick = () => [...bcast.panes].filter(p => !bcastUp(p) && !p.busy).forEach(bcastClose); // connecting ones are left alone
 // Add server: a tree of groups (native <details>), filtered by every field; stays open to add several.
 function bcastOptions() {
   const f = $('#bcastQ').value.trim().toLowerCase();
@@ -2015,7 +2075,9 @@ function bcastOptions() {
   const tree = groupNames().map(g => {
     const list = servers.filter(s => groupOf(s) === g && hit(s)).sort((a, b) => a.name.localeCompare(b.name));
     if (!list.length) return null;
-    return el('details', { open: true }, tintGroup(el('summary', {}, el('span', { textContent: g }), el('small', { textContent: list.length })), g === UNGROUPED ? '' : g),
+    return el('details', { open: true }, tintGroup(el('summary', {}, el('span', { textContent: g }), el('small', { textContent: list.length }),
+      el('button', { type: 'button', className: 'bcall', textContent: 'Add all', title: `Add every server of ${g} (the ones already added are skipped)`,
+        onclick: e => { e.preventDefault(); e.stopPropagation(); for (const s of list) if (!bcast.panes.some(p => p.s.id === s.id)) bcastAddPane(s); } })), g === UNGROUPED ? '' : g),
       ...list.map(s => el('button', { type: 'button', className: 'bcitem', onclick: () => bcastAddPane(s) },
         el('b', { textContent: s.name }), el('small', { className: 'mono', textContent: `${s.username || ''}@${s.host}` }))));
   }).filter(Boolean);
@@ -2055,14 +2117,17 @@ function bcastAddPane(s, { connect = true, on = true } = {}) {
     pane.failed = false;
     pane.el.classList.remove('failed', 'idle');
     pane.setStatus('connecting…');
+    pane.busy = true;
     paintBcast();
     let connId;
-    try { connId = await api.ssh.connect(s.id); } catch (e) { return bcast.panes.includes(pane) && pane.fail(`failed: ${cleanErr(e)}`); }
+    try { connId = await api.ssh.connect(s.id); } catch (e) { pane.busy = false; return bcast.panes.includes(pane) && pane.fail(`failed: ${cleanErr(e)}`); }
+    pane.busy = false;
     if (!bcast.panes.includes(pane)) return s.local || api.ssh.disconnect(connId); // closed while connecting
     pane.connId = connId;
     pane.setStatus(s.local ? 'this computer' : `${s.username}@${s.host}`);
     pane.t = makeTerm(host, connId, undefined, s.local ? LOCAL : s.id, { input: d => bcastSend(pane, d) });
     bcastFont(pane);
+    pane.t.ready.then(paintBcast); // the shell id arrives a moment after the terminal is created
   };
   chk.onchange = paintBcast;
   pane.el = el('section', { className: 'bcpane' },
@@ -2210,9 +2275,11 @@ async function tabMenu(sid) {
   const pick = await api.menu([
     { id: 'details', label: 'Get server details' },
     { id: 'edit', label: 'Edit Server', enabled: !s.local },
+    { id: 'refreshName', label: 'Refresh host name', enabled: !!s.autoName && canEdit(s) },
     { id: 'copyIp', label: 'Copy host IP', enabled: !s.local && !!s.host },
     { id: 'copyName', label: 'Copy host name' },
     { id: 'info', label: 'Server info' },
+    { sep: true },
     { id: 'mute', label: isMuted(sid) ? 'Unmute notifications' : 'Mute notifications' },
     ...(s.group ? [{ id: 'muteGroup', label: allMuted(idsOfGroup(s.group)) ? `Unmute all servers in ${s.group}` : `Mute all servers in ${s.group}` }] : []),
     { sep: true },
@@ -2231,6 +2298,7 @@ async function tabMenu(sid) {
     details: () => serverDetails(s),
     edit: () => editServer(s),
     copyIp: () => copyText(s.host),
+    refreshName: () => refreshNames([s]),
     copyName: () => copyText(s.name),
     info: () => showServerInfo(s),
     mute: () => setMute([sid], !isMuted(sid)),
@@ -2412,6 +2480,13 @@ async function openServer(s) {
   const openInTerminal = dir => runInTerminal(`cd ${shq(dir)}\r`);
 
   q('.tnew').onclick = () => newSession();
+  q('.tdownload').onclick = () => {
+    if (!active) return;
+    const a = el('a', { download: `${s.name}-${active.title}-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.txt`.replace(/[\\/]/g, '_'),
+      href: URL.createObjectURL(new Blob([termText(active.t.term, Infinity) + '\n'], { type: 'text/plain' })) });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   // Drag terminal session tabs to reorder; the list follows the new order.
   dragReorder(q('.ttablist'), '.ttab', () => {
     const order = [...q('.ttablist').children];
@@ -3373,7 +3448,7 @@ async function openServer(s) {
     const cur = servers.find(x => x.id === s.id) || s;
     const tabs = el('div', { className: 'sitabs' }, ...[['info', 'Info'], ['conn', 'Connection settings']].map(([k, l]) =>
       el('button', { type: 'button', className: v.info.tab === k ? 'on' : '', textContent: l, onclick: () => { v.info.tab = k; paintInfo(); } })));
-    const head = el('div', { className: 'sphead' }, el('b', { textContent: cur.name, title: cur.name }), el('span', { className: 'grow' }),
+    const head = el('div', { className: 'sphead' }, el('b', { textContent: cur.name, title: cur.name }), inheritedTag(cur), el('span', { className: 'grow' }),
       iconBtn('×', 'Close', () => { v.info.open = false; paintInfo(); }));
     const body = v.info.tab === 'info' ? (await detailsTable(cur)).table : connSettings(cur);
     if (!v.info.open) return;

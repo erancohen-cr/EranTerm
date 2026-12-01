@@ -203,12 +203,21 @@ function initDeployments(panel) {
       d.targets = on ? [...new Set([...d.targets, ...ids])] : d.targets.filter(id => !ids.includes(id));
       rerender();
     };
+    // Hide the server list (filter + chips) to keep the editor short; remembered across restarts.
+    const listHidden = localStorage.getItem('deploy.hideServers') === '1';
+    const filterRow = el('div', { className: 'dfilter', hidden: listHidden }, gsel, q,
+      el('button', { textContent: 'Select shown', onclick: () => pickShown(true) }),
+      el('button', { textContent: 'Clear shown', onclick: () => pickShown(false) }));
+    const chipBox = el('div', { className: 'dchips', hidden: listHidden }, ...chips);
+    const hideBtn = el('button', { className: 'linkbtn', textContent: listHidden ? 'Show list' : 'Hide list', onclick: () => {
+      const h = !chipBox.hidden;
+      chipBox.hidden = filterRow.hidden = h;
+      hideBtn.textContent = h ? 'Show list' : 'Hide list';
+      localStorage.setItem('deploy.hideServers', h ? '1' : '0');
+    } });
     const targets = el('section', { className: 'dcard' },
-      el('header', {}, el('b', { textContent: 'Target servers' }), hint(`${d.targets.length} selected`)),
-      el('div', { className: 'dfilter' }, gsel, q,
-        el('button', { textContent: 'Select shown', onclick: () => pickShown(true) }),
-        el('button', { textContent: 'Clear shown', onclick: () => pickShown(false) })),
-      el('div', { className: 'dchips' }, ...chips),
+      el('header', {}, el('b', { textContent: 'Target servers' }), hint(`${d.targets.length} selected`), el('span', { className: 'grow' }), hideBtn),
+      filterRow, chipBox,
       el('label', { className: 'chk' }, (() => {
         const cb = el('input', { type: 'checkbox', checked: d.parallel });
         cb.onchange = () => { d.parallel = cb.checked; touch(); };
