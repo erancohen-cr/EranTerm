@@ -1,19 +1,19 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, dialog, shell, clipboard, Menu } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, dialog, shell, clipboard, Menu, Notification } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { Client } = require('ssh2');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const zlib = require('node:zlib');
 const { StringDecoder } = require('node:string_decoder');
 const util = require('node:util');
 const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd } = require('./maint');
 const winlogs = require('./winlogs');
-const { invCmd, parseInv } = require('./inventory');
-const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision } = require('./util');
+const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
+const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
 
@@ -155,6 +155,7 @@ const AUDIT = {
   'settings:setAutoUpdate': on => ({ action: 'settings.autoUpdate', detail: onOff(on) }),
   'settings:setLog': a => ({ action: 'settings.logFile', detail: a.logToFile ? `on · ${a.logDir}` : 'off' }),
   'settings:setAi': a => ({ action: 'settings.ai', detail: `${a.provider}${a.model ? ' · ' + a.model : ''}${a.key ? ' · new key' : ''}` }),
+  'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
   'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
   'account:backupNow': () => ({ action: 'account.backup' }),
@@ -171,7 +172,8 @@ const AUDIT = {
   'remote:open': id => ({ action: 'desktop.open', target: srvName(id) }),
   'sftp:mkdir': (c, dir) => ({ action: 'file.mkdir', target: connName(c), detail: dir }),
   'sftp:delete': (c, t) => ({ action: 'file.delete', target: connName(c), detail: typeof t === 'string' ? t : JSON.stringify(t) }),
-  'sftp:upload': (c, dir, locals, _x, resume) => ({ action: 'file.upload', target: connName(c), detail: `${(locals || []).length} item(s) → ${dir}${resume ? ' (resumed)' : ''}` }),
+  'sftp:upload': (c, dir, locals, _x, resume) => ({ action: 'file.upload', target: connName(c),
+    detail: `${(locals || []).map(lp => { let n = null; try { n = localSize(lp); } catch {} return `${path.basename(lp)} (${fmtSize(n)})`; }).join(', ')} → ${dir}${resume ? ' (resumed)' : ''}` }),
   'sftp:download': (c, remote, _d, _x, resumeTo) => ({ action: 'file.download', target: connName(c), detail: remote + (resumeTo ? ' (resumed)' : '') }),
   'ssh:kill': (c, pid, force) => ({ action: 'process.kill', target: connName(c), detail: `PID ${pid}${force ? ' (force)' : ''}` }),
   'maint:dropCaches': c => ({ action: 'maintenance.dropCaches', target: connName(c) }),
@@ -439,16 +441,28 @@ ipcMain.handle('users:delete', (_e, id) => {
   // servers that used it fall back to their own (empty) credentials
   writeServers(servers().map(x => (x.userId === id ? { ...x, userId: '' } : x)));
 });
-// A server added with 'inherit the name' gets its hostname as soon as we learn it (reverse DNS after the first keep alive, or uname on connect).
+// A server with 'inherit host name' follows its hostname: set once known (reverse DNS after the first keep alive),
+// then kept in sync on every connect (uname / hostname) and by 'Refresh host name'.
 function autoRename(id, hostname) {
   const s = servers().find(x => x.id === id);
   const name = String(hostname || '').trim().replace(/\.$/, '').slice(0, 100);
   if (!s?.autoName || !name || name === s.name) return;
-  patchServer(id, { name, autoName: false });
+  patchServer(id, { name });
+  audit({ action: 'server.autoRename', target: s.name, detail: `${s.name} → ${name} · ${s.host}` });
   console.info(`Server ${s.host} renamed to its hostname: ${name}`);
   send('servers:changed');
 }
 const patchServer = (id, patch) => writeServers(servers().map(x => (x.id === id ? { ...x, ...patch } : x)));
+// 'Refresh host name' (server / group menu): asks the server for its hostname now; reuses an open connection.
+ipcMain.handle('servers:refreshName', async (_e, id) => {
+  if (!servers().find(x => x.id === id)?.autoName) return null;
+  const open = [...conns.values()].find(c => c.serverId === id && !c.err);
+  const connId = open ? null : await openConn(id);
+  const c = open || conns.get(connId);
+  try { autoRename(id, (await exec(c.conn, 'hostname')).trim().split(/\s+/)[0]); } // `hostname` works on Linux, macOS and Windows
+  finally { if (connId) c.conn.end(); }
+  return servers().find(x => x.id === id)?.name;
+});
 
 ipcMain.handle('servers:list', () => servers().map(publicServer));
 
@@ -472,7 +486,7 @@ ipcMain.handle('servers:save', async (_e, s) => {
     passwordEnc: s.password ? enc(s.password) : prev?.passwordEnc || '',
     os: type === 'rdp' ? 'windows' : prev?.host === String(s.host) ? prev.os || '' : '', // new host: detect again
     noProbe: !!s.noProbe, // keep alive checks off for this server
-    autoName: prev && String(s.name || s.host) !== prev.name ? false : s.autoName !== undefined ? !!s.autoName : prev?.autoName, // renaming by hand ends the auto name
+    autoName: s.autoName !== undefined ? !!s.autoName : prev && String(s.name || s.host) !== prev.name ? false : prev?.autoName, // an explicit flag (the form's checkbox) wins; renaming by hand ends the auto name
     // named by IP for now: the hostname replaces it once known
   };
   if (rec.team && isTeamAdmin()) await teamPut('server', rec.id, cloud.splitServer(rec).shared);
@@ -693,6 +707,7 @@ ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
 ipcMain.handle('log:openFolder', () => shell.openPath(logSettings().logDir));
 ipcMain.handle('settings:get', () => ({
   version: app.getVersion(),
+  rdp: { client: rdpClientEff(), installed: !!freerdpBin(), brew: !!BREW, installing: !!freerdpInstalling },
   autoUpdate: autoUpdateOn(),
   avail: availSettings(),
   ...logSettings(),
@@ -794,6 +809,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
           : (await exec(conn, OS_INFO_CMD).catch(() => '')).trim().replace(/\s+/g, ' ');
         patchServer(serverId, { osInfo: distro.slice(0, 200), kernel: os === 'windows' ? '' : c.uname.slice(0, 300), osAt: Date.now() });
         if (os !== 'windows') autoRename(serverId, c.uname.split(/\s+/)[1]); // `uname -a`: Linux <hostname> <kernel> …
+        else if (servers().find(x => x.id === serverId)?.autoName) autoRename(serverId, (await exec(conn, 'hostname').catch(() => '')).trim().split(/\s+/)[0]); // Windows: `hostname` works in cmd and PowerShell
       });
     }).catch(() => {});
     resolve(connId);
@@ -894,6 +910,15 @@ ipcMain.handle('inv:get', async (_e, connId, section) => {
   return parseInv(section, win, await exec(getConn(connId).conn, invCmd(section, win), true));
 });
 
+// Start / stop / restart a service from Inventory. Linux and macOS system services need root (sudoExec);
+// macOS user agents run as the login user. Windows: the SSH login must be an administrator.
+ipcMain.handle('inv:service', async (_e, connId, name, action, domain) => {
+  const os = await connOs(connId);
+  const cmd = svcCmd(os === 'windows' || os === 'macos' ? os : 'linux', name, action, domain);
+  if (os === 'windows' || (os === 'macos' && domain === 'user')) return exec(getConn(connId).conn, cmd, true);
+  return sudoExec(connId, cmd);
+});
+
 // ---------- maintenance actions (need root) ----------
 // Runs cmd with stdin input; rejects on non-zero exit.
 const execInput = (conn, cmd, input) => new Promise((resolve, reject) => {
@@ -915,7 +940,7 @@ async function sudoExec(connId, cmd) {
   try {
     return await exec(c.conn, `sudo -n ${script}`, true);
   } catch (err) {
-    if (!/password is required|a terminal is required|askpass/i.test(err.message)) throw err;
+    if (!/password is required|a terminal is required|askpass|interactive authentication is required/i.test(err.message)) throw err; // last one: sudo-rs (Ubuntu 25.10+)
     const s = withCreds(servers().find(x => x.id === c.serverId));
     if (!s?.passwordEnc) {
       throw new Error('This needs root. Allow passwordless sudo for this user, or save the user\'s password on the server so EranTerm can enter it.');
@@ -926,6 +951,7 @@ async function sudoExec(connId, cmd) {
 }
 
 ipcMain.handle('ssh:kill', async (_e, connId, pid, force) => {
+  if (await isWin(connId)) return exec(getConn(connId).conn, winKillCmd(pid, force), true); // other users' processes need an admin login
   const cmd = killCmd(pid, force); // validates the PID
   try { await exec(getConn(connId).conn, cmd, true); } // own processes: no sudo needed
   catch (err) {
@@ -967,7 +993,109 @@ function copyPassword(s) {
   return { copied: true };
 }
 
+// ---------- FreeRDP: optional RDP client that logs in with the saved password ----------
+// Installed with the user's Homebrew (no admin password needed); without Homebrew we stay on Windows App.
+// settings.json rdpClient: '' = not asked yet, 'windowsapp', 'freerdp'.
+const BREW = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find(p => fs.existsSync(p)) || '';
+const freerdpBin = () => (BREW ? ['sdl-freerdp', 'sdl-freerdp3'].map(n => path.join(path.dirname(BREW), n)).find(p => fs.existsSync(p)) : '') || '';
+const rdpClientPref = () => readJson('settings.json', {}).rdpClient || '';
+const rdpClientEff = () => rdpClientPref() || (freerdpBin() ? 'freerdp' : 'windowsapp');
+const setRdpClient = c => writeJson('settings.json', { ...readJson('settings.json', {}), rdpClient: c });
+let freerdpInstalling = null;
+function installFreerdp() {
+  if (!BREW) return Promise.reject(new Error('FreeRDP needs Homebrew (brew.sh).'));
+  freerdpInstalling ||= new Promise((res, rej) => {
+    console.info('FreeRDP: brew install freerdp');
+    const p = spawn(BREW, ['install', 'freerdp'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: { ...process.env, PATH: `${path.dirname(BREW)}:/usr/bin:/bin:/usr/sbin:/sbin`, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ENV_HINTS: '1' },
+    });
+    let err = '';
+    p.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    p.on('error', rej);
+    p.on('close', code => (code === 0 && freerdpBin() ? res()
+      : rej(new Error(`brew install freerdp failed (exit ${code}): ${err.trim().split('\n').pop() || 'no output'}`))));
+  }).then(() => {
+    console.info('FreeRDP: installed', freerdpBin());
+    new Notification({ title: 'FreeRDP installed', body: 'Remote Desktop now logs in with the saved password.' }).show();
+  }, e => {
+    console.error('FreeRDP:', e.message);
+    new Notification({ title: 'FreeRDP install failed', body: `${e.message} Remote Desktop keeps using Windows App.` }).show();
+    throw e;
+  }).finally(() => { freerdpInstalling = null; });
+  return freerdpInstalling;
+}
+// Kicks off the install without waiting; callers report { installing: true }.
+const startFreerdpInstall = () => { installFreerdp().catch(() => { /* notified above */ }); return { installing: true }; };
+
+// Which client opens this connection: { bin } for FreeRDP, else Windows App (+ installing when FreeRDP is on its way).
+async function rdpRoute() {
+  let pref = rdpClientPref();
+  const bin = freerdpBin();
+  if (!pref && !bin && BREW) { // first RDP open: offer FreeRDP once
+    const { response } = await dialog.showMessageBox(win, {
+      message: 'Install FreeRDP for automatic password login?',
+      detail: "Windows App can't take a saved password, so you paste it at every login. FreeRDP logs in for you.\n\n"
+        + 'EranTerm installs it with Homebrew in the background (a few minutes). This connection opens in Windows App meanwhile.\n\n'
+        + 'You can change this any time in Settings → General.',
+      buttons: ['Install', 'Not now'], defaultId: 0, cancelId: 1,
+    });
+    pref = response === 0 ? 'freerdp' : 'windowsapp';
+    setRdpClient(pref);
+    audit({ action: 'settings.rdpClient', detail: pref });
+  }
+  if ((pref || 'freerdp') === 'freerdp' && bin) return { bin };
+  if (pref === 'freerdp') return startFreerdpInstall();
+  return {};
+}
+
+// Servers with a FreeRDP window open (id → pid). The renderer greys their Desktop button ('rdp:active');
+// clicking it again brings that FreeRDP window to the front instead of opening a second one.
+// ponytail: only FreeRDP is tracked; Windows App runs outside EranTerm, so we can't see its windows.
+const rdpOpen = new Map();
+const sendRdpOpen = () => { if (win && !win.isDestroyed()) send('rdp:active', [...rdpOpen.keys()]); };
+const FOCUS_JXA = "function run(a) { ObjC.import('AppKit'); const p = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(a[0])); return !p.isNil() && p.activateWithOptions($.NSApplicationActivateAllWindows); }";
+const focusPid = pid => new Promise(res => {
+  execFile('osascript', ['-l', 'JavaScript', '-e', FOCUS_JXA, String(pid)], (err, out) => res(!err && String(out).trim() === 'true'));
+});
+// Arguments go through stdin (/args-from:stdin), so the password never shows up in `ps`.
+function launchFreerdp(bin, s) {
+  const clean = v => String(v ?? '').replace(/[\r\n]/g, '');
+  const host = s.host.includes(':') ? `[${s.host}]` : s.host;
+  const args = [
+    `/v:${clean(host)}:${Number(s.port) || 3389}`,
+    s.username && `/u:${clean(s.username)}`,
+    s.domain && `/d:${clean(s.domain)}`,
+    s.passwordEnc && `/p:${clean(dec(s.passwordEnc))}`,
+    `/t:${clean(s.name)}`,
+    '+dynamic-resolution', '+clipboard', '/sound', '/cert:tofu', // tofu: trust on first use, ask if it changes
+  ].filter(Boolean);
+  const p = spawn(bin, ['/args-from:stdin'], { detached: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  let err = '';
+  p.stderr.on('data', d => { err = (err + d).slice(-2000); });
+  rdpOpen.set(s.id, p.pid);
+  sendRdpOpen();
+  const done = () => { if (rdpOpen.get(s.id) === p.pid && rdpOpen.delete(s.id)) sendRdpOpen(); };
+  p.on('exit', done);
+  p.on('error', done); // could not start: no 'exit' follows
+  p.on('close', code => { if (code) console.warn(`FreeRDP to ${s.name} exited ${code}: ${err.trim().split('\n').pop() || ''}`); });
+  p.on('error', e => console.error('FreeRDP:', e.message));
+  p.stdin.on('error', () => { /* exited before reading */ });
+  p.stdin.end(args.join('\n') + '\n');
+  p.unref();
+}
+
 async function launchRdp(s) {
+  if (rdpOpen.has(s.id)) {
+    if (await focusPid(rdpOpen.get(s.id))) return { client: 'freerdp', focused: true };
+    throw new Error(`Could not bring the FreeRDP window for ${s.name} to the front.`);
+  }
+  const route = await rdpRoute();
+  if (route.bin) {
+    launchFreerdp(route.bin, s);
+    patchServer(s.id, { lastSeen: Date.now() });
+    return { client: 'freerdp' };
+  }
   const dir = dataFile('rdp');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${s.name.replace(/[^\w.-]+/g, '_')}-${s.id.slice(0, 8)}.rdp`);
@@ -979,9 +1107,10 @@ async function launchRdp(s) {
       : `Could not open the RDP file: ${err}`);
   }
   patchServer(s.id, { lastSeen: Date.now() });
-  return copyPassword(s);
+  return { client: 'windowsapp', installing: !!route.installing, ...copyPassword(s) };
 }
 
+ipcMain.handle('rdp:active', () => [...rdpOpen.keys()]);
 ipcMain.handle('rdp:open', async (_e, serverId) => {
   const s = withCreds(servers().find(x => x.id === serverId));
   if (!s) throw new Error('Server not found');
@@ -1045,8 +1174,8 @@ async function probeAll() {
   for (const k of Object.keys(avail)) delete avail[k];
   Object.assign(avail, Object.fromEntries(res));
   send('avail:update', avail);
-  for (const s of list) { // first keep alive that answers: try the hostname from reverse DNS
-    if (s.autoName && avail[s.id]?.server === 'up' && net.isIP(s.host)) require('node:dns').promises.reverse(s.host).then(n => autoRename(s.id, n[0])).catch(() => {});
+  for (const s of list) { // first keep alive that answers: try the hostname from reverse DNS (only while still named by IP)
+    if (s.autoName && s.name === s.host && avail[s.id]?.server === 'up' && net.isIP(s.host)) require('node:dns').promises.reverse(s.host).then(n => autoRename(s.id, n[0])).catch(() => {});
   }
 }
 function scheduleAvail() {
@@ -1055,6 +1184,13 @@ function scheduleAvail() {
     .finally(() => { availTimer = setTimeout(scheduleAvail, availSettings().intervalSec * 1000); });
 }
 ipcMain.handle('avail:get', () => avail);
+ipcMain.handle('settings:setRdpClient', (_e, c) => {
+  if (c !== 'freerdp' && c !== 'windowsapp') throw new Error('Unknown RDP client');
+  setRdpClient(c);
+  if (c !== 'freerdp' || freerdpBin()) return {};
+  if (!BREW) throw new Error('FreeRDP needs Homebrew. Install it from brew.sh, or run: brew install freerdp');
+  return startFreerdpInstall();
+});
 ipcMain.handle('settings:setAvail', (_e, { on, intervalSec }) => {
   writeJson('settings.json', { ...readJson('settings.json', {}), avail: { on: !!on, intervalSec: Math.max(10, Number(intervalSec) || 60) } });
   scheduleAvail();
@@ -1254,8 +1390,10 @@ async function putFile(sftp, local, remote, prog, ctl, resume) {
   const start = have > 0 && have <= size ? have : 0;
   if (start) prog.add(start);
   if (start === size && size > 0) return; // already complete
+  ctl.partial = remote; // removed if the upload fails or is cancelled (see sftp:upload)
   await pipeFile(fs.createReadStream(local, { start, highWaterMark: 256 * 1024 }),
     sftp.createWriteStream(remote, { flags: start ? 'r+' : 'w', start }), ctl, prog);
+  ctl.partial = null;
 }
 // Bytes of a local file or folder (what tar/SFTP will send, give or take tar headers).
 function localSize(p) {
@@ -1341,8 +1479,9 @@ ipcMain.handle('sftp:upload', async (_e, connId, remoteDir, locals, xferId, resu
     locals = r.filePaths;
   }
   const ctl = xferCtl(xferId);
+  let sftp = null;
   try {
-    const sftp = await sftpOf(connId);
+    sftp = await sftpOf(connId);
     const winHost = await isWin(connId);
     const total = locals.reduce((n, lp) => { try { return n + localSize(lp); } catch { return n; } }, 0);
     const prog = progress(xferId, locals.length === 1 ? path.basename(locals[0]) : `${locals.length} items`, total);
@@ -1353,6 +1492,14 @@ ipcMain.handle('sftp:upload', async (_e, connId, remoteDir, locals, xferId, resu
       else await tarUpload(getConn(connId).conn, lp, remoteDir, n => prog.add(n), ctl); // folders restart (tar can't resume)
     }
     prog.end();
+  } catch (e) {
+    // Failed or cancelled mid-file: delete the partial file if the connection still works (a dead one keeps it, so Resume can continue).
+    // ponytail: tar folder uploads (Linux/macOS) leave what was extracted; deleting the folder could hit files that were already there.
+    if (ctl.partial && sftp) {
+      const t = new Promise(r => setTimeout(r, 5000)); // a hung connection must not hold the error
+      await Promise.race([p(cb => sftp.unlink(ctl.partial, cb)).then(() => console.info(`Upload stopped: removed partial ${ctl.partial}`), () => {}), t]);
+    }
+    throw e;
   } finally { xfers.delete(xferId); }
   return locals.length;
 });
@@ -1452,8 +1599,11 @@ ipcMain.handle('deploy:run', (_e, d) => {
       const { conn } = conns.get(connId);
       if (ac.signal.aborted) { conn.end(); throw new Error('Cancelled'); } // Stop pressed while connecting
       const pids = new Set();
-      // Stop: kill the remote commands, then drop the connection (which ends uploads and checks too).
+      const ctl = xferCtl(); // uploads: Stop kills the local tar and rejects the pending upload
+      // Stop: kill the remote commands, then drop the connection (which ends checks too).
       const kill = () => {
+        ctl.cancelled = true;
+        for (const f of [...ctl.stops]) f();
         const drop = () => conn.destroy();
         setTimeout(drop, 3000); // the kill command itself must not hang the stop
         if (pids.size) exec(conn, killTreeCmd([...pids])).catch(() => {}).finally(drop);
@@ -1462,7 +1612,7 @@ ipcMain.handle('deploy:run', (_e, d) => {
       ac.signal.addEventListener('abort', kill, { once: true });
       return {
         exec: (script, onData) => runScript(conn, script, onData, pids),
-        upload: (local, dir) => tarUpload(conn, local, dir),
+        upload: (local, dir) => tarUpload(conn, local, dir, null, ctl),
         close: () => { ac.signal.removeEventListener('abort', kill); conn.end(); },
       };
     },

@@ -386,6 +386,7 @@ body.folded .navitem .gedit { display: none; }
 /* SSH (Connect) and Desktop buttons: one fixed width, label left, protocol status right */
 .actions .desk, .actions .conn { width: 96px; min-width: 0; padding: 5px 7px; display: inline-flex; align-items: center; justify-content: space-between; gap: 4px; vertical-align: middle; }
 .actions .desk.ph { visibility: hidden; }
+.actions .desk.live { opacity: .45; } /* FreeRDP open: click shows it */
 .actions .blbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av { flex: none; display: inline-block; }
 .av { width: 8px; height: 8px; border-radius: 50%; background: var(--line2); }
@@ -423,12 +424,18 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .invcard.open .invpeek { display: none; }
 .invsum { display: flex; flex-wrap: wrap; gap: 10px; }
 .invsum:empty, .invmsg:empty { display: none; }
-.invsum > div { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 14px; display: flex; flex-direction: column; min-width: 110px; }
+.invsum > div, .invsum > button { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 8px 14px; gap: 0; height: auto; display: flex; flex-direction: column; min-width: 110px; }
 .invsum small { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.invsum > button.pick { font: inherit; text-align: left; color: inherit; cursor: pointer; align-items: flex-start; }
+.invsum > button.pick:hover:not(.on) { border-color: var(--muted); } /* not the accent: that is the selected look */
+.invsum > button.pick.on { border-color: var(--accent); background: var(--accent-dim); box-shadow: 0 0 0 1px var(--accent) inset; }
+.invsum > button.pick.on small { color: var(--accent); }
 .invtable th { cursor: pointer; user-select: none; white-space: nowrap; }
 .invtable th.on { color: var(--fg); background: var(--panel2); }
 .invtable td { white-space: nowrap; }
 .invtable td.r { text-align: right; font-variant-numeric: tabular-nums; }
+.invtable .invact { width: 1%; white-space: nowrap; }
+.invtable .invact button.svc-restart { font-size: 24px; padding-bottom: 4px; } /* ⟳ draws much smaller than ▶ / ■ */
 .invtable td.wide { width: 100%; max-width: 0; min-width: 120px; overflow: hidden; text-overflow: ellipsis; } /* one line; full text in the tooltip */
 .invbar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: var(--line); margin-right: 8px; vertical-align: middle; overflow: hidden; }
 .invbar i { display: block; height: 100%; background: var(--accent); }
@@ -1123,6 +1130,7 @@ body.vresizing { cursor: row-resize; user-select: none; }
 .sinfo[hidden] { display: none; }
 .sinfo .sphead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 15px; }
 .sinfo .sphead b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sphead .inherited { flex: none; font-size: 11px; color: var(--muted, #888); border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
 .sitabs { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
 .sitabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--muted); padding: 7px 10px; font-weight: 600; }
 .sitabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
@@ -1156,3 +1164,22 @@ body.vresizing { cursor: row-resize; user-select: none; }
 /* Environments page: icon buttons as big as the server row buttons */
 #envsView button.icon { width: 30px; height: 28px; padding: 0; font-size: 17px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 #envsView .envcard .envhead, #envsView .envghead { gap: 6px; }
+
+/* server form: compact two-column rows */
+#serverDlg { width: 540px; }
+#serverDlg label { margin-bottom: 6px; }
+#serverDlg .two { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+#serverDlg .two.hp { grid-auto-flow: row; grid-template-columns: 1fr 110px; }
+#serverDlg .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#serverDlg .hint { margin: 0 0 6px; }
+
+/* Broadcast → Add server: "Add all" on a group row */
+.bcmenu summary { display: flex; align-items: center; gap: 6px; }
+.bcmenu summary .bcall { margin-left: auto; padding: 1px 8px; font-size: 11px; }
+#bcastTree summary.gc { background: color-mix(in srgb, var(--gc) 14%, var(--panel)); box-shadow: inset 3px 0 var(--gc); }
+#bcastTree summary.gc:hover { background: color-mix(in srgb, var(--gc) 22%, var(--panel)); }
+#bcastTree summary.gc span { color: var(--gc); }
+#bcastTree summary::before { font-size: 18px; line-height: 1; width: 16px; text-align: center; }
+#bcastConn .ok { color: var(--info); }
+#bcastConn .error { margin: 0; }
+.bcopts .linkbtn { align-self: center; font-size: 12px; text-decoration: underline; padding: 2px 4px; }

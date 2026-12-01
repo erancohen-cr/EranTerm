@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
-const { invCmd, parseInv, etimeSec, CAP_UNIX, PROC_UNIX, SVC_UNIX, START_UNIX, PKG_UNIX, APPS_UNIX, DEV_UNIX } = require('./inventory');
+const { invCmd, parseInv, svcCmd, winKillCmd, etimeSec, CAP_UNIX, PROC_UNIX, SVC_UNIX, START_UNIX, PKG_UNIX, APPS_UNIX, DEV_UNIX } = require('./inventory');
 
 test('etimeSec', () => {
   assert.strictEqual(etimeSec('03:04'), 184);
@@ -162,6 +162,49 @@ test('devices: Linux sysfs / lspci / input / lsblk, macOS JSON, Windows', () => 
   const w = parseInv('devices', true, '[{"name":"HID Keyboard Device","type":"Keyboard","vendor":"(Standard keyboards)","id":"HID\\\\VID_0E0F","status":"OK"},'
     + '{"name":"Generic Bus","type":"System"},{"name":"vmxnet3 Ethernet Adapter","type":"Net"}]');
   assert.deepStrictEqual(w.summary.map(x => x.label + '=' + x.v), ['Devices=2', 'Keyboard=1', 'Network card=1']);
+});
+
+test('counter tiles carry filters that match their counts', () => {
+  const check = r => {
+    for (const x of r.summary.filter(x => x.q)) {
+      const n = r.rows.filter(row => x.q.every(([k, re]) => new RegExp(re, 'i').test(String(row[k] ?? '')))).length;
+      assert.strictEqual(n, x.v, `${x.label}: filter finds ${n}, counter says ${x.v}`);
+    }
+    assert.ok(r.summary[0].all);
+  };
+  check(parseInv('packages', true, '[{"name":"a","source":"installer"},{"name":"b","source":"installer (this user)"},{"name":"c","source":"installer","sys":true},{"name":"KB1","source":"update"}]'));
+  check(parseInv('apps', true, '[{"name":"a","source":"installer"},{"name":"b","source":"installer (this user)"},{"name":"c","source":"Microsoft Store"}]'));
+  check(parseInv('services', true, '[{"name":"a","state":"Running","startup":"Auto"},{"name":"b","state":"Stopped","startup":"Auto (delayed)"},{"name":"c","state":"Stopped","startup":"Manual"}]'));
+  check(parseInv('services', false, 'SU a.service loaded active running A\nSU b.service loaded failed failed B\nSF c.service disabled\n'));
+  check(parseInv('startup', false, 'SD a.service\nSD b.timer\nCRON user:@reboot /x\n'));
+  check(parseInv('devices', false, 'USB 1:2\tv\tp\t09\t480\nUSB 3:4\tv\tq\t00\t12\nNET eth0\tm\tup\td\n'));
+  check(parseInv('packages', false, 'DP ii \tbash\t5\tamd64\t1\ts\nSN code 1 2 latest/stable x classic\n'));
+});
+
+test('service and kill commands: built per OS, unsafe input refused', () => {
+  assert.strictEqual(svcCmd('linux', 'nginx', 'stop'), 'if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl stop nginx.service; else service nginx stop; fi');
+  assert.match(svcCmd('linux', 'apt-daily.timer', 'start'), /systemctl start apt-daily\.timer;/);
+  assert.strictEqual(svcCmd('macos', 'com.x.agent', 'restart', 'user'), 'launchctl kickstart -k gui/$(id -u)/com.x.agent');
+  assert.strictEqual(svcCmd('macos', 'com.x.daemon', 'stop', 'system'), 'launchctl kill SIGTERM system/com.x.daemon');
+  const ps = svcCmd('windows', 'W32Time', 'stop'), b64 = ps.split(' ').pop();
+  assert.strictEqual(Buffer.from(b64, 'base64').toString('utf16le'), "Stop-Service -Name 'W32Time' -Force -ErrorAction Stop");
+  for (const bad of ['a;b', '$(reboot)', 'x y', '', '../x']) assert.throws(() => svcCmd('linux', bad, 'stop'), /Invalid service name/);
+  assert.throws(() => svcCmd('linux', 'nginx', 'disable'), /Unknown service action/);
+  assert.match(Buffer.from(winKillCmd(1234, true).split(' ').pop(), 'base64').toString('utf16le'), /^Stop-Process -Id 1234 -Force -ErrorAction Stop$/);
+  for (const bad of [0, 4, -1, '12;x', 1.5]) assert.throws(() => winKillCmd(bad), /Refusing/);
+});
+
+test('devices: serial numbers', () => {
+  const l = parseInv('devices', false, 'USB 0781:5581\tSanDisk\tUltra\t00\t480\t4C530001\nUSB 1d6b:0002\tLinux\tHub\t09\t480\t0000:00:14.0\n'
+    + 'BLK NAME="sda" SIZE="1" TYPE="disk" MODEL="SSD" TRAN="sata" VENDOR="ATA" SERIAL="S3Z9NB0K"\nSYS VMware, Inc.\tVMware7,1\tVMware-56 4d\n');
+  assert.deepStrictEqual(l.rows.map(x => [x.type, x.serial]), [['USB', '4C530001'], ['USB hub', '0000:00:14.0'], ['Disk', 'S3Z9NB0K'], ['Computer', 'VMware-56 4d']]);
+  const w = parseInv('devices', true, '[{"name":"Ultra","type":"DiskDrive","id":"USBSTOR\\\\DISK","serial":"  4C53  "},'
+    + '{"name":"Stick","type":"USB","id":"USB\\\\VID_0781&PID_5581\\\\4C530001"},{"name":"Rx","type":"USB","id":"USB\\\\VID_046D&PID_C534\\\\5&2A1B&0&2"},'
+    + '{"name":"Model","type":"ThisComputer","vendor":"VMware","serial":"Not Provided"}]');
+  assert.deepStrictEqual(w.rows.map(x => [x.type, x.serial]), [['Disk', '4C53'], ['USB', '4C530001'], ['USB', ''], ['Computer', '']]);
+  const m = parseInv('devices', false, 'SPJSON\n' + JSON.stringify({ SPHardwareDataType: [{ machine_name: 'MacBook Pro', serial_number: 'D4H' }],
+    SPUSBHostDataType: [{ _name: 'Bus', _items: [{ _name: 'Hub', USBDeviceKeySerialNumber: 'Not Provided' }] }] }));
+  assert.deepStrictEqual(m.rows.map(x => [x.type, x.name, x.serial]), [['Computer', 'MacBook Pro', 'D4H'], ['USB hub', 'Hub', '']]);
 });
 
 test('unix commands run on this machine', { skip: process.platform === 'win32' && 'needs a Unix shell' }, () => {

@@ -8,3 +8,4 @@ dist/
 *.blockmap
 client_secret_*.json
 google-oauth.json
+.claude/

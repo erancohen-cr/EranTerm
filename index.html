@@ -103,7 +103,7 @@
         </div>
         <div id="bcastView" hidden>
           <header class="pagehead">
-            <h1>Broadcast</h1><button id="bcastHelp" class="sc-help icon" title="How Broadcast works (manual)">?</button><span class="badge" id="bcastBadge"></span>
+            <h1>Broadcast</h1><button id="bcastHelp" class="sc-help icon" title="How Broadcast works (manual)">?</button><span class="badge" id="bcastBadge"></span><span class="badge" id="bcastConn" title="Terminals connected / not connected (failed, dropped, connecting or waiting for Reconnect)"></span>
             <span class="grow"></span>
             <button id="bcastReconn" hidden title="Reconnect every Broadcast terminal that failed, dropped or is not connected yet"></button>
             <div class="bcadd">
@@ -123,6 +123,9 @@
           <div class="bcopts">
             <label class="chk" title="On: what you type into a checked terminal goes to every checked terminal. Off: each terminal gets only what you type into it"><input type="checkbox" id="bcastOn" checked> Broadcast Active</label>
             <label class="chk" title="Check or uncheck every terminal"><input type="checkbox" id="bcastAll"> Select all</label>
+            <select id="bcastFilter" hidden><option value="all">All states</option><option value="up">Connected</option><option value="down">Not connected</option></select>
+            <button id="bcastCloseAll" class="linkbtn" title="Close every terminal">Close all</button>
+            <button id="bcastCloseDown" class="linkbtn" title="Close the terminals that are not connected (failed, dropped or waiting for Reconnect)">Close not connected</button>
             <span class="vbtns">
               <button id="bcastShrink" class="vbtn icon" title="Shrink view: small terminals and text. Double-click a terminal to enlarge it for typing"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="1" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="1" width="3.6" height="3.6" rx=".6"/><rect x="1" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="6.2" width="3.6" height="3.6" rx=".6"/><rect x="1" y="11.4" width="3.6" height="3.6" rx=".6"/><rect x="6.2" y="11.4" width="3.6" height="3.6" rx=".6"/><rect x="11.4" y="11.4" width="3.6" height="3.6" rx=".6"/></svg></button>
               <button id="bcastNormal" class="vbtn icon on" title="Normal view"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="1" y="1" width="6.2" height="6.2" rx="1"/><rect x="8.8" y="1" width="6.2" height="6.2" rx="1"/><rect x="1" y="8.8" width="6.2" height="6.2" rx="1"/><rect x="8.8" y="8.8" width="6.2" height="6.2" rx="1"/></svg></button>
@@ -270,6 +273,7 @@
                 <button type="button" data-view="cards" title="Cards view: a card per section, click one to expand it">▦ Cards</button>
               </span>
               <input class="invFilter" type="search" placeholder="Filter rows…" spellcheck="false">
+              <button class="invClear" title="Clear the text filter and every counter filter">✕ Clear filters</button>
               <button class="invCsv" title="Copy this table as CSV">⧉ Copy CSV</button>
               <select class="invAuto" title="Refresh automatically while Inventory is on screen (default: Settings → Inventory)">
                 <option value="0">Auto-refresh off</option><option value="10">Every 10 s</option><option value="30">Every 30 s</option>
@@ -331,6 +335,7 @@
             <span class="tstep"><button class="tprev" title="Previous match (Shift+Enter, ↑)" disabled>▲</button><button class="tnext" title="Next match (Enter, ↓)" disabled>▼</button></span>
             <input class="tsearch" type="search" placeholder="Terminal Search" title="Search the terminal (Cmd/Ctrl+F). Enter = next, Shift+Enter = previous, Esc = clear">
             <select class="tscope" title="Where to search"><option value="cur">Current Tab</option><option value="all">All Tabs</option></select>
+            <button class="tdownload icon" title="Download this session's text as a .txt file">⤓</button>
             <button class="tscripts" title="Show scripts">{ } Scripts</button>
           </div>
           <div class="thosts"><p class="tempty empty" hidden>No open sessions. Click ＋ to start one.</p></div>
@@ -462,42 +467,52 @@
       <label>Type
         <select name="type"><option value="ssh">SSH (Linux / macOS / Windows OpenSSH)</option><option value="rdp">RDP (Windows Remote Desktop)</option></select>
       </label>
+      <label>Environment <select name="env"></select></label>
+      <label>Group <input name="group" list="groupList" placeholder="e.g. Production (type a new name to create one)"></label>
+      <datalist id="groupList"></datalist>
       <label class="row" id="multiRow"><input name="multi" type="checkbox"> Add several servers at once (a list of IPs)</label>
       <label class="single-only">Name <input name="name"></label>
-      <label class="single-only">Host <input name="host" required></label>
+      <label class="row single-only"><input name="inherit" type="checkbox"> Inherit host name (the IP until the hostname is known, after the first connect or keep alive)</label>
       <label class="multi-only" hidden>IP addresses (comma separated)
-        <textarea name="hosts" rows="3" class="mono" spellcheck="false" placeholder="10.0.0.11, 10.0.0.12, 10.0.0.13"></textarea>
+        <textarea name="hosts" rows="2" class="mono" spellcheck="false" placeholder="10.0.0.11, 10.0.0.12, 10.0.0.13"></textarea>
       </label>
-      <label class="multi-only" hidden>Server names
-        <select name="nameMode">
-          <option value="prefix">Prefix + counter (e.g. linux_server_1, linux_server_2…)</option>
-          <option value="ip">Same as the IP</option>
-          <option value="inherit">Inherit from the server (the IP now; the hostname after the first keep alive)</option>
-        </select>
-      </label>
-      <label class="multi-only name-prefix" hidden>Name prefix <input name="namePrefix" placeholder="linux_server_" value="server_"></label>
-      <p class="hint multi-only" hidden>Every other setting on this form (port, login, group, environment, tags…) is applied to all of the servers.</p>
-      <label><span class="portLabel">Port</span> <input name="port" type="number" value="22" min="1" max="65535"></label>
+      <div class="two multi-only" hidden>
+        <label>Server names
+          <select name="nameMode">
+            <option value="prefix">Prefix + counter</option>
+            <option value="ip">Same as the IP</option>
+            <option value="inherit">Inherit host name</option>
+          </select>
+        </label>
+        <label class="name-prefix" hidden>Name prefix <input name="namePrefix" placeholder="linux_server_" value="server_"></label>
+      </div>
+      <div class="two hp">
+        <label class="single-only">Host <input name="host" required></label>
+        <label><span class="portLabel">Port</span> <input name="port" type="number" value="22" min="1" max="65535"></label>
+      </div>
       <label class="rdp-only">SSH port (for Connect) <input name="sshPort" type="number" value="22" min="1" max="65535"></label>
-      <label>Group <input name="group" list="groupList" placeholder="e.g. Production (type a new name to create one)"></label>
-      <label>Environment <select name="env"></select></label>
-      <datalist id="groupList"></datalist>
       <label>Login
         <select name="userId"><option value="">Enter username / password below</option></select>
       </label>
       <p class="hint saved-user" hidden>Uses the saved user's username and password. Manage them in Users.</p>
-      <label class="own-cred">User <input name="username" list="usernameList" required></label>
+      <div class="two">
+        <label class="own-cred">User <input name="username" list="usernameList" required></label>
+        <label class="own-cred">Password <input name="password" type="password" placeholder="blank = keep / key / agent"></label>
+      </div>
       <datalist id="usernameList"></datalist>
-      <label class="rdp-only">Domain <input name="domain" placeholder="optional, e.g. CORP"></label>
-      <label class="own-cred">Private key path <input name="keyPath" placeholder="~/.ssh/id_ed25519 (optional, SSH only)"></label>
-      <label class="own-cred">Password <input name="password" type="password" placeholder="leave blank to keep / use key or agent"></label>
+      <div class="two">
+        <label class="rdp-only">Domain <input name="domain" placeholder="optional, e.g. CORP"></label>
+        <label class="own-cred">Private key path <input name="keyPath" placeholder="~/.ssh/id_ed25519 (optional)"></label>
+      </div>
       <p class="rdp-only hint"><b>Desktop</b> opens RDP in Microsoft Windows App (Mac App Store); a saved password is copied to the clipboard for its login prompt and cleared after 45 s.
         <b>Connect</b> opens SSH to the server's Windows OpenSSH with the same login (DOMAIN\user when a domain is set) — terminal, files, logs and metrics.</p>
       <label>Tags <input name="tags" placeholder="prod, web"></label>
-      <label>Details <textarea name="details" rows="3" placeholder="Free text: purpose, owner, notes…"></textarea></label>
-      <label class="row"><input name="starred" type="checkbox"> Favorite</label>
-      <label class="row"><input name="probe" type="checkbox" checked> Keep alive check in the background (when on in Settings)</label>
-      <label class="row"><input name="muted" type="checkbox"> Mute notifications for this server (availability changes, alerts)</label>
+      <label>Details <textarea name="details" rows="2" placeholder="Free text: purpose, owner, notes…"></textarea></label>
+      <div class="checks">
+        <label class="row"><input name="starred" type="checkbox"> Favorite</label>
+        <label class="row" title="Keep alive check in the background (when on in Settings)"><input name="probe" type="checkbox" checked> Keep alive</label>
+        <label class="row" title="No availability-change or alert notifications for this server"><input name="muted" type="checkbox"> Mute Notification</label>
+      </div>
       <menu><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Save</button></menu>
     </form>
   </dialog>
@@ -632,6 +647,10 @@
       <label>Server connection default module
         <select name="defaultPanel"><option value="files">File Manager</option><option value="term">Terminal</option><option value="logs">Logs</option><option value="stats">Metrics</option><option value="inv">Inventory</option></select>
       </label>
+      <label>Remote Desktop (RDP) opens with
+        <select name="rdpClient"><option value="freerdp">FreeRDP (logs in with the saved password)</option><option value="windowsapp">Windows App (password on the clipboard)</option></select>
+      </label>
+      <p class="hint" id="rdpHint"></p>
       <label>File Manager: open folders and files with
         <select name="fmClick"><option value="single">A single click</option><option value="double">A double click</option></select>
       </label>

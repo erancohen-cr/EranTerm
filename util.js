@@ -1,4 +1,12 @@
 // Shared by main (require) and renderer (<script>).
+// 1536 -> "1.5 K"; shared by the File Manager and the Action Log.
+const fmtSize = n => {
+  if (n == null) return '—';
+  const u = ['B', 'K', 'M', 'G', 'T'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + ' ' + u[i];
+};
 const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`; // POSIX single-quote for remote shell commands
 
 function logLevel(line) {
@@ -208,7 +216,7 @@ function scriptKeys(body, { root = false, confirm = false } = {}) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  parseVars, varsText, fillVars, scriptKeys,
+  parseVars, varsText, fillVars, scriptKeys, fmtSize,
   shq, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

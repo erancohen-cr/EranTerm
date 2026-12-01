@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
     delete: id => ipcRenderer.invoke('servers:delete', id),
     setLogPaths: (id, paths) => ipcRenderer.invoke('servers:setLogPaths', id, paths),
     setAlerts: (id, alerts) => ipcRenderer.invoke('servers:setAlerts', id, alerts),
+    refreshName: id => ipcRenderer.invoke('servers:refreshName', id),
   },
   groups: {
     list: () => ipcRenderer.invoke('groups:list'),
@@ -32,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
+    setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
   envs: {
     list: () => ipcRenderer.invoke('envs:list'), // { list: [{ id, key, name, color, shared, builtin, readOnly, vars }], groups: { name: envId } }
@@ -99,6 +101,7 @@ contextBridge.exposeInMainWorld('api', {
     os: connId => ipcRenderer.invoke('ssh:os', connId),
     kill: (connId, pid, force) => ipcRenderer.invoke('ssh:kill', connId, pid, force),
     inventory: (connId, section) => ipcRenderer.invoke('inv:get', connId, section),
+    service: (connId, name, action, domain) => ipcRenderer.invoke('inv:service', connId, name, action, domain),
     onData: on('ssh:data'),
     onClosed: on('ssh:closed'),
     onConnClosed: on('ssh:connClosed'),
@@ -146,7 +149,7 @@ contextBridge.exposeInMainWorld('api', {
     cancel: runId => ipcRenderer.send('deploy:cancel', runId),
     onEvent: on('deploy:event'),
   },
-  rdp: { open: serverId => ipcRenderer.invoke('rdp:open', serverId) },
+  rdp: { open: serverId => ipcRenderer.invoke('rdp:open', serverId), active: () => ipcRenderer.invoke('rdp:active'), onActive: on('rdp:active') },
   remote: { open: serverId => ipcRenderer.invoke('remote:open', serverId) },
   ai: {
     suggest: (connId, req) => ipcRenderer.invoke('ai:suggest', connId, req),
