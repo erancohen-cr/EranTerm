@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const zlib = require('node:zlib');
 const { StringDecoder } = require('node:string_decoder');
 const util = require('node:util');
@@ -1049,6 +1049,15 @@ async function rdpRoute() {
   return {};
 }
 
+// Servers with a FreeRDP window open (id → pid). The renderer greys their Desktop button ('rdp:active');
+// clicking it again brings that FreeRDP window to the front instead of opening a second one.
+// ponytail: only FreeRDP is tracked; Windows App runs outside EranTerm, so we can't see its windows.
+const rdpOpen = new Map();
+const sendRdpOpen = () => { if (win && !win.isDestroyed()) send('rdp:active', [...rdpOpen.keys()]); };
+const FOCUS_JXA = "function run(a) { ObjC.import('AppKit'); const p = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(a[0])); return !p.isNil() && p.activateWithOptions($.NSApplicationActivateAllWindows); }";
+const focusPid = pid => new Promise(res => {
+  execFile('osascript', ['-l', 'JavaScript', '-e', FOCUS_JXA, String(pid)], (err, out) => res(!err && String(out).trim() === 'true'));
+});
 // Arguments go through stdin (/args-from:stdin), so the password never shows up in `ps`.
 function launchFreerdp(bin, s) {
   const clean = v => String(v ?? '').replace(/[\r\n]/g, '');
@@ -1064,6 +1073,11 @@ function launchFreerdp(bin, s) {
   const p = spawn(bin, ['/args-from:stdin'], { detached: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', d => { err = (err + d).slice(-2000); });
+  rdpOpen.set(s.id, p.pid);
+  sendRdpOpen();
+  const done = () => { if (rdpOpen.get(s.id) === p.pid && rdpOpen.delete(s.id)) sendRdpOpen(); };
+  p.on('exit', done);
+  p.on('error', done); // could not start: no 'exit' follows
   p.on('close', code => { if (code) console.warn(`FreeRDP to ${s.name} exited ${code}: ${err.trim().split('\n').pop() || ''}`); });
   p.on('error', e => console.error('FreeRDP:', e.message));
   p.stdin.on('error', () => { /* exited before reading */ });
@@ -1072,6 +1086,10 @@ function launchFreerdp(bin, s) {
 }
 
 async function launchRdp(s) {
+  if (rdpOpen.has(s.id)) {
+    if (await focusPid(rdpOpen.get(s.id))) return { client: 'freerdp', focused: true };
+    throw new Error(`Could not bring the FreeRDP window for ${s.name} to the front.`);
+  }
   const route = await rdpRoute();
   if (route.bin) {
     launchFreerdp(route.bin, s);
@@ -1092,6 +1110,7 @@ async function launchRdp(s) {
   return { client: 'windowsapp', installing: !!route.installing, ...copyPassword(s) };
 }
 
+ipcMain.handle('rdp:active', () => [...rdpOpen.keys()]);
 ipcMain.handle('rdp:open', async (_e, serverId) => {
   const s = withCreds(servers().find(x => x.id === serverId));
   if (!s) throw new Error('Server not found');

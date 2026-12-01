@@ -386,6 +386,7 @@ body.folded .navitem .gedit { display: none; }
 /* SSH (Connect) and Desktop buttons: one fixed width, label left, protocol status right */
 .actions .desk, .actions .conn { width: 96px; min-width: 0; padding: 5px 7px; display: inline-flex; align-items: center; justify-content: space-between; gap: 4px; vertical-align: middle; }
 .actions .desk.ph { visibility: hidden; }
+.actions .desk.live { opacity: .45; } /* FreeRDP open: click shows it */
 .actions .blbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av { flex: none; display: inline-block; }
 .av { width: 8px; height: 8px; border-radius: 50%; background: var(--line2); }

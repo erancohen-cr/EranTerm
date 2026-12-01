@@ -149,7 +149,7 @@ contextBridge.exposeInMainWorld('api', {
     cancel: runId => ipcRenderer.send('deploy:cancel', runId),
     onEvent: on('deploy:event'),
   },
-  rdp: { open: serverId => ipcRenderer.invoke('rdp:open', serverId) },
+  rdp: { open: serverId => ipcRenderer.invoke('rdp:open', serverId), active: () => ipcRenderer.invoke('rdp:active'), onActive: on('rdp:active') },
   remote: { open: serverId => ipcRenderer.invoke('remote:open', serverId) },
   ai: {
     suggest: (connId, req) => ipcRenderer.invoke('ai:suggest', connId, req),

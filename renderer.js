@@ -31,6 +31,23 @@ const el = (tag, props = {}, ...kids) => {
 };
 const iconBtn = (text, title, fn, cls = 'icon') =>
   el('button', { className: cls, title, textContent: text, onclick: e => { e.stopPropagation(); fn(); } });
+// Servers with a FreeRDP window open: their Desktop button is greyed out until it closes.
+let rdpActive = new Set();
+const rdpBusy = id => rdpActive.has(id);
+const deskBtn = (btn, id) => {
+  btn.dataset.rdp = id;
+  btn.dataset.tip = btn.title;
+  paintRdpBtn(btn);
+  return btn;
+};
+// Open session: greyed look, but a click brings the FreeRDP window to the front.
+function paintRdpBtn(btn) {
+  const busy = rdpBusy(btn.dataset.rdp);
+  btn.classList.toggle('live', busy);
+  btn.title = busy ? 'Remote Desktop is open in FreeRDP. Click to show it.' : btn.dataset.tip;
+}
+api.rdp.onActive(ids => { rdpActive = new Set(ids); document.querySelectorAll('button[data-rdp]').forEach(paintRdpBtn); });
+api.rdp.active().then(ids => { rdpActive = new Set(ids); document.querySelectorAll('button[data-rdp]').forEach(paintRdpBtn); });
 const cleanErr = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // ---- Google account / team: shared helpers (Settings → Account / Team; also used by deployments.js) ----
@@ -345,7 +362,7 @@ async function navServerMenu(s) {
     { id: 'edit', label: 'Edit Server' },
     { id: 'refreshName', label: 'Refresh host name', enabled: !!s.autoName && canEdit(s) },
     { id: 'star', label: s.starred ? 'Unfavorite' : 'Favorite' },
-    { id: 'desktop', label: rdp ? 'Open Remote Desktop' : 'Open desktop' },
+    { id: 'desktop', label: rdpBusy(s.id) ? 'Show Remote Desktop' : rdp ? 'Open Remote Desktop' : 'Open desktop' },
     ...(canEdit(s) ? [{ sep: true }, { id: 'delete', label: 'Delete…' }] : []),
   ])]?.();
 }
@@ -634,9 +651,9 @@ function serverRow(s) {
       iconBtn('✎', canEdit(s) ? 'Edit' : 'Your login for this team server', () => editServer(s)),
       ...teamBtns('server', s, refreshServers),
       canEdit(s) ? iconBtn('🗑', 'Delete', () => deleteServer(s), 'icon danger') : null,
-      withAv(typeOf(s) === 'rdp'
+      withAv(deskBtn(typeOf(s) === 'rdp'
         ? iconBtn('🖥 Desktop', `Open Remote Desktop (RDP, port ${s.port})`, () => openRdp(s), 'desk')
-        : iconBtn(...(DESKTOP[s.os] || DESKTOP['']), () => openDesktop(s), 'desk'), s.id, 'desk'),
+        : iconBtn(...(DESKTOP[s.os] || DESKTOP['']), () => openDesktop(s), 'desk'), s.id), s.id, 'desk'),
       withAv(iconBtn(views.has(s.id) ? '↗ Open' : '▶ SSH',
         typeOf(s) === 'rdp' ? `Open SSH (Windows OpenSSH, port ${s.sshPort || 22}) with the same login` : 'Connect', () => connectServer(s), 'primary conn'), s.id, 'ssh')));
   tr.dataset.sid = s.id;
@@ -936,7 +953,7 @@ function connectServer(s) {
   return openServer(s); // RDP entries connect over SSH too; their Desktop button opens RDP
 }
 
-const rdpMsg = (s, r) => (r.client === 'freerdp' ? `Opening ${s.name} in FreeRDP…`
+const rdpMsg = (s, r) => (r.focused ? `${s.name} is already open in FreeRDP.` : r.client === 'freerdp' ? `Opening ${s.name} in FreeRDP…`
   : `Opening ${s.name} in Windows App…` + (r.copied ? ' Password copied to clipboard (cleared in 45 s).' : '')
     + (r.installing ? ' FreeRDP is installing in the background for next time.' : ''));
 async function openRdp(s) {
