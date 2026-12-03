@@ -701,8 +701,19 @@ ipcMain.handle('settings:setLog', (_e, { logToFile, logDir }) => {
 });
 ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
-    title: 'Folder for eranterm.log', defaultPath: cur, properties: ['openDirectory', 'createDirectory'] });
+    title: 'Folder for eranterm.log and terminal recordings', defaultPath: cur, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
+});
+// Terminal recording -> <logs & recordings folder>/<name>; never overwrites (adds -2, -3, …).
+ipcMain.handle('rec:save', (_e, name, text) => {
+  const dir = logSettings().logDir;
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.basename(String(name)).replace(/[^\w.@ -]+/g, '_'); // the renderer picks the name: keep it inside the folder
+  let p = path.join(dir, base);
+  for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, base.replace(/(\.txt)?$/, `-${i}$1`));
+  fs.writeFileSync(p, String(text));
+  console.info(`Terminal recording saved: ${p}`);
+  return p;
 });
 ipcMain.handle('log:openFolder', () => shell.openPath(logSettings().logDir));
 ipcMain.handle('settings:get', () => ({

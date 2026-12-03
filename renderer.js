@@ -844,7 +844,7 @@ async function deleteGroupServers(name, members) {
   if (!mine.length || !await ask({ title: `Delete all servers in "${name}"?`, danger: true, ok: `Delete ${mine.length} server${mine.length === 1 ? '' : 's'}`,
     body: `${mine.length} server${mine.length === 1 ? '' : 's'} will be deleted with their saved passwords and host keys. The group stays. This cannot be undone.` })) return;
   try {
-    for (const s of mine) { if (views.has(s.id)) closeServer(s.id); await api.servers.delete(s.id); }
+    for (const s of mine) { if (views.has(s.id)) await closeServer(s.id); await api.servers.delete(s.id); }
     toast(`Deleted ${mine.length} server${mine.length === 1 ? '' : 's'} from ${name}`);
   } catch (e) { toast(cleanErr(e), true); }
   await refreshServers();
@@ -860,7 +860,7 @@ async function deleteGroup(name) {
     if (!await ask({ title: `Delete group "${name}"?`, danger: true, ok: 'Delete group',
       body: n ? [`The group has ${n} server${n === 1 ? '' : 's'}. What should happen to them?`, choice] : 'The group is empty.' })) return;
     const del = n && choice.querySelector('input:checked').value === 'delete';
-    if (del) for (const s of members) { if (views.has(s.id)) closeServer(s.id); await api.servers.delete(s.id); }
+    if (del) for (const s of members) { if (views.has(s.id)) await closeServer(s.id); await api.servers.delete(s.id); }
     await api.groups.delete(name);
     if (modeGroup() === name) homeMode = 'all';
     toast(del ? `Group ${name} and its servers deleted` : `Group ${name} deleted`);
@@ -1119,7 +1119,7 @@ $('#serverDlg').addEventListener('close', async () => {
 
 async function deleteServer(s) {
   if (!confirm(`Delete ${s.name}? Its saved password and host key are removed too.`)) return;
-  if (views.has(s.id)) closeServer(s.id);
+  if (views.has(s.id)) await closeServer(s.id);
   await api.servers.delete(s.id);
   refreshServers();
 }
@@ -1461,7 +1461,8 @@ $('#feedbackBtn').onclick = openFeedback;
 api.feedback.onOpen(openFeedback);
 
 // Confirm / small form dialog. body: string or element(s). Resolves true on OK.
-function ask({ title, body, ok = 'OK', danger = false, okDisabled = false }) {
+// With alt (a third button's label) it resolves 'ok', 'alt' or '' (cancel / Esc) instead.
+function ask({ title, body, ok = 'OK', danger = false, okDisabled = false, alt = '' }) {
   const dlg = $('#actDlg');
   dlg.querySelector('.actTitle').textContent = title;
   dlg.querySelector('.actBody').replaceChildren(...[].concat(body).map(b => (typeof b === 'string' ? el('p', { textContent: b }) : b)));
@@ -1469,9 +1470,15 @@ function ask({ title, body, ok = 'OK', danger = false, okDisabled = false }) {
   okBtn.textContent = ok;
   okBtn.className = 'actOk ' + (danger ? 'danger-btn' : 'primary');
   okBtn.disabled = okDisabled;
+  const altBtn = dlg.querySelector('.actAlt');
+  altBtn.textContent = alt;
+  altBtn.hidden = !alt;
   dlg.returnValue = '';
   dlg.showModal();
-  return new Promise(res => dlg.addEventListener('close', () => res(dlg.returnValue === 'ok'), { once: true }));
+  return new Promise(res => dlg.addEventListener('close', () => {
+    const r = dlg.returnValue;
+    res(alt ? (r === 'ok' || r === 'alt' ? r : '') : r === 'ok');
+  }, { once: true }));
 }
 
 // ---- AI helpers shared by Terminal and Logs ----
@@ -1588,7 +1595,67 @@ $('#aiTest').onclick = async () => {
 
 // ================= terminals =================
 const shellsById = new Map(); // shellId -> terminal wrapper
-api.ssh.onData((id, d) => shellsById.get(id)?.term.write(d));
+api.ssh.onData((id, d) => {
+  const t = shellsById.get(id);
+  t?.term.write(d);
+  if (t?.rec) t.rec.raw.push(typeof d === 'string' ? d : t.rec.dec.decode(d, { stream: true }));
+});
+
+// ================= terminal recorder =================
+// A recording = the session's text at start (all scrollback) + every byte received after, saved as plain text
+// to the logs & recordings folder. Sessions are the server page's terminal tabs: { t, title, tabEl, srv, v }.
+const recs = new Set(); // sessions being recorded
+function recStart(sess) {
+  const b = sess.t.term.buffer.normal, end = b.baseY + b.cursorY, lines = [];
+  for (let i = 0; i <= end; i++) {
+    const l = b.getLine(i);
+    const txt = l?.translateToString(i < end, 0, i < end ? undefined : b.cursorX) ?? '';
+    if (l?.isWrapped && lines.length) lines[lines.length - 1] += txt; else lines.push(txt);
+  }
+  sess.t.rec = { t0: new Date(), head: lines.join('\n'), raw: [], dec: new TextDecoder() };
+  recs.add(sess);
+  recPaint();
+}
+const recStop = sess => { delete sess.t.rec; recs.delete(sess); recPaint(); };
+// Saves each recording (one file per session) and stops it.
+async function recSave(list) {
+  const pad = n => String(n).padStart(2, '0');
+  const saved = [];
+  for (const sess of list) {
+    const r = sess.t.rec;
+    if (!r) continue;
+    const d = r.t0, stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+    try {
+      saved.push(await api.settings.saveRecording(`${sess.srv.name}_${stamp}_${sess.title}.txt`, r.head + plainText(r.raw.join('')) + '\n'));
+      recStop(sess);
+    } catch (e) { toast(`Recording of ${sess.srv.name} / ${sess.title} not saved: ${cleanErr(e)}`, true); }
+  }
+  if (saved.length) toast(saved.length === 1 ? `Recording saved: ${saved[0]}` : `${saved.length} recordings saved in ${saved[0].replace(/[\\/][^\\/]*$/, '')}`);
+  return saved.length === list.length;
+}
+// Before stopping / closing recorded sessions: Save, Discard, or Cancel (false = keep them as they are).
+async function recFinish(list, doing) {
+  list = list.filter(x => recs.has(x));
+  if (!list.length) return true;
+  const names = list.map(x => `${x.srv.name} / ${x.title}`);
+  const r = await ask({ title: `${doing}: recording in progress`, ok: list.length > 1 ? `Save ${list.length} recordings` : 'Save recording', alt: 'Discard',
+    body: [`${list.length > 1 ? 'These sessions are' : 'This session is'} being recorded:`, el('p', { textContent: names.join('\n'), style: 'white-space:pre-line' }),
+      'Save the recording to the logs & recordings folder (Settings → Logs & recordings)?'] });
+  if (r === 'ok') return recSave(list);
+  if (r === 'alt') list.forEach(recStop);
+  return r === 'alt';
+}
+function recPaint() {
+  $('#recAll').hidden = !recs.size;
+  $('#recAll').replaceChildren('⏺', el('small', { textContent: 'Rec' }), ` ${recs.size}`);
+  for (const v of views.values()) { v.tabEl.classList.toggle('rec', [...recs].some(x => x.v === v)); v.paintRec?.(); }
+}
+$('#recAll').onclick = async () => {
+  const r = await ask({ title: `Stop all ${recs.size} recording${recs.size > 1 ? 's' : ''}?`, ok: 'Stop and save all', alt: 'Discard all',
+    body: 'Save: each recorded terminal is saved as its own file in the logs & recordings folder. Discard: recordings are dropped, nothing is saved.' });
+  if (r === 'ok') recSave([...recs]);
+  if (r === 'alt') [...recs].forEach(recStop);
+};
 api.ssh.onClosed(id => {
   shellsById.get(id)?.term.writeln('\r\n\x1b[90m[session closed]\x1b[0m');
   for (const p of bcast.panes) if (p.t?.id === id && !p.failed) p.fail('session closed');
@@ -2247,9 +2314,9 @@ api.ssh.onConnClosed((connId, msg) => {
   for (const p of bcast.panes) if (p.connId === connId) p.fail(`disconnected${msg ? ': ' + msg : ''}`);
 });
 
-function closeServer(serverId) {
+async function closeServer(serverId) {
   const v = views.get(serverId);
-  if (!v) return;
+  if (!v || !(await recFinish(v.recs(), `Close ${v.server.name}`)) || !views.has(serverId)) return;
   v.dispose();
   views.delete(serverId);
   paintReconnect();
@@ -2313,6 +2380,8 @@ async function tabMenu(sid) {
     { id: 'mute', label: isMuted(sid) ? 'Unmute notifications' : 'Mute notifications' },
     ...(s.group ? [{ id: 'muteGroup', label: allMuted(idsOfGroup(s.group)) ? `Unmute all servers in ${s.group}` : `Mute all servers in ${s.group}` }] : []),
     { sep: true },
+    { id: 'recStop', label: `Stop all terminal recordings${v.recs().length ? ` (${v.recs().length})` : ''}`, enabled: !!v.recs().length },
+    { sep: true },
     { id: 'reconnect', label: 'Reconnect', enabled: !v.connId || v.failed },
     { id: 'failed', label: `Reconnect failed${failed ? ` (${failed})` : ''}`, enabled: !!failed },
     { sep: true },
@@ -2323,7 +2392,12 @@ async function tabMenu(sid) {
     { sep: true },
     { id: 'appearance', label: 'Appearance…' },
   ]);
-  const closeMany = list => { const cur = shownId; list.forEach(closeServer); if (views.has(cur)) show(cur); };
+  const closeMany = async list => {
+    const cur = shownId;
+    if (!(await recFinish(list.flatMap(x => views.get(x)?.recs() || []), 'Close tabs'))) return;
+    for (const x of list) await closeServer(x);
+    if (views.has(cur)) show(cur);
+  };
   ({
     details: () => serverDetails(s),
     edit: () => editServer(s),
@@ -2335,6 +2409,7 @@ async function tabMenu(sid) {
     muteGroup: () => setMute(idsOfGroup(s.group), !allMuted(idsOfGroup(s.group))),
     reconnect: () => reconnect(sid),
     failed: () => $('#reconnAll').click(),
+    recStop: () => recSave(v.recs()),
     close: () => closeServer(sid),
     all: () => closeMany(ids),
     others: () => closeMany(ids.filter(x => x !== sid)),
@@ -2410,12 +2485,12 @@ async function openServer(s) {
     if (!v.connId) return null;
     const host = el('div', { className: 'xhost' });
     q('.thosts').append(host);
-    const sess = { host, title: `Session ${++sessNo}` };
+    const sess = { host, title: `Session ${++sessNo}`, srv: s, v };
     const titleEl = el('span', { className: 'ttitle', textContent: sess.title, title: 'Double-click to rename' });
     titleEl.ondblclick = e => { e.stopPropagation(); renameSession(sess, titleEl); };
     sess.tabEl = el('div', { className: 'ttab', draggable: true, onclick: () => activateSession(sess) },
       el('span', { className: 'tdot' }), titleEl,
-      iconBtn('×', 'Close session', () => closeSession(sess), 'x'));
+      iconBtn('×', 'Close session', async () => { if (await recFinish([sess], `Close ${sess.title}`)) closeSession(sess); }, 'x'));
     q('.ttablist').append(sess.tabEl);
     sess.t = makeTerm(host, v.connId, cwd, s.id);
     sess.t.term.onWriteParsed(() => { if (q('.tsearch').value) runSearch(); }); // new output may contain hits
@@ -2460,6 +2535,19 @@ async function openServer(s) {
   };
   v.focusSearch = () => { q('.tsearch').focus(); q('.tsearch').select(); };
   v.sess = { list: () => sessions, cur: () => active, go: s => activateSession(s) }; // for the tab shortcuts
+  v.recs = () => sessions.filter(x => recs.has(x));
+  v.paintRec = () => {
+    for (const x of sessions) x.tabEl.classList.toggle('rec', recs.has(x));
+    const on = !!active && recs.has(active);
+    q('.trec').classList.toggle('on', on);
+    q('.trec').disabled = !active;
+    q('.trec').title = on ? 'Stop recording this session (asks to save it)' : 'Record this session: its text so far plus everything after, until you stop';
+  };
+  q('.trec').onclick = async () => {
+    if (!active) return;
+    if (!recs.has(active)) { recStart(active); toast(`Recording ${s.name} / ${active.title}`); }
+    else await recFinish([active], 'Stop recording');
+  };
 
   function activateSession(sess) {
     active = sess;
@@ -2469,10 +2557,12 @@ async function openServer(s) {
       x.tabEl.classList.toggle('active', x === sess);
     }
     q('.tempty').hidden = sessions.length > 0;
+    v.paintRec();
     if (sess) requestAnimationFrame(() => sess.t.term.focus());
   }
 
   function closeSession(sess) {
+    if (sess.t.rec) recSave([sess]); // closed without asking (reconnect, …): keep the recording
     sess.t.dispose();
     sess.host.remove();
     sess.tabEl.remove();

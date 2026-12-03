@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('api', {
     setAutoUpdate: on => ipcRenderer.invoke('settings:setAutoUpdate', on),
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
+    saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },

@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav id="tabs"><button id="homeTab" class="tab active">⌂ Home</button><span class="tabtools"><button id="reconnAll" class="sm" hidden title="Reconnect every open server tab whose connection failed or dropped"></button><button id="localTab" class="tabplus" title="Open a localhost terminal">+<small>localhost</small></button></span></nav>
+  <nav id="tabs"><button id="homeTab" class="tab active">⌂ Home</button><span class="tabtools"><button id="recAll" class="sm" hidden title="Terminal recordings in progress. Click to stop and save them all"></button><button id="reconnAll" class="sm" hidden title="Reconnect every open server tab whose connection failed or dropped"></button><button id="localTab" class="tabplus" title="Open a localhost terminal">+<small>localhost</small></button></span></nav>
 
   <div id="views">
     <!-- ===== Home ===== -->
@@ -335,6 +335,7 @@
             <span class="tstep"><button class="tprev" title="Previous match (Shift+Enter, ↑)" disabled>▲</button><button class="tnext" title="Next match (Enter, ↓)" disabled>▼</button></span>
             <input class="tsearch" type="search" placeholder="Terminal Search" title="Search the terminal (Cmd/Ctrl+F). Enter = next, Shift+Enter = previous, Esc = clear">
             <select class="tscope" title="Where to search"><option value="cur">Current Tab</option><option value="all">All Tabs</option></select>
+            <button class="trec icon" title="Record this session: its text so far plus everything after, until you stop">⏺<small>Rec</small></button>
             <button class="tdownload icon" title="Download this session's text as a .txt file">⤓</button>
             <button class="tscripts" title="Show scripts">{ } Scripts</button>
           </div>
@@ -617,7 +618,7 @@
     <form method="dialog" id="actForm">
       <h3 class="actTitle"></h3>
       <div class="actBody"></div>
-      <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="actOk"></button></menu>
+      <menu><button value="cancel" formnovalidate>Cancel</button><button value="alt" class="actAlt" hidden></button><button value="ok" class="actOk"></button></menu>
     </form>
   </dialog>
 
@@ -661,7 +662,7 @@
         <button type="button" data-tab="team" hidden>Team</button>
         <button type="button" data-tab="avail">Keep alive</button>
         <button type="button" data-tab="updates">Updates</button>
-        <button type="button" data-tab="logging">Logging</button>
+        <button type="button" data-tab="logging">Logs &amp; recordings</button>
         <button type="button" data-tab="ai">AI</button>
         <button type="button" data-tab="notify">Notifications</button>
         <button type="button" data-tab="flags" id="flagsTab" hidden>Feature flags</button>
@@ -754,15 +755,15 @@
       </section>
       <section class="spane" data-pane="logging" hidden>
       <label class="row"><input name="logToFile" type="checkbox"> Save the app log to a file (eranterm.log)</label>
-      <label>Log folder
+      <label>Logs &amp; recordings folder
         <span class="modelrow">
           <input name="logDir" spellcheck="false" autocomplete="off">
           <button type="button" id="logPick">Choose…</button>
-          <button type="button" id="logOpen" title="Open the log folder">Open</button>
+          <button type="button" id="logOpen" title="Open the logs &amp; recordings folder">Open</button>
         </span>
       </label>
       <button type="button" id="logConsole">Open Log Console</button>
-      <p class="hint">Connections, errors and update checks. Passwords and keys are never logged. Live view and the Action Log (audit trail): Help → Log Console (Ctrl/⌘ + Shift + L).</p>
+      <p class="hint">Connections, errors and update checks. Passwords and keys are never logged. Terminal recordings (⏺ in the Terminal toolbar) are saved here as &lt;server&gt;_&lt;date-time&gt;_&lt;session&gt;.txt. Live view and the Action Log (audit trail): Help → Log Console (Ctrl/⌘ + Shift + L).</p>
       </section>
       <section class="spane" data-pane="ai" hidden>
       <label>Provider <select name="aiProvider"></select></label>

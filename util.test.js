@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
-const { shq, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
+const { shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
   normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision } = require('./util');
 
 test('host keys: first use, same key, moved entry, changed key, legacy record', () => {
@@ -157,4 +157,8 @@ test('script variables: environment layer and {{envkey.name}}', () => {
     { prod: { db: 'p1' }, dev: {} });
   assert.strictEqual(r.text, 'L E G p1 {{dev.db}} {{x.y}}');
   assert.deepStrictEqual(r.missing, ['dev.db', 'x.y']);
+});
+
+test('plainText: strips escapes, applies backspace and carriage return', () => {
+  assert.strictEqual(plainText('\x1b]0;title\x07\x1b[1;32mok\x1b[0m\r\nab\x08c\r\n10%\r50%\rdone\n'), 'ok\nac\ndone\n');
 });

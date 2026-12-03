@@ -9,6 +9,17 @@ const fmtSize = n => {
 };
 const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`; // POSIX single-quote for remote shell commands
 
+// Raw terminal output -> plain text (terminal recorder): drops escape sequences, applies backspace and carriage return.
+// ponytail: full-screen apps (vim, top) redraw with cursor moves, so they record as scrambled text; fine for shell sessions.
+function plainText(raw) {
+  let s = String(raw)
+    .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '') // OSC (window title, …)
+    .replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '') // CSI (colors, cursor)
+    .replace(/\x1b[()][0-9A-Za-z]|\x1b[^[\]()]/g, ''); // charset + other 2-byte escapes
+  while (/[^\n\x08]\x08/.test(s)) s = s.replace(/[^\n\x08]\x08/g, '');
+  return s.split('\n').map(l => l.replace(/\r+$/, '').split('\r').pop().replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')).join('\n');
+}
+
 function logLevel(line) {
   if (/\b(ERROR|ERR|FATAL|CRIT(ICAL)?|SEVERE)\b/i.test(line)) return 'error';
   if (/\bWARN(ING)?\b/i.test(line)) return 'warn';
@@ -217,6 +228,6 @@ function scriptKeys(body, { root = false, confirm = false } = {}) {
 
 if (typeof module !== 'undefined') module.exports = {
   parseVars, varsText, fillVars, scriptKeys, fmtSize,
-  shq, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
+  shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

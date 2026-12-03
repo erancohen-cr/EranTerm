@@ -1184,6 +1184,14 @@ body.vresizing { cursor: row-resize; user-select: none; }
 #bcastConn .error { margin: 0; }
 .bcopts .linkbtn { align-self: center; font-size: 12px; text-decoration: underline; padding: 2px 4px; }
 
+/* terminal recorder: ⏺ on the server tab, the session tab, the toolbar button and the top-bar counter */
+.tab.rec > span:first-child::before { content: '⏺ '; color: var(--error); }
+.ttab.rec .tdot { background: var(--error); }
+.trec small, #recAll small { font-size: 10px; margin-left: 2px; }
+.trec.on { color: var(--error); animation: recblink 1.6s infinite; }
+#recAll { color: var(--error); font-weight: 600; margin-right: 6px; }
+@keyframes recblink { 50% { opacity: .35; } }
+
 /* Logs panel viewer (logview.js): fixed-height rows, only the visible ones exist */
 .lbody.vlog { padding: 0; line-height: var(--rh, 19px); position: relative; outline: none; }
 .lbody.vlog:focus-visible { border-color: var(--accent); }
