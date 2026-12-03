@@ -161,6 +161,7 @@ const SHORTCUTS = [
   { id: 'nextTab', label: 'Next tab', note: 'Terminal sessions when a terminal has focus, otherwise the server tabs', def: 'Ctrl+Tab' },
   { id: 'prevTab', label: 'Previous tab', note: 'Same rule as Next tab', def: 'Ctrl+Shift+Tab' },
   { id: 'goTab', label: 'Go to tab number', note: 'Tab 1 is the left-most; a number past the last tab goes to the last one', def: IS_MAC ? 'Cmd+#' : 'Alt+#', digit: true },
+  { id: 'killLine', label: 'Delete the current line', note: 'In a terminal: clears what is typed at the prompt', def: IS_MAC ? 'Cmd+Backspace' : 'Ctrl+Backspace' },
 ];
 const scSaved = () => { try { return JSON.parse(localStorage.getItem('shortcuts')) || {}; } catch { return {}; } };
 const scCombo = id => scSaved()[id] || SHORTCUTS.find(x => x.id === id).def;
@@ -203,6 +204,11 @@ document.addEventListener('keydown', e => {
   } else if (hit('nextTab')) goTab(1);
   else if (hit('prevTab')) goTab(-1);
   else if (num) goTab(0, Number(c.slice(-1)));
+  else if (hit('killLine')) {
+    const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
+    if (!term) return;
+    term.input('\x05\x15'); // Ctrl-E then Ctrl-U: end of line, then kill to its start (bash and zsh); goes through onData, so Broadcast gets it too
+  }
   else { if (e.target.closest?.('.panel.term')) topNav = false; return; } // typing in a terminal: session tabs again
   e.preventDefault(); e.stopPropagation(); // also keeps xterm from sending the keys to the shell
 }, true);
@@ -1307,7 +1313,7 @@ async function openSettings(focusKey = false) {
 }
 // ---- Settings → Keyboard ----
 function renderKeys() {
-  const kbd = combo => el('span', { className: 'kbds' }, ...combo.split('+').map(k => el('kbd', { textContent: k === '#' ? '1–9' : k })));
+  const kbd = combo => el('span', { className: 'kbds' }, ...combo.split('+').map(k => el('kbd', { textContent: k === '#' ? '1–9' : IS_MAC && k === 'Backspace' ? 'Delete' : k })));
   $('#keysBox').replaceChildren(...SHORTCUTS.map(sc => {
     const btn = el('button', { type: 'button', className: 'kbtn', title: 'Click, then press the new keys' }, kbd(scCombo(sc.id)));
     btn.onclick = () => recordKey(sc, btn);
