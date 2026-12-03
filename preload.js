@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     setAutoUpdate: on => ipcRenderer.invoke('settings:setAutoUpdate', on),
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
+    pickKeyFile: cur => ipcRenderer.invoke('settings:pickKeyFile', cur),
     saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
@@ -122,6 +123,8 @@ contextBridge.exposeInMainWorld('api', {
     download: (connId, p, isDir, xferId, resumeTo) => ipcRenderer.invoke('sftp:download', connId, p, isDir, xferId, resumeTo),
     upload: (connId, dir, locals, xferId, resume) => ipcRenderer.invoke('sftp:upload', connId, dir, locals, xferId, resume),
     cancel: xferId => ipcRenderer.invoke('sftp:cancel', xferId),
+    openLocal: f => ipcRenderer.invoke('sftp:openLocal', f),
+    revealLocal: f => ipcRenderer.invoke('sftp:revealLocal', f),
     onProgress: on('sftp:progress'),
   },
   logs: {

@@ -29,6 +29,9 @@ const el = (tag, props = {}, ...kids) => {
   e.append(...kids.filter(k => k != null && k !== ''));
   return e;
 };
+// people icon (same SVG as the page's Add group button) for "add group" buttons
+const foldBtn = (from, title, fn) => { const b = el('button', { className: 'icon', title, onclick: e => { e.stopPropagation(); fn(); } }); b.append($(from + ' svg').cloneNode(true)); return b; };
+const addGroupBtn = (title, fn) => { const b = el('button', { className: 'icon', title, onclick: e => { e.stopPropagation(); fn(); } }); b.append($('#envsNewGroup svg').cloneNode(true)); return b; };
 const iconBtn = (text, title, fn, cls = 'icon') =>
   el('button', { className: cls, title, textContent: text, onclick: e => { e.stopPropagation(); fn(); } });
 // Servers with a FreeRDP window open: their Desktop button is greyed out until it closes.
@@ -85,13 +88,15 @@ const srcName = p => (isEventLogSrc(p) ? p.replace(/^eventlog:/i, '') : p.replac
 const dirname = p => p.replace(/\/[^/]*\/?$/, '') || '/';
 
 let toastTimer;
-function toast(msg, isErr = false) {
+// links: [{ label, fn }] shown as clickable links after the message (the toast stays up longer).
+function toast(msg, isErr = false, links = []) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.replaceChildren(msg, ...links.map(l => el('a', { href: '#', className: 'tlink', textContent: l.label,
+    onclick: ev => { ev.preventDefault(); Promise.resolve(l.fn()).catch(err => toast(cleanErr(err), true)); } })));
   t.className = isErr ? 'err' : '';
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), isErr ? 6000 : 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), links.length ? 10000 : isErr ? 6000 : 3000);
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
@@ -161,6 +166,7 @@ const SHORTCUTS = [
   { id: 'nextTab', label: 'Next tab', note: 'Terminal sessions when a terminal has focus, otherwise the server tabs', def: 'Ctrl+Tab' },
   { id: 'prevTab', label: 'Previous tab', note: 'Same rule as Next tab', def: 'Ctrl+Shift+Tab' },
   { id: 'goTab', label: 'Go to tab number', note: 'Tab 1 is the left-most; a number past the last tab goes to the last one', def: IS_MAC ? 'Cmd+#' : 'Alt+#', digit: true },
+  { id: 'killLine', label: 'Delete the current line', note: 'In a terminal: clears what is typed at the prompt', def: IS_MAC ? 'Cmd+Backspace' : 'Ctrl+Backspace' },
 ];
 const scSaved = () => { try { return JSON.parse(localStorage.getItem('shortcuts')) || {}; } catch { return {}; } };
 const scCombo = id => scSaved()[id] || SHORTCUTS.find(x => x.id === id).def;
@@ -203,6 +209,11 @@ document.addEventListener('keydown', e => {
   } else if (hit('nextTab')) goTab(1);
   else if (hit('prevTab')) goTab(-1);
   else if (num) goTab(0, Number(c.slice(-1)));
+  else if (hit('killLine')) {
+    const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
+    if (!term) return;
+    term.input('\x05\x15'); // Ctrl-E then Ctrl-U: end of line, then kill to its start (bash and zsh); goes through onData, so Broadcast gets it too
+  }
   else { if (e.target.closest?.('.panel.term')) topNav = false; return; } // typing in a terminal: session tabs again
   e.preventDefault(); e.stopPropagation(); // also keeps xterm from sending the keys to the shell
 }, true);
@@ -534,11 +545,18 @@ const avMark = (id, key) => {
 };
 // Button label on the left, protocol status on the right (buttons share one width, see .actions .desk/.conn).
 const withAv = (btn, id, key) => {
-  btn.replaceChildren(el('span', { className: 'blbl', textContent: btn.textContent }), avMark(id, key));
+  const label = btn.textContent.replace(/^[^\p{L}\p{N}]+/u, ''); // the icon replaces the leading emoji / arrow
+  btn.replaceChildren(tiSvg(key === 'desk' ? 'device-desktop' : /^Open/.test(label) ? 'external-link' : 'terminal-2'), el('span', { className: 'blbl', textContent: label }), avMark(id, key));
   return btn;
 };
 // Green = answered, red = failed check (refused or no answer), grey = not checked yet / checking off.
 function paintAvail() {
+  for (const e of document.querySelectorAll('[data-ud]')) {
+    const ids = e.dataset.ud ? e.dataset.ud.split(',') : [];
+    const up = ids.filter(id => avail[id]?.server === 'up').length, down = ids.filter(id => avail[id] && avail[id].server !== 'up').length;
+    e.replaceChildren(el('span', { className: 'on', textContent: `● ${up}` }), el('span', { className: 'off', textContent: `● ${down}` }));
+    e.title = `${up} online · ${down} offline · ${ids.length - up - down} not checked`;
+  }
   for (const e of document.querySelectorAll('[data-av]')) {
     const [id, key] = e.dataset.av.split(':');
     const a = avail[id];
@@ -661,7 +679,7 @@ let clickTimer = 0;
 function serverRow(s) {
   const tr = el('tr', { className: 'srow' + (alertState.get(s.id)?.size ? ' alerting' : '') + (selSrv === s.id ? ' sel' : '') },
     el('td', { className: 'state' }, avMark(s.id, 'server')),
-    el('td', {}, el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s)),
+    el('td', { className: 'sname' }, el('span', { className: 'sico' }, tiSvg('server')), el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s), el('small', { className: 'ip mono', textContent: s.host })),
     el('td', {}, el('span', { className: 'proto ' + typeOf(s), textContent: typeOf(s).toUpperCase() })),
     el('td', { className: 'mono', title: s.userLabel ? `Login: saved user "${s.userLabel}"` : '' },
       `${s.username ? s.username + '@' : ''}${s.host}` + (s.port !== defaultPort(s) ? `:${s.port}` : ''),
@@ -672,16 +690,18 @@ function serverRow(s) {
     el('td', { className: 'muted', textContent: ago(s.lastSeen) }),
     el('td', { className: 'r actions' },
       muteBtn([s.id], s.name),
-      iconBtn(s.starred ? '★' : '☆', s.starred ? 'Unfavorite' : 'Favorite', () => toggleStar(s), 'icon' + (s.starred ? ' star' : '')),
-      iconBtn('✎', canEdit(s) ? 'Edit' : 'Your login for this team server', () => editServer(s)),
+      tiBtn('star', s.starred ? 'Unfavorite' : 'Favorite', () => toggleStar(s), 'icon' + (s.starred ? ' star on' : '')),
+      tiBtn('edit', canEdit(s) ? 'Edit' : 'Your login for this team server', () => editServer(s)),
       ...teamBtns('server', s, refreshServers),
-      canEdit(s) ? iconBtn('🗑', 'Delete', () => deleteServer(s), 'icon danger') : null,
+      canEdit(s) ? tiBtn('trash', 'Delete', () => deleteServer(s), 'icon danger') : null,
       withAv(deskBtn(typeOf(s) === 'rdp'
         ? iconBtn('🖥 Desktop', `Open Remote Desktop (RDP, port ${s.port})`, () => openRdp(s), 'desk')
         : iconBtn(...(DESKTOP[s.os] || DESKTOP['']), () => openDesktop(s), 'desk'), s.id), s.id, 'desk'),
       withAv(iconBtn(views.has(s.id) ? '↗ Open' : '▶ SSH',
         typeOf(s) === 'rdp' ? `Open SSH (Windows OpenSSH, port ${s.sshPort || 22}) with the same login` : 'Connect', () => connectServer(s), 'primary conn'), s.id, 'ssh')));
   tr.dataset.sid = s.id;
+  if (canEdit(s) && !s.team) dragSrc(tr, { srv: s });
+  dropZone(tr, envOfServer(s), s.group || '');
   tr.oncontextmenu = e => { e.preventDefault(); navServerMenu(s); };
   tr.onclick = e => {
     if (e.target.closest('button, a') || e.detail > 1) return; // action buttons keep their own meaning
@@ -704,6 +724,42 @@ const availOk = s => {
   const st = avail[s.id]?.server;
   return f === 'up' ? st === 'up' : f === 'down' ? st && st !== 'up' : !st;
 };
+// Tabler icon from the sprite in index.html (#t-<name>).
+const tiSvg = n => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('class', 'ti'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#t-' + n); e.append(u); return e; };
+const tiBtn = (n, title, fn, cls = 'icon') => { const b = iconBtn('', title, fn, cls); b.append(tiSvg(n)); return b; };
+const chev = shut => { const e = el('span', { className: 'caret' }); e.append(tiSvg(shut ? 'chevron-right' : 'chevron-down')); return e; };
+// All Servers view: 'tree' (Option A, details on hover) or 'grid' (every column: IP, tags, …).
+const srvView = () => { try { return localStorage.getItem('srvView') === 'grid' ? 'grid' : 'tree'; } catch { return 'tree'; } };
+// Online / offline counters (painted by paintAvail as checks come in).
+const upDown = list => { const e = el('span', { className: 'updown' }); e.dataset.ud = list.map(s => s.id).join(','); return e; };
+// Drag and drop: servers onto a group / environment / another server; groups onto an environment.
+let dragItem = null; // { srv } | { grp, env }
+function dragSrc(row, item, title) {
+  row.draggable = true;
+  if (title) row.title = title;
+  row.ondragstart = ev => { dragItem = item; ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', item.grp || item.srv.name); row.classList.add('dragging'); };
+  row.ondragend = () => { dragItem = null; row.classList.remove('dragging'); document.querySelectorAll('#serverRows .over').forEach(x => x.classList.remove('over')); };
+}
+// group: target group name ('' = ungrouped in envId), or null for an environment row.
+function dropZone(row, envId, group) {
+  const ok = d => d && envId !== 'team' && (d.srv
+    ? (group ?? '') !== (d.srv.group || '') || envOfServer(d.srv) !== envId
+    : d.env !== envId);
+  row.ondragover = ev => { if (ok(dragItem)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; row.classList.add('over'); } };
+  row.ondragleave = ev => { if (!row.contains(ev.relatedTarget)) row.classList.remove('over'); };
+  row.ondrop = async ev => {
+    ev.preventDefault(); row.classList.remove('over');
+    const d = dragItem; dragItem = null;
+    if (!ok(d)) return;
+    if (d.grp) return moveGroup(d.grp, envId);
+    const to = group ?? '';
+    try {
+      await api.servers.save({ ...d.srv, group: to, env: envId });
+      toast(`${d.srv.name} moved to ${to || `${envById(envId)?.name} (no group)`}`);
+    } catch (err) { toast(cleanErr(err), true); }
+    refreshServers();
+  };
+}
 function renderServers() {
   const q = $('#filter').value.toLowerCase();
   const g = modeGroup();
@@ -716,27 +772,60 @@ function renderServers() {
     .sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
   $('#countBadge').textContent = `${list.length} server${list.length === 1 ? '' : 's'}`;
   $('#homeTitle').textContent = g || (homeMode === 'fav' ? 'Favorites' : curEnv === 'all' ? 'All Servers' : envById(curEnv)?.name || 'All Servers');
-  const rows = [];
-  for (const name of g ? [g] : groupNames()) { // a selected group shows only itself, not the others as empty
-    const members = list.filter(s => groupOf(s) === name);
-    if (!members.length && (q || homeMode === 'fav')) continue; // empty groups show only when not filtering
+  const tree = srvView() === 'tree', nested = curEnv === 'all' && !g; // All environments: Environment → Group → Server
+  $('#srvTable').classList.toggle('tree', tree);
+  $('#srvTable').classList.toggle('nested', nested);
+  const fold = key => { collapsed[collapsed.has(key) ? 'delete' : 'add'](key); saveCollapsed(); renderServers(); };
+  const groupRow = (name, members, envId) => {
     const shut = !q && collapsed.has(name); // searching always shows matches
-    rows.push(el('tr', {
+    const tr = el('tr', {
       className: 'grprow' + (shut ? ' shut' : ''), oncontextmenu: e => { e.preventDefault(); navGroupMenu(name, members, true); },
-      onclick: () => { collapsed[collapsed.has(name) ? 'delete' : 'add'](name); saveCollapsed(); renderServers(); },
+      onclick: () => fold(name),
     }, el('td', { colSpan: 9 },
-      el('span', { className: 'caret', textContent: shut ? '▸' : '▾' }),
-      ...(name === UNGROUPED ? [] : [el('span', { className: 'envi', textContent: envIcon(envById(envOfGroup(name))), title: envById(envOfGroup(name))?.name })]),
+      chev(shut), el('span', { className: 'fico' }, tiSvg('folder')),
       el('b', { textContent: name }),
-      ...(curEnv === 'all' && name !== UNGROUPED ? [el('small', { className: 'muted', textContent: envById(envOfGroup(name))?.name })] : []),
-      el('span', { className: 'count', textContent: members.length }),
+      ...(name !== UNGROUPED && !nested && curEnv === 'all' ? [el('small', { className: 'muted', textContent: envById(envOfGroup(name))?.name })] : []),
+      el('small', { className: 'muted gn', textContent: `${members.length} server${members.length === 1 ? '' : 's'}` }),
+      upDown(members),
       el('span', { className: 'grow' }),
-      muteBtn(idsOfGroup(name), `all servers in ${name}`, 'button', 'grpmute'),
+      muteBtn(members.map(s => s.id), `all servers in ${name}`, 'button', 'grpmute'),
       el('span', { className: 'gacts' },
-        ...(name === UNGROUPED ? [] : [iconBtn('✎', `Edit group ${name}`, () => editGroup(name)), iconBtn('🗑', `Delete group ${name}`, () => deleteGroup(name))]),
-        iconBtn('＋', `Add a server to ${name}`, () => editServer({ group: name === UNGROUPED ? '' : name }))))));
-    tintGroup(rows.at(-1), name === UNGROUPED ? '' : name);
-    if (!shut) rows.push(...members.map(serverRow));
+        ...(name === UNGROUPED ? [] : [tiBtn('edit', `Edit group ${name}`, () => editGroup(name)), tiBtn('trash', `Delete group ${name}`, () => deleteGroup(name), 'icon danger')]),
+        tiBtn('plus', `Add a server to ${name}`, () => editServer({ group: name === UNGROUPED ? '' : name, env: envId })))));
+    tintGroup(tr, name === UNGROUPED ? '' : name);
+    if (name !== UNGROUPED && envId !== 'team') dragSrc(tr, { grp: name, env: envId }, `Drag onto an environment to move group ${name}`);
+    dropZone(tr, envId, name === UNGROUPED ? '' : name);
+    return [tr, ...(shut ? [] : members.map(serverRow))];
+  };
+  const rows = [];
+  if (nested) {
+    for (const e of envs.list) {
+      const names = groupNames().filter(n => n !== UNGROUPED && envOfGroup(n) === e.id);
+      const blocks = [...names, UNGROUPED].map(n => [n, list.filter(s => groupOf(s) === n && (n !== UNGROUPED || envOfServer(s) === e.id))])
+        .filter(([n, m]) => m.length || (n !== UNGROUPED && !q && homeMode !== 'fav'));
+      const all = blocks.flatMap(([, m]) => m);
+      if (!all.length && (q || homeMode === 'fav' || $('#availFilter').value !== 'all')) continue;
+      const shut = !q && collapsed.has('env:' + e.id);
+      const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => fold('env:' + e.id) }, el('td', { colSpan: 9 },
+        chev(shut), el('span', { className: 'ebar' }),
+        el('b', { textContent: e.name, title: e.shared ? 'Shared with the team' : 'Only yours' }),
+        el('small', { className: 'muted', textContent: `${names.length} group${names.length === 1 ? '' : 's'} · ${all.length} server${all.length === 1 ? '' : 's'}` }),
+        upDown(all), el('span', { className: 'grow' }),
+        el('span', { className: 'gacts' }, muteBtn(all.map(s => s.id), `all servers in ${e.name}`),
+          ...(e.id === 'team' ? [] : [tiBtn('users-group', `Add a group to ${e.name}`, () => editGroup('', e.id))]),
+          tiBtn('edit', 'Edit environment', () => editEnv(e.id)),
+          ...(e.builtin ? [] : [tiBtn('trash', 'Delete environment', () => deleteEnv(e), 'icon danger')]))));
+      tr.style.setProperty('--ec', e.color || 'var(--line)');
+      dropZone(tr, e.id, null);
+      rows.push(tr);
+      if (!shut) for (const [n, m] of blocks) rows.push(...groupRow(n, m, e.id));
+    }
+  } else {
+    for (const name of g ? [g] : groupNames()) { // a selected group shows only itself, not the others as empty
+      const members = list.filter(s => groupOf(s) === name);
+      if (!members.length && (q || homeMode === 'fav')) continue; // empty groups show only when not filtering
+      rows.push(...groupRow(name, members, name === UNGROUPED ? (curEnv === 'all' ? 'local' : curEnv) : envOfGroup(name)));
+    }
   }
   $('#serverRows').replaceChildren(...rows);
   paintAvail();
@@ -881,6 +970,7 @@ async function deleteGroup(name) {
   } catch (e) { toast(cleanErr(e), true); }
 }
 $('#newGroupBtn').onclick = () => editGroup();
+$('#srvNewGroup').onclick = () => editGroup('', curEnv !== 'all' && curEnv !== 'team' ? curEnv : '');
 
 // ---- environment switcher + settings dialog ----
 function renderEnvSel() {
@@ -968,7 +1058,11 @@ function editEnv(id) {
 }
 $('#envNewGroup').onclick = () => editGroup('', envEditing?.id);
 
-$('#collapseAll').onclick = () => { collapsed = new Set(groupNames()); saveCollapsed(); renderServers(); };
+$('#collapseAll').onclick = () => { collapsed = new Set([...groupNames(), ...envs.list.map(e => 'env:' + e.id)]); saveCollapsed(); renderServers(); };
+const paintViewBtn = () => { for (const b of document.querySelectorAll('#srvView [data-v]')) b.classList.toggle('on', b.dataset.v === srvView()); };
+for (const b of document.querySelectorAll('#srvView [data-v]')) b.onclick = () => { try { localStorage.setItem('srvView', b.dataset.v); } catch { /* not remembered */ } paintViewBtn(); renderServers(); };
+$('#srvNewServer').onclick = () => $('#addBtn').click();
+paintViewBtn();
 $('#expandAll').onclick = () => { collapsed.clear(); saveCollapsed(); renderServers(); };
 
 const typeOf = s => (s.type === 'rdp' ? 'rdp' : 'ssh');
@@ -1020,7 +1114,7 @@ function editServer(s = {}) {
   f.elements.type.value = typeOf(s);
   f.elements.env.replaceChildren(...envs.list.filter(e => e.id !== 'team' || s.team)
     .map(e => el('option', { value: e.id, textContent: `${envIcon(e)} ${e.name}` })));
-  f.elements.env.value = s.id ? envOfServer(s) : s.group ? envOfGroup(s.group) : curEnv !== 'all' && curEnv !== 'team' ? curEnv : 'local';
+  f.elements.env.value = s.id ? envOfServer(s) : s.group ? envOfGroup(s.group) : envById(s.env) && s.env !== 'team' ? s.env : curEnv !== 'all' && curEnv !== 'team' ? curEnv : 'local';
   f.elements.env.dataset.pick = f.elements.env.value; // restored when the group is changed to a new one
   syncFormEnv();
   f.elements.domain.value = s.domain || '';
@@ -1044,6 +1138,13 @@ function editServer(s = {}) {
   for (const k of ['name', 'host', 'port', 'group', 'tags', 'details', 'domain', 'sshPort']) f.elements[k].readOnly = lock;
   f.elements.inherit.disabled = lock;
   f.elements.type.disabled = lock;
+  const showKa = a => {
+    const box = $('#serverDlg .kaInt');
+    box.replaceChildren(a ? `${a.on ? 'every ' + a.intervalSec + ' s' : 'off in Settings'} ` : '',
+      el('a', { href: '#', textContent: 'change', onclick: async e => { e.preventDefault(); await openSettings(); settingsTab('avail'); } }));
+  };
+  showKa(aiSettings?.avail);
+  if (!aiSettings) api.settings.get().then(x => showKa(x?.avail)).catch(() => {}); // settings not opened yet this run
   $('#serverDlg').returnValue = ''; // Esc must not reuse the last 'save'
   $('#serverDlg').showModal();
 }
@@ -1079,7 +1180,7 @@ function syncFormType() {
   f.querySelectorAll('.rdp-only').forEach(x => (x.hidden = !rdp));
   f.querySelectorAll('.ssh-only').forEach(x => (x.hidden = rdp));
   f.querySelectorAll('.own-cred').forEach(x => (x.hidden = saved));
-  f.querySelector('.portLabel').textContent = rdp ? 'RDP port (for Desktop)' : 'Port';
+  f.querySelector('.portLabel').textContent = rdp ? 'RDP port' : 'Port';
   f.querySelector('.saved-user').hidden = !saved;
   f.elements.username.required = !rdp && !saved; // RDP can prompt for the user
   const port = f.elements.port;
@@ -1220,7 +1321,7 @@ const allTerms = new Map(); // every xterm -> its refit, so a theme/appearance c
 const getThemePref = () => { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } };
 const isLight = () => document.documentElement.dataset.theme === 'light';
 // Settings → Appearance. ponytail: per-machine like the theme (localStorage); '' color = follow light/dark theme.
-const APPEAR_DEF = { termBg: '', termFg: '', termSize: 13, logSame: true, logBg: '', logFg: '', logSize: 12 };
+const APPEAR_DEF = { termBg: '', termFg: '', termSize: 13, logSame: true, logBg: '', logFg: '', logSize: 12, cursor: 'arrow' };
 const getAppear = () => { try { return { ...APPEAR_DEF, ...JSON.parse(localStorage.getItem('appearance') || '{}') }; } catch { return { ...APPEAR_DEF }; } };
 let appear = getAppear();
 const MINI_FONT = 5; // Broadcast minimized panes keep their tiny font
@@ -1237,6 +1338,7 @@ function applyTheme() {
   const pref = getThemePref();
   document.documentElement.dataset.theme = pref === 'system' ? (darkMq.matches ? 'dark' : 'light') : pref;
   const tt = termTheme(), s = document.documentElement.style;
+  s.setProperty('--clk', { finger: 'pointer', hand: 'grab' }[appear.cursor] || 'default'); // All Servers rows (Settings → Appearance → Mouse shape)
   // Logs: "Same as terminal" copies the terminal's actual look, defaults included.
   const [bg, fg, size] = appear.logSame ? [tt.background, tt.foreground, appear.termSize] : [appear.logBg, appear.logFg, appear.logSize];
   bg ? s.setProperty('--log-bg', bg) : s.removeProperty('--log-bg');
@@ -1307,7 +1409,7 @@ async function openSettings(focusKey = false) {
 }
 // ---- Settings → Keyboard ----
 function renderKeys() {
-  const kbd = combo => el('span', { className: 'kbds' }, ...combo.split('+').map(k => el('kbd', { textContent: k === '#' ? '1–9' : k })));
+  const kbd = combo => el('span', { className: 'kbds' }, ...combo.split('+').map(k => el('kbd', { textContent: k === '#' ? '1–9' : IS_MAC && k === 'Backspace' ? 'Delete' : k })));
   $('#keysBox').replaceChildren(...SHORTCUTS.map(sc => {
     const btn = el('button', { type: 'button', className: 'kbtn', title: 'Click, then press the new keys' }, kbd(scCombo(sc.id)));
     btn.onclick = () => recordKey(sc, btn);
@@ -1354,6 +1456,11 @@ $('#logPick').onclick = async () => {
   const dir = await api.settings.pickLogDir($('#settingsForm').elements.logDir.value);
   if (dir) $('#settingsForm').elements.logDir.value = dir;
 };
+document.querySelectorAll('.keyPick').forEach(b => (b.onclick = async () => {
+  const inp = b.closest('label').querySelector('input[name=keyPath]');
+  const p = await api.settings.pickKeyFile(inp.value);
+  if (p) inp.value = p;
+}));
 $('#logOpen').onclick = () => api.log.openFolder();
 $('#logConsole').onclick = () => api.log.openConsole();
 $('#settingsBtn').onclick = () => openSettings();
@@ -1423,8 +1530,9 @@ function renderTeam() {
   if (a.role === 'owner') {
     const ta = (name, list) => { const x = el('textarea', { name, rows: 4, spellcheck: false, className: 'mono' }); x.value = list.join('\n'); return x; };
     const admins = ta('teamAdmins', t.admins), members = ta('teamMembers', t.members);
-    kids.push(el('label', {}, 'Admins: can publish and edit team servers, scripts and deployments (one email per line)', admins),
-      el('label', {}, 'Members: can use team items (one email per line)', members),
+    const lab = (txt, help) => { const q = el('span', { className: 'qhelp', textContent: 'i' }); q.tabIndex = -1; q.dataset.tip = help; return el('span', { className: 'lt' }, txt, q); };
+    kids.push(el('label', { className: 'stack' }, lab('Admins', 'Can publish and edit team servers, scripts and deployments. One email per line.'), admins),
+      el('label', { className: 'stack' }, lab('Members', 'Can use team items. One email per line.'), members),
       el('button', { type: 'button', className: 'primary', textContent: 'Save team',
         onclick: e => acctAction(e.currentTarget, () => api.team.setMembers({ admins: admins.value, members: members.value }), 'Team saved') }),
       el('p', { className: 'hint', textContent: 'Each person signs in to EranTerm with that Google account. Removing an email removes their access to team items at their next sync.' }));
@@ -1531,13 +1639,14 @@ function fillAppear(f, a) {
   }
   f.termSize.value = a.termSize; f.logSize.value = a.logSize;
   f.logSame.checked = a.logSame;
+  f.cursor.value = a.cursor || 'arrow';
   $('#settingsForm .aplog').disabled = a.logSame;
 }
 const readAppear = f => ({
   termBg: f.termBgOn.checked ? f.termBg.value : '', termFg: f.termFgOn.checked ? f.termFg.value : '',
   termSize: fontPx(f.termSize.value, APPEAR_DEF.termSize), logSame: f.logSame.checked,
   logBg: f.logBgOn.checked ? f.logBg.value : '', logFg: f.logFgOn.checked ? f.logFg.value : '',
-  logSize: fontPx(f.logSize.value, APPEAR_DEF.logSize),
+  logSize: fontPx(f.logSize.value, APPEAR_DEF.logSize), cursor: f.cursor.value,
 });
 const previewAppear = () => { const f = $('#settingsForm').elements; appear = readAppear(f); $('#settingsForm .aplog').disabled = appear.logSame; applyTheme(); };
 $('#settingsForm .appear').addEventListener('input', e => {
@@ -2810,7 +2919,9 @@ async function openServer(s) {
     const isDir = e.type === 'dir';
     const saved = await transfer('down', { resumable: !isDir, run: (id, resume, info) =>
       api.sftp.download(v.connId, e.path, isDir, id, resume ? info.target : undefined) })(false);
-    if (saved) toast(`Saved to ${saved}`);
+    if (saved) toast(`Saved to ${saved}`, false, [
+      { label: 'Open file', fn: () => api.sftp.openLocal(saved) },
+      { label: 'Open containing folder', fn: () => api.sftp.revealLocal(saved) }]);
   }
 
   async function remove(e) {
@@ -3826,7 +3937,19 @@ async function moveGroup(g, envId) {
 }
 // Environments page state: cards start folded; groups inside start open.
 // (iconBtn stops the click, so header buttons don't also fold the card.)
-const envUi = { open: new Set(), shut: new Set(), q: '', sort: '' };
+// Column widths of the Environments page: null = automatic (fits the names), else px set by dragging a separator.
+const envColW = (() => { try { const w = JSON.parse(localStorage.getItem('envColW')); return Array.isArray(w) ? w : [null, null]; } catch { return [null, null]; } })();
+const envColsTpl = () => `${envColW[0] ? envColW[0] + 'px' : 'minmax(150px, max-content)'} ${envColW[1] ? envColW[1] + 'px' : 'minmax(150px, max-content)'} minmax(0, 1fr)`;
+function envColResize(ev, i) {
+  ev.preventDefault(); ev.stopPropagation();
+  const wrap = ev.target.closest('.envcols'), x0 = ev.clientX, w0 = ev.target.parentElement.getBoundingClientRect().width;
+  const save = () => { try { localStorage.setItem('envColW', JSON.stringify(envColW)); } catch { /* not remembered */ } };
+  const move = m => { envColW[i] = Math.max(120, Math.round(w0 + m.clientX - x0)); wrap.style.gridTemplateColumns = envColsTpl(); };
+  const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('resizing'); save(); };
+  document.body.classList.add('resizing');
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+}
+const envUi = { selEnv: null, selGroup: null, q: '', sort: '', view: (() => { try { return localStorage.getItem('envSrvView') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } })() };
 function renderEnvPage() {
   $('#envsBadge').textContent = `${envs.list.length}`;
   const allGroups = [...new Set([...savedGroups, ...servers.map(s => s.group).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
@@ -3841,56 +3964,93 @@ function renderEnvPage() {
   if (q) rows = rows.filter(r => has(r.e.name, r.e.description) || r.names.some(g => has(g)) || servers.some(s => envOfServer(s) === r.e.id && srvMatch(s)));
   const by = { name: (a, b) => a.e.name.localeCompare(b.e.name), servers: (a, b) => b.total - a.total || a.e.name.localeCompare(b.e.name), groups: (a, b) => b.names.length - a.names.length || a.e.name.localeCompare(b.e.name) }[envUi.sort];
   if (by) rows.sort(by);
-  const chips = list => el('div', { className: 'envsrv' }, ...(list.length ? list.map(s => el('span', { className: 'dchip on', title: s.host },
-    el('b', { textContent: s.name }), el('small', { className: 'mono', textContent: s.host }), muteBtn([s.id], s.name, 'span', 'sm'))) : [el('small', { className: 'muted', textContent: 'no servers' })]));
-  $('#envsList').replaceChildren(...(rows.length ? rows.map(({ e, names, loose, total }) => {
-    const open = envUi.open.has(e.id) || !!q; // a search opens the matches
-    const nGroups = `${names.length} group${names.length === 1 ? '' : 's'}`, nSrv = `${total} server${total === 1 ? '' : 's'}`;
-    const groupRows = names.map(g => {
-      const shut = envUi.shut.has(e.id + '|' + g), members = servers.filter(s => s.group === g);
-      const sel = el('select', { title: 'Move this group to another environment', disabled: e.id === 'team', onclick: ev => ev.stopPropagation() },
-        ...envs.list.filter(x => x.id !== 'team' || e.id === 'team').map(x => el('option', { value: x.id, textContent: `${envIcon(x)} ${x.name}` })));
-      sel.value = e.id;
-      sel.onchange = () => moveGroup(g, sel.value);
-      return tintGroup(el('div', { className: 'envgrow' },
-        el('div', { className: 'envghead', onclick: () => { const k = e.id + '|' + g; envUi.shut.has(k) ? envUi.shut.delete(k) : envUi.shut.add(k); renderEnvPage(); } },
-          el('span', { className: 'caret', textContent: shut ? '▸' : '▾' }), el('b', { textContent: g }),
-          el('small', { className: 'muted', textContent: `${members.length} server${members.length === 1 ? '' : 's'}` }),
-          el('span', { className: 'grow' }), sel, muteBtn(idsOfGroup(g), `all servers in ${g}`),
-          iconBtn('✎', `Edit group ${g}`, () => editGroup(g))),
-        shut ? null : chips(q ? members.filter(s => !has(g) && !has(e.name) ? srvMatch(s) : true) : members)), g);
+  // Option C: three cascading columns — environments, the groups of the selected one, the servers of the selected group.
+  const wipe = () => document.querySelectorAll('#envsList .over').forEach(x => x.classList.remove('over'));
+  const drag = (row, item, title) => { dragSrc(row, item, title); const end = row.ondragend; row.ondragend = ev => { end(ev); wipe(); }; };
+  const acts = (...b) => el('span', { className: 'iacts' }, ...b);
+  const item = (cls, kids, onclick, title) => el('div', { className: 'it ' + cls, title: title || '', onclick }, ...kids);
+  if (!rows.length) { $('#envsList').replaceChildren(el('p', { className: 'empty', textContent: 'No environment matches.' })); return; }
+  if (!rows.some(r => r.e.id === envUi.selEnv)) envUi.selEnv = rows[0].e.id;
+  const cur = rows.find(r => r.e.id === envUi.selEnv), e = cur.e;
+  const groupNames = cur.names.filter(g => !q || has(g) || has(e.name) || servers.some(x => x.group === g && envOfServer(x) === e.id && srvMatch(x)));
+  const UNG = '\u0000';
+  const inGroup = g => servers.filter(x => envOfServer(x) === e.id && (g === UNG ? !x.group : x.group === g));
+  const showUng = cur.loose.length > 0;
+  if (envUi.selGroup !== UNG ? !groupNames.includes(envUi.selGroup) : !showUng) envUi.selGroup = groupNames[0] ?? (showUng ? UNG : null);
+  const g = envUi.selGroup;
+
+  const col1 = rows.map(({ e: x, names, total }) => {
+    const row = item('envit' + (x.id === e.id ? ' on' : ''), [
+      el('span', { className: 'dot', style: `background:${x.color || 'var(--muted)'}` }),
+      el('span', { className: 'g', textContent: `${envIcon(x)} ${x.name}` }),
+      el('small', { className: 'cnt', textContent: String(names.length) }),
+      el('span', { className: 'chev', textContent: '›' }),
+      acts(muteBtn(idsOfEnv(x.id), `all servers in ${x.name}`),
+        iconBtn('✎', 'Edit environment (name, description, color, parameters)', () => editEnv(x.id)),
+        ...(!x.builtin ? [iconBtn('🗑', 'Delete environment', () => deleteEnv(x), 'icon danger')] : []))],
+      () => { envUi.selEnv = x.id; envUi.selGroup = null; renderEnvPage(); }, `${names.length} groups · ${total} servers`);
+    dropZone(row, x.id, null); // drop a group (or a server) here to move it to this environment
+    return row;
+  });
+  const col2 = groupNames.map(n => {
+    const row = item('grpit' + (n === g ? ' on' : ''), [
+      el('span', { className: 'gico', textContent: '▣' }),
+      el('span', { className: 'g', textContent: n }),
+      el('small', { className: 'cnt', textContent: String(inGroup(n).length) }),
+      el('span', { className: 'chev', textContent: '›' }),
+      acts(muteBtn(idsOfGroup(n), `all servers in ${n}`), iconBtn('✎', `Edit group ${n}`, () => editGroup(n)), iconBtn('🗑', `Delete group ${n}`, () => deleteGroup(n), 'icon danger'))],
+      () => { envUi.selGroup = n; renderEnvPage(); }, e.id === 'team' ? '' : 'Drag onto an environment to move this group');
+    tintGroup(row, n);
+    if (e.id !== 'team') drag(row, { grp: n, env: e.id });
+    dropZone(row, e.id, n); // drop a server here to put it in this group
+    return row;
+  });
+  if (showUng) {
+    const row = item('grpit muted' + (g === UNG ? ' on' : ''), [el('span', { className: 'gico', textContent: '▢' }), el('span', { className: 'g', textContent: 'Ungrouped' }),
+      el('small', { className: 'cnt', textContent: String(cur.loose.length) }), el('span', { className: 'chev', textContent: '›' })], () => { envUi.selGroup = UNG; renderEnvPage(); });
+    dropZone(row, e.id, '');
+    col2.push(row);
+  }
+  const list = (g == null ? [] : inGroup(g)).filter(x => !q || has(e.name) || has(g) || srvMatch(x)).sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
+  const gname = g === UNG ? 'Ungrouped' : g;
+  const grid = envUi.view === 'grid';
+  const col3 = !list.length ? [el('p', { className: 'muted pad', textContent: g == null ? 'Select a group.' : 'No servers.' })]
+    : grid ? [el('div', { className: 'gridwrap' }, el('table', { className: 'grid envsrvtbl' },
+      el('thead', {}, el('tr', {}, ...['State', 'Server', 'Type', 'Connection', 'Tags', 'Details', 'Alerts', 'Last seen', 'Actions'].map(h => el('th', { className: h === 'State' ? 'state' : h === 'Actions' ? 'r' : '', textContent: h })))),
+      el('tbody', {}, ...list.map(x => { const tr = serverRow(x); tr.onclick = null; return tr; }))))]
+    : list.map(x => {
+      const row = item('srvit', [avMark(x.id, 'server'), el('span', { className: 'g', textContent: x.name }), el('small', { className: 'ip mono', textContent: x.host }),
+        acts(muteBtn([x.id], x.name), iconBtn('✎', canEdit(x) ? 'Edit' : 'Your login for this team server', () => editServer(x)),
+          iconBtn('▶', 'Connect', () => connectServer(x)))], null, 'Double-click to connect');
+      row.ondblclick = () => (views.has(x.id) ? show(x.id) : openInBackground(x));
+      if (canEdit(x) && !x.team) drag(row, { srv: x });
+      return row;
     });
-    const card = el('section', { className: 'dcard envcard' + (open ? '' : ' folded') },
-      el('header', { className: 'envhead', onclick: () => { envUi.open.has(e.id) ? envUi.open.delete(e.id) : envUi.open.add(e.id); renderEnvPage(); } },
-        el('span', { className: 'caret', textContent: open ? '▾' : '▸' }),
-        el('b', { textContent: `${envIcon(e)} ${e.name}` }),
-        el('small', { className: 'muted', textContent: `${nGroups} · ${nSrv}` }),
-        el('span', { className: 'grow' }),
-        muteBtn(idsOfEnv(e.id), `all servers in ${e.name}`),
-        ...(e.id === 'team' ? [] : [iconBtn('＋', 'New group in this environment', () => editGroup('', e.id))]),
-        iconBtn('✎', 'Edit environment (name, description, color, parameters)', () => editEnv(e.id)),
-        ...(!e.builtin ? [iconBtn('🗑', 'Delete environment', () => deleteEnv(e), 'icon danger')] : [])),
-      // folded: short summary line (description, group names)
-      !open ? el('div', { className: 'envsum' },
-        e.description ? el('span', { textContent: e.description }) : null,
-        el('small', { className: 'muted', textContent: [names.length ? `Groups: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` +${names.length - 6}` : ''}` : 'No groups', loose.length ? `${loose.length} ungrouped` : ''].filter(Boolean).join(' · ') })) : null,
-      open && e.description ? el('p', { className: 'envdesc', textContent: e.description }) : null,
-      open && names.length ? el('div', { className: 'envlinks' },
-        el('a', { href: '#', textContent: 'Collapse all', onclick: ev => { ev.preventDefault(); names.forEach(g => envUi.shut.add(e.id + '|' + g)); renderEnvPage(); } }), ' · ',
-        el('a', { href: '#', textContent: 'Expand all', onclick: ev => { ev.preventDefault(); names.forEach(g => envUi.shut.delete(e.id + '|' + g)); renderEnvPage(); } })) : null,
-      ...(open ? groupRows : []),
-      open && loose.length ? el('div', { className: 'envgrow' }, el('div', { className: 'envghead' }, el('b', { textContent: 'Ungrouped' })), chips(loose)) : null,
-      open && !groupRows.length && !loose.length ? el('small', { className: 'muted', textContent: 'Empty.' }) : null);
-    card.style.setProperty('--ec', e.color || 'var(--line)');
-    return card;
-  }) : [el('p', { className: 'empty', textContent: 'No environment matches.' })]));
+  const viewBtn = (k, label, title) => el('button', { type: 'button', className: 'icon' + (envUi.view === k ? ' on' : ''), textContent: label, title,
+    onclick: () => { envUi.view = k; try { localStorage.setItem('envSrvView', k); } catch { /* not remembered */ } renderEnvPage(); } });
+  const hd = (text, ...btns) => el('div', { className: 'hd' }, el('span', { textContent: text }), el('span', { className: 'ab' }, ...btns));
+  const sep = i => el('div', { className: 'sep', title: 'Drag to resize · double-click for automatic width', onmousedown: ev => envColResize(ev, i),
+    ondblclick: ev => { envColW[i] = null; ev.target.closest('.envcols').style.gridTemplateColumns = envColsTpl(); try { localStorage.setItem('envColW', JSON.stringify(envColW)); } catch { /* ignore */ } } });
+  const wrap = el('div', { className: 'envcols' },
+    el('div', { className: 'col' }, hd('Environments', iconBtn('＋', 'New environment', () => editEnv(null))), ...col1, sep(0)),
+    el('div', { className: 'col' }, hd(`Groups in ${e.name}`, ...(e.id === 'team' ? [] : [addGroupBtn(`Add a group to ${e.name}`, () => editGroup('', e.id))])), ...col2, sep(1)),
+    el('div', { className: 'col' }, hd(g == null ? 'Servers' : `Servers in ${gname}`, viewBtn('list', '☰', 'List'), viewBtn('grid', '▦', 'Grid with all the details')), ...col3));
+  wrap.style.gridTemplateColumns = envColsTpl();
+  $('#envsList').replaceChildren(wrap);
 }
+// Row action buttons sit just right of the row's end (after its › arrow), over the next column, with a solid
+// background so the text under them doesn't show through. They stay while the mouse is anywhere in the row.
+$('#envsList').addEventListener('mouseover', ev => {
+  const row = ev.target.closest?.('.it'), bar = row?.querySelector('.iacts');
+  if (!bar) return;
+  const r = row.getBoundingClientRect(), box = row.closest('.envcols').getBoundingClientRect();
+  const w = bar.offsetWidth || bar.children.length * 26 + 6;
+  bar.style.left = Math.max(4, Math.min(r.right + 4, box.right - w - 6) - r.left) + 'px';
+});
 $('#envsQ').oninput = e => { envUi.q = e.target.value.trim().toLowerCase(); renderEnvPage(); };
 $('#envsSort').onchange = e => { envUi.sort = e.target.value; renderEnvPage(); };
-$('#envsFoldAll').onclick = () => { envUi.open.clear(); renderEnvPage(); };
-$('#envsUnfoldAll').onclick = () => { envUi.open = new Set(envs.list.map(e => e.id)); renderEnvPage(); };
 $('#envsNew').onclick = () => editEnv(null);
-$('#envsNewGroup').onclick = () => editGroup();
+$('#envsNewGroup').onclick = () => editGroup('', envUi.selEnv && envUi.selEnv !== 'team' ? envUi.selEnv : '');
 
 // ================= footer: account (left) =================
 function paintAcct() {
@@ -3940,4 +4100,27 @@ function renderFlags() {
   });
   tab.addEventListener('click', renderFlags);
   applyFeatures();
+}
+
+// Instant tooltips: the native title appears after a delay, so show our own tip at once and drop the title.
+{
+  const tip = el('div', { id: 'tip', hidden: true });
+  document.body.append(tip);
+  let cur = null;
+  const hide = () => { tip.hidden = true; cur = null; };
+  document.addEventListener('mouseover', e => {
+    const t = e.target.closest?.('[title], [data-title]');
+    if (!t || t === cur) return;
+    if (t.hasAttribute('title')) { t.dataset.title = t.getAttribute('title'); t.removeAttribute('title'); }
+    const text = t.dataset.title;
+    if (!text) return hide();
+    cur = t;
+    tip.textContent = text;
+    tip.hidden = false;
+    const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.left + r.width / 2 - w / 2)) + 'px';
+    tip.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(4, r.top - h - 6)) + 'px';
+  });
+  document.addEventListener('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
+  document.addEventListener('mousedown', hide);
 }
