@@ -350,19 +350,34 @@ const isMac = process.platform === 'darwin';
 autoUpdater.autoDownload = !isMac;
 autoUpdater.on('error', e => console.error('update:', e?.message || e)); // no listener = crash on 'error'
 let offered = ''; // version already offered, so the 6-hourly check doesn't nag
-autoUpdater.on('update-available', async i => {
-  if (!isMac || offered === i.version) return;
-  offered = i.version;
-  const r = await dialog.showMessageBox(win, { message: `EranTerm ${i.version} is available`,
+let pendingUpdate = null; // newest version found: { version, downloaded } — shown in the footer, which can reopen the offer
+const offerDownload = async version => {
+  const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is available`,
     detail: `You have ${app.getVersion()}. Download the new .dmg and drag it into Applications.`, buttons: ['Download', 'Later'] });
   if (r.response === 0) shell.openExternal(RELEASES_URL);
-});
-autoUpdater.on('update-downloaded', async i => {
-  if (offered === i.version) return;
-  offered = i.version;
-  const r = await dialog.showMessageBox(win, { message: `EranTerm ${i.version} is ready to install`,
+};
+const offerRestart = async version => {
+  const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is ready to install`,
     detail: 'Restart now to update, or it installs the next time you quit.', buttons: ['Restart now', 'Later'] });
   if (r.response === 0) autoUpdater.quitAndInstall();
+};
+autoUpdater.on('update-available', async i => {
+  pendingUpdate = { version: i.version, downloaded: false };
+  send('update:available', pendingUpdate);
+  if (!isMac || offered === i.version) return;
+  offered = i.version;
+  offerDownload(i.version);
+});
+autoUpdater.on('update-downloaded', async i => {
+  pendingUpdate = { version: i.version, downloaded: true };
+  send('update:available', pendingUpdate);
+  if (offered === i.version) return;
+  offered = i.version;
+  offerRestart(i.version);
+});
+ipcMain.handle('update:get', () => pendingUpdate);
+ipcMain.handle('update:offer', () => { // the footer's "available" link
+  if (pendingUpdate) return pendingUpdate.downloaded ? offerRestart(pendingUpdate.version) : offerDownload(pendingUpdate.version);
 });
 async function checkUpdates(manual = false) {
   if (!app.isPackaged) {

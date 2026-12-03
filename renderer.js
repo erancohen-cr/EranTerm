@@ -95,6 +95,18 @@ function toast(msg, isErr = false) {
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
+// Footer, right side: this version, and a link when a newer one was found (opens the update message: Download / Later).
+{
+  api.settings.get().then(s => { $('#ftVer').textContent = `v${s.version}`; });
+  const paint = u => {
+    $('#ftUpd').hidden = !u;
+    if (u) $('#ftUpd').textContent = u.downloaded ? `(v${u.version} ready to install)` : `(v${u.version} available)`;
+  };
+  api.update.get().then(paint);
+  api.update.onAvailable(paint);
+  $('#ftUpd').onclick = () => api.update.offer();
+}
+
 // Less mode: a how-to the first times (until "Don't show me again"); everything is also in the manual.
 function showLessHelp(done) {
   try { if (localStorage.getItem('lessHelp') === 'off') return; } catch { /* shown */ }

@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('api', {
     publish: (kind, id) => ipcRenderer.invoke('team:publish', kind, id), // kind: server|script|deployment|vars
     copyToPersonal: (kind, id) => ipcRenderer.invoke('team:copyToPersonal', kind, id),
   },
+  update: { get: () => ipcRenderer.invoke('update:get'), offer: () => ipcRenderer.invoke('update:offer'), onAvailable: on('update:available') }, // newer version found: { version, downloaded }
   mute: { list: () => ipcRenderer.invoke('mute:list'), set: (ids, on) => ipcRenderer.invoke('mute:set', ids, on) }, // per-server notification mute
   hist: { // per-server History (Log Console filtered to one server)
     bounds: (sid, rect, meta) => ipcRenderer.invoke('hist:bounds', sid, rect, meta), // rect null = hide
