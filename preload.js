@@ -4,6 +4,7 @@ const on = ch => cb => ipcRenderer.on(ch, (_e, ...a) => cb(...a));
 
 contextBridge.exposeInMainWorld('api', {
   pathForFile: f => webUtils.getPathForFile(f), // drag & drop upload
+  quit: () => ipcRenderer.send('app:quit'),
   menu: items => ipcRenderer.invoke('menu:popup', items), // native right-click menu: [{ id, label, enabled } | { sep: true }]
   servers: {
     list: () => ipcRenderer.invoke('servers:list'),
@@ -32,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     setAutoUpdate: on => ipcRenderer.invoke('settings:setAutoUpdate', on),
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
+    saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
@@ -123,6 +125,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   logs: {
     read: (connId, file, n) => ipcRenderer.invoke('logs:read', connId, file, n),
+    load: (connId, file, n, id) => ipcRenderer.invoke('logs:load', connId, file, n, id), // streamed: n lines or 'all'; data arrives on onData(id)
     tail: (connId, file, n) => ipcRenderer.invoke('logs:tail', connId, file, n),
     stop: id => ipcRenderer.send('logs:stop', id),
     onData: on('logs:data'),

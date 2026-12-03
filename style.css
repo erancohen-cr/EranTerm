@@ -1183,3 +1183,41 @@ body.vresizing { cursor: row-resize; user-select: none; }
 #bcastConn .ok { color: var(--info); }
 #bcastConn .error { margin: 0; }
 .bcopts .linkbtn { align-self: center; font-size: 12px; text-decoration: underline; padding: 2px 4px; }
+
+/* terminal recorder: ⏺ on the server tab, the session tab, the toolbar button and the top-bar counter */
+.tab.rec > span:first-child::before { content: '⏺ '; color: var(--error); }
+.ttab.rec .tdot { background: var(--error); }
+.trec small, #recAll small { font-size: 10px; margin-left: 2px; }
+.trec.on { color: var(--error); animation: recblink 1.6s infinite; }
+#recAll { color: var(--error); font-weight: 600; margin-right: 6px; }
+@keyframes recblink { 50% { opacity: .35; } }
+
+/* Logs panel viewer (logview.js): fixed-height rows, only the visible ones exist */
+.lbody.vlog { padding: 0; line-height: var(--rh, 19px); position: relative; outline: none; }
+.lbody.vlog:focus-visible { border-color: var(--accent); }
+.vspacer { position: relative; min-width: 100%; }
+.vwin { position: absolute; top: 0; left: 0; min-width: 100%; }
+.vrow { display: flex; height: var(--rh, 19px); white-space: pre; padding: 0 10px; border-left: 2px solid transparent; }
+.vrow .ln { color: var(--dimmer); min-width: 52px; flex: none; user-select: none; }
+.vrow.info { color: var(--info); border-left-color: #3ddc5f66; }
+.vrow.warn { color: var(--warn); border-left-color: var(--warn); background: #f0a33a0d; }
+.vrow.error { color: var(--error); border-left-color: var(--error); background: #f052520f; }
+.vrow.debug { color: var(--muted); }
+.vrow mark { background: #ffd33d; color: #000; border-radius: 2px; }
+.vrow.cur { background: #4fb3ff33; outline: 1px solid #4fb3ff88; outline-offset: -1px; }
+.vrow.cur mark { background: #ff9f1a; }
+.lless { display: flex; justify-content: space-between; gap: 12px; padding: 3px 10px; font-size: 11px; background: var(--panel2); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; white-space: nowrap; overflow: hidden; }
+.lless .llkeys { overflow: hidden; text-overflow: ellipsis; }
+.lview:has(.lless:not([hidden])) .lbody { border-radius: 8px 8px 0 0; }
+.lline2 .lhits { white-space: nowrap; min-width: 0; }
+.lline2 .lhits.err { color: var(--error); }
+.lline2 label.chk { font-size: 11px; white-space: nowrap; }
+.lline2 label.chk input { padding: 0; }
+.llive:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Less mode how-to dialog */
+#lessDlg { width: 470px; }
+#lessDlg .lesskeys { width: 100%; border-collapse: collapse; margin: 6px 0 10px; }
+#lessDlg .lesskeys td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+#lessDlg .lesskeys td:first-child { white-space: nowrap; }
+#lessDlg kbd { padding: 2px 6px; font-size: 11px; }

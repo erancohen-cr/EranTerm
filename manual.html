@@ -58,6 +58,7 @@
     <a href="#rdp">Windows &amp; RDP</a>
     <a href="#files">File Manager</a>
     <a href="#term">Terminal &amp; scripts</a>
+    <a href="#recording">Recording a terminal</a>
     <a href="#scripting">Writing scripts (variables)</a>
     <a href="#broadcast">Broadcast (many terminals)</a>
     <a href="#logs">Logs</a>
@@ -120,6 +121,16 @@
     <li><b>Scripts</b>: a searchable library of commands and multi-line scripts, with tags. Click one to run it in the terminal. Scripts can use <a href="#scripting">variables</a>; manage them all in <b>Scripts</b> on the Home page. You can import and export scripts (<code>.json</code>, <code>.sh</code>, <code>.txt</code>), and re-add any built-in scripts you deleted. Tick <b>Run as root</b> on a script to run it with <code>sudo</code> (marked 🔒); sudo asks for the password in the terminal unless the user has passwordless sudo. Tick <b>Wait for Enter</b> (marked ⏎) to have Run type the script into the terminal without executing it; press Enter to run it. <b>Hide built-in scripts</b> shows only the scripts you added; the choice is remembered.</li>
   </ul>
 
+  <h2 id="recording">Recording a terminal</h2>
+  <ul>
+    <li>Click <b>⏺ Rec</b> in the Terminal toolbar to record the session you are in. The recording starts with everything already in that session (its whole scrollback) and keeps adding new output until you stop. Click <b>⏺ Rec</b> again to stop.</li>
+    <li>While recording: the session tab shows a red dot, the server tab shows ⏺, and the top bar shows <b>⏺ Rec</b> with the number of recordings running in all servers.</li>
+    <li>Each recorded session is saved as its own plain-text file (colours and control codes removed) in the <b>logs &amp; recordings folder</b> (<a href="#settings">Settings → Logs &amp; recordings</a>), named <code>&lt;server&gt;_&lt;date&gt;_&lt;time&gt;_&lt;session&gt;.txt</code> after the time the recording started. An existing file is never overwritten; <code>-2</code>, <code>-3</code>… is added instead.</li>
+    <li>Stopping a recording, closing a recorded session or server tab, or quitting EranTerm asks <b>Save</b>, <b>Discard</b> or <b>Cancel</b> (Cancel keeps it open and recording). A reconnect saves running recordings without asking.</li>
+    <li>Stop many at once: click <b>⏺ Rec</b> in the top bar to <b>Stop and save all</b> or <b>Discard all</b>, or right-click a server tab → <b>Stop all terminal recordings</b> (saves that server's recordings).</li>
+    <li>Full-screen programs such as <code>vim</code> or <code>top</code> redraw the screen, so they come out jumbled in a recording; normal shell output records cleanly.</li>
+  </ul>
+
   <h2 id="scripting">Writing scripts</h2>
   <p>Manage scripts in <b>Scripts</b> on the Home page (or <b>{ } Scripts</b> in any terminal). Run them from a server Terminal or from <a href="#broadcast">Broadcast</a>.</p>
   <h3>One line or many</h3>
@@ -176,9 +187,22 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
   <h2 id="logs">Logs</h2>
   <ul>
     <li>Add as many log sources per server as you need, for example <code>/var/log/syslog</code>.</li>
-    <li><b>Live</b> turns tailing on and off. Choose how many lines to load (200–5000).</li>
+    <li><b>Live</b> turns tailing on and off. Choose how much to load: the last 500, 2000 or 10000 lines, <b>Unlimited</b> (the whole file), or <b>Less mode</b>.</li>
+    <li>Big logs are fine: lines appear while the file is still loading, and only the lines on screen are drawn, so a 300,000-line log scrolls and searches instantly. Up to 1,000,000 lines are kept.</li>
+    <li><b>Less mode</b> reads the whole file from the top, like the <code>less</code> command, with a status line at the bottom (lines shown, total, percent, END). A short how-to opens when you pick it; choose <b>Don't show me again</b> to stop that. Click the log, then use these keys:
+      <ul>
+        <li><kbd>space</kbd> / <kbd>b</kbd>: page down / up. <kbd>d</kbd> / <kbd>u</kbd>: half a page.</li>
+        <li><kbd>j</kbd> / <kbd>k</kbd> (or the arrow keys, <kbd>Enter</kbd>): one line down / up.</li>
+        <li><kbd>g</kbd> / <kbd>G</kbd> (or Home / End): start / end of the file.</li>
+        <li><kbd>/</kbd> search forward, <kbd>?</kbd> search backward: type the text and press Enter.</li>
+        <li><kbd>n</kbd> / <kbd>N</kbd>: next / previous match (<kbd>N</kbd> goes the other way from your last search direction).</li>
+        <li><kbd>&amp;</kbd>: show only the lines that match, like less. Switch the search back to <b>Mark</b> to see all lines again.</li>
+        <li>Live is not available in this mode: pick a line count to follow a log.</li>
+      </ul>
+    </li>
     <li>INFO, WARN, and ERROR lines are colored. Filter by level or by time ("newer than").</li>
-    <li>Search can highlight matches or show only matching lines. <b>Clear</b> empties the screen without changing the file, and <b>Download</b> saves the full log file.</li>
+    <li>Search highlights every match (the arrows or Enter / Shift+Enter jump between them) or shows only matching lines. <b>Ignore case</b> is on by default; <b>Regex</b> reads the text as a regular expression. <b>Clear</b> empties the screen without changing the file, and <b>Download</b> saves the full log file.</li>
+    <li>Long lines do not wrap: scroll sideways.</li>
   </ul>
 
   <h2 id="metrics">Metrics &amp; alerts</h2>
@@ -237,8 +261,9 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
       </ul>
     </li>
   </ul>
-  <h3>Logging</h3>
+  <h3>Logs &amp; recordings</h3>
   <ul>
+    <li>One folder holds both the app log and <a href="#recording">terminal recordings</a>; <b>Open</b> opens it.</li>
     <li>Optionally save the app log to <code>eranterm.log</code> in a folder you choose (default: <code>~/Library/Logs/EranTerm</code> on macOS).</li>
     <li><b>Log Console</b>: open it with the <b>›_ Log Console</b> button in the side menu, from Settings, or with <kbd>Ctrl/⌘ + Shift + L</kbd>. It has two tabs:
       <ul>
