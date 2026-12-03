@@ -49,15 +49,13 @@
           </header>
           <div class="srvtb">
             <label class="tbsearch"><svg class="ti" aria-hidden="true"><use href="#t-search"/></svg><input id="filter" class="search" placeholder="Search servers, IPs, users, tags…"></label>
-            <button id="collapseAll" class="tbb" title="Collapse all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-minimize"/></svg></button>
-            <button id="expandAll" class="tbb" title="Expand all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-maximize"/></svg></button>
-            <button id="srvNewGroup" class="tbb" title="Add group"><svg class="ti" aria-hidden="true"><use href="#t-users-group"/></svg></button>
-            <button id="srvNewServer" class="tbb" title="New connection"><svg class="ti" aria-hidden="true"><use href="#t-plus"/></svg></button>
-            <span class="grow"></span>
             <select id="availFilter" hidden title="Filter by availability (State column)"><option value="all">All states</option><option value="up">● Available</option><option value="down">● Not available</option><option value="none">○ Not checked</option></select>
-            <span class="seg" id="srvView" role="group" aria-label="View"><button type="button" data-v="tree" title="Tree view"><svg class="ti" aria-hidden="true"><use href="#t-list-tree"/></svg></button><button type="button" data-v="grid" title="Table view: every detail (IP, tags, type, last seen…)"><svg class="ti" aria-hidden="true"><use href="#t-table"/></svg></button></span>
-            <button id="srvImport" class="tbb" title="Import servers (.json)"><svg class="ti" aria-hidden="true"><use href="#t-file-import"/></svg></button>
-            <button id="srvExport" class="tbb" title="Export servers (.json, without passwords)"><svg class="ti" aria-hidden="true"><use href="#t-file-export"/></svg></button>
+            <span class="tbgap"></span>
+            <span class="btng" role="group" aria-label="Add"><button id="srvNewGroup" class="tbb" title="Add group"><svg class="ti" aria-hidden="true"><use href="#t-users-group"/></svg></button><button id="srvNewServer" class="tbb" title="New connection"><svg class="ti" aria-hidden="true"><use href="#t-plus"/></svg></button></span>
+            <span class="tbgap"></span>
+            <span class="btng" id="srvView" role="group" aria-label="View"><button id="collapseAll" class="tbb" title="Collapse all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-minimize"/></svg></button><button id="expandAll" class="tbb" title="Expand all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-maximize"/></svg></button><button type="button" data-v="tree" title="Tree view"><svg class="ti" aria-hidden="true"><use href="#t-list-tree"/></svg></button><button type="button" data-v="grid" title="Table view: every detail (IP, tags, type, last seen…)"><svg class="ti" aria-hidden="true"><use href="#t-table"/></svg></button></span>
+            <span class="grow"></span>
+            <span class="btng" role="group" aria-label="Import / export"><button id="srvImport" class="tbb" title="Import servers (.json)"><svg class="ti" aria-hidden="true"><use href="#t-file-import"/></svg></button><button id="srvExport" class="tbb" title="Export servers (.json, without passwords)"><svg class="ti" aria-hidden="true"><use href="#t-file-export"/></svg></button></span>
           </div>
           <table class="grid" id="srvTable">
             <thead><tr><th class="state">State</th><th>Server</th><th>Type</th><th>Connection</th><th>Tags</th><th>Details</th><th>Alerts</th><th>Last seen</th><th class="r">Actions</th></tr></thead>

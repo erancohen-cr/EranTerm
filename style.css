@@ -1390,3 +1390,11 @@ button.icon.star.on .ti { fill: currentColor; }
 #serversView .srvtb .seg button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 #serversView .srvtb .seg button + button { border-left: 1px solid var(--line); }
 #serversView .srvtb .seg button.on { background: var(--accent-dim); color: var(--accent); }
+/* toolbar button groups: joined buttons sharing one border */
+.btng { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); flex: none; }
+#serversView .srvtb .btng > button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#serversView .srvtb .btng > button + button { border-left: 1px solid var(--line); }
+#serversView .srvtb .btng > button:hover { color: var(--fg); background: var(--panel2); }
+#serversView .srvtb .btng > button.on { background: var(--accent-dim); color: var(--accent); }
+#serversView .srvtb { gap: 8px; }
+#serversView .srvtb .tbgap { flex: 0 1 2cm; min-width: 0; } /* ~2cm between groups, shrinks in a narrow window */

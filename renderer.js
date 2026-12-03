@@ -1059,8 +1059,8 @@ function editEnv(id) {
 $('#envNewGroup').onclick = () => editGroup('', envEditing?.id);
 
 $('#collapseAll').onclick = () => { collapsed = new Set([...groupNames(), ...envs.list.map(e => 'env:' + e.id)]); saveCollapsed(); renderServers(); };
-const paintViewBtn = () => { for (const b of $('#srvView').children) b.classList.toggle('on', b.dataset.v === srvView()); };
-for (const b of $('#srvView').children) b.onclick = () => { try { localStorage.setItem('srvView', b.dataset.v); } catch { /* not remembered */ } paintViewBtn(); renderServers(); };
+const paintViewBtn = () => { for (const b of document.querySelectorAll('#srvView [data-v]')) b.classList.toggle('on', b.dataset.v === srvView()); };
+for (const b of document.querySelectorAll('#srvView [data-v]')) b.onclick = () => { try { localStorage.setItem('srvView', b.dataset.v); } catch { /* not remembered */ } paintViewBtn(); renderServers(); };
 $('#srvNewServer').onclick = () => $('#addBtn').click();
 paintViewBtn();
 $('#expandAll').onclick = () => { collapsed.clear(); saveCollapsed(); renderServers(); };
