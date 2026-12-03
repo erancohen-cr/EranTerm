@@ -1657,7 +1657,7 @@ ipcMain.handle('logs:tail', async (_e, connId, file, n) => {
   if (!win) notWinEventLog(file);
   const stream = win
     ? await p(cb => conn.exec(winlogs.tailCmd(file, n), cb))
-    : await p(cb => conn.exec(`tail -n ${lineCount(n)} -F -- ${shq(file)}`, { pty: true }, cb));
+    : await p(cb => conn.exec(`tail -n ${n === 'all' ? '+1' : lineCount(n)} -F -- ${shq(file)}`, { pty: true }, cb));
   const id = crypto.randomUUID();
   const decoder = new StringDecoder('utf8');
   tails.set(id, stream);
@@ -1665,6 +1665,24 @@ ipcMain.handle('logs:tail', async (_e, connId, file, n) => {
   if (win) stream.stderr.on('data', d => send('logs:data', id, `ERROR ${String(d).trim()}\n`)); // e.g. file not found
   stream.on('close', () => { tails.delete(id); send('logs:end', id); });
   return id;
+});
+// Streamed read for the log viewer: lines show as they arrive, so a 300,000-line file is usable at once.
+// n = a line count (the last n lines) or 'all'. The renderer picks the id so it is listening before the first byte.
+// No pty here (no \r\n rewriting); chunks are batched (~25 ms) so a big file is a few hundred IPC messages, not thousands.
+ipcMain.handle('logs:load', async (_e, connId, file, n, id) => {
+  const { conn } = getConn(connId);
+  const win = await isWin(connId);
+  if (!win) notWinEventLog(file);
+  const cmd = win ? winlogs.readCmd(file, n) : n === 'all' ? `cat -- ${shq(file)}` : `tail -n ${lineCount(n)} -- ${shq(file)}`;
+  const stream = await p(cb => conn.exec(cmd, cb));
+  const decoder = new StringDecoder('utf8');
+  let buf = '', timer = null;
+  const flush = () => { clearTimeout(timer); timer = null; if (buf) { send('logs:data', id, buf); buf = ''; } };
+  const feed = s => { buf += s; if (buf.length > 262144) flush(); else timer ??= setTimeout(flush, 25); };
+  tails.set(id, stream);
+  stream.on('data', d => feed(decoder.write(d)));
+  stream.stderr.on('data', d => feed(`ERROR ${String(d).trim()}\n`)); // e.g. "cat: /x: No such file or directory"
+  stream.on('close', () => { flush(); tails.delete(id); send('logs:end', id); });
 });
 ipcMain.on('logs:stop', (_e, id) => tails.get(id)?.close());
 

@@ -95,6 +95,19 @@ function toast(msg, isErr = false) {
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
+// Less mode: a how-to the first times (until "Don't show me again"); everything is also in the manual.
+function showLessHelp(done) {
+  try { if (localStorage.getItem('lessHelp') === 'off') return; } catch { /* shown */ }
+  const dlg = $('#lessDlg');
+  dlg.returnValue = '';
+  dlg.showModal();
+  dlg.addEventListener('close', () => {
+    if (dlg.returnValue === 'never') try { localStorage.setItem('lessHelp', 'off'); } catch { /* shown again next time */ }
+    done?.();
+  }, { once: true });
+}
+$('#lessManual').onclick = e => { e.preventDefault(); api.help.manual('logs'); };
+
 function askName(title) {
   const dlg = $('#nameDlg');
   $('#nameTitle').textContent = title;
@@ -2730,8 +2743,10 @@ async function openServer(s) {
   };
 
   // ---- logs ----
-  const lg = { paths: [...(s.logPaths || [])], cur: null, live: false, tailId: null, partial: '', n: 0 };
+  const lg = { paths: [...(s.logPaths || [])], cur: null, live: false, tailId: null, loading: false, less: false, dir: 1, m: null };
   const lbody = q('.lbody');
+  const store = new LogStore(); // the lines (logview.js); only the rows on screen are ever in the DOM
+  const view = new LogView(lbody, store, () => updateLessBar());
 
   function renderSources() {
     const f = q('.lfilter').value.toLowerCase();
@@ -2747,7 +2762,7 @@ async function openServer(s) {
     saveSources();
     if (fm.loaded) renderFiles(); // its "Add to Logs" button turns back
     if (lg.cur === p) {
-      stopTail(); lg.cur = null; lbody.replaceChildren(); updateLogStat();
+      stopTail(); lg.cur = null; store.reset(); view.reset(); updateLogStat();
       q('.lname').textContent = 'Select a log source'; q('.lpath').textContent = ''; q('.lcopy').hidden = true;
     }
     renderSources();
@@ -2812,33 +2827,47 @@ async function openServer(s) {
 
   function stopTail() {
     if (lg.tailId) { api.logs.stop(lg.tailId); tailHandlers.delete(lg.tailId); lg.tailId = null; }
+    lg.loading = false;
   }
 
   function updateLogStat() {
-    const counts = { info: 0, warn: 0, error: 0, debug: 0 };
-    let shown = 0;
-    for (const r of lbody.children) { if (r.dataset.lv in counts) counts[r.dataset.lv]++; if (!r.hidden) shown++; }
-    for (const b of root.querySelectorAll('.lv')) b.querySelector('small').textContent = counts[b.dataset.lv] || '';
-    q('.lstat').textContent = (lg.live ? '● Live · ' : '') + `${shown} of ${lbody.childElementCount} lines`;
+    for (const b of root.querySelectorAll('.lv')) b.querySelector('small').textContent = store.counts[b.dataset.lv] || '';
+    q('.lstat').textContent = (lg.live ? '● Live · ' : '') + (lg.loading ? 'Loading… ' : '') + `${store.length.toLocaleString()} of ${store.text.length.toLocaleString()} lines`
+      + (store.full ? ` · stopped at ${LOG_MAX_LINES.toLocaleString()} lines` : '');
     q('.llive').classList.toggle('on', lg.live);
+    updateLessBar();
+  }
+  // Less mode's bottom line, like the one less prints: where you are in the file.
+  function updateLessBar() {
+    if (!lg.less) return;
+    const n = store.length, b = view.bottom() + 1;
+    q('.llpos').textContent = `${lg.cur ? basename(lg.cur) : ''}  lines ${n ? view.top() + 1 : 0}-${b} of ${n.toLocaleString()} (${n ? Math.min(100, Math.round(b * 100 / n)) : 0}%)`
+      + (lg.loading ? '  · loading…' : b >= n ? '  (END)' : '');
   }
 
-  // A row shows only if it passes all three: time window, level buttons, search (in "Only matches" mode).
+  // The time window, level buttons and (in Filter mode) the search decide which lines are shown; the search also marks and counts matches.
   lg.levels = new Set(); // empty = all levels
-  function applyFilters(row, cutoff = sinceCutoff()) {
-    const term = q('.lsearch').value.toLowerCase();
-    const match = !!term && row.dataset.text.includes(term);
-    const onlyMatches = q('.lmode').value === 'filter';
-    row.classList.toggle('hit', match && !onlyMatches);
-    row.hidden = !logRowVisible(
-      { t: row.dataset.t ? Number(row.dataset.t) : null, lv: row.dataset.lv, text: row.dataset.text },
-      { cutoff, levels: lg.levels, term, onlyMatches });
-  }
   const sinceCutoff = () => { const ms = Number(q('.lsince').value); return ms ? Date.now() - ms : 0; };
-  const filterAll = () => { const c = sinceCutoff(); for (const r of lbody.children) applyFilters(r, c); updateLogStat(); };
-  q('.lsearch').oninput = filterAll;
+  let logSearchTimer = 0; // non-zero while a typed search waits to be applied
+  function showHits(r) { // r = the result of a jump: "3 / 120"
+    const m = lg.m, n = view.hits.length, out = q('.lhits');
+    out.classList.toggle('err', !!m?.error);
+    out.textContent = m?.error ? m.error : !m ? '' : !n ? 'no match' : r ? `${r.n.toLocaleString()} / ${r.total.toLocaleString()}${r.wrapped ? ' (wrapped)' : ''}` : `${n.toLocaleString()} match${n === 1 ? '' : 'es'}`;
+  }
+  function filterAll() {
+    clearTimeout(logSearchTimer); logSearchTimer = 0;
+    lg.m = makeMatcher(q('.lsearch').value, { ignoreCase: q('.licase').checked, regex: q('.lregex').checked });
+    const m = lg.m && !lg.m.error ? lg.m : null;
+    store.setFilter({ cutoff: sinceCutoff(), levels: lg.levels, matcher: m, onlyMatches: q('.lmode').value === 'filter' });
+    view.setMatcher(m);
+    showHits();
+    updateLogStat();
+  }
+  q('.lsearch').oninput = () => { clearTimeout(logSearchTimer); logSearchTimer = setTimeout(filterAll, 120); }; // big logs: not on every keystroke
   q('.lmode').onchange = filterAll;
   q('.lsince').onchange = filterAll;
+  q('.licase').onchange = filterAll;
+  q('.lregex').onchange = filterAll;
   for (const b of root.querySelectorAll('.lv')) {
     b.onclick = () => {
       lg.levels[lg.levels.has(b.dataset.lv) ? 'delete' : 'add'](b.dataset.lv);
@@ -2846,81 +2875,126 @@ async function openServer(s) {
       filterAll();
     };
   }
+  const jump = dir => { if (logSearchTimer) filterAll(); showHits(view.goto(dir)); }; // Enter right after typing: apply the search first
+  q('.lnext').onclick = () => jump(1);
+  q('.lprev').onclick = () => jump(-1);
+  q('.lsearch').onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); jump(e.shiftKey ? -lg.dir : lg.dir); if (lg.less) lbody.focus(); }
+    else if (e.key === 'Escape') lbody.focus();
+  };
+  // Less mode keys (the viewer has focus): the ones from less that make sense here.
+  lbody.onkeydown = e => {
+    if (!lg.less || e.metaKey || e.altKey) return;
+    const k = e.ctrlKey ? { f: ' ', b: 'b', d: 'd', u: 'u', n: 'j', p: 'k' }[e.key] : e.key;
+    const keys = {
+      j: () => view.scrollLines(1), ArrowDown: () => view.scrollLines(1), Enter: () => view.scrollLines(1), e: () => view.scrollLines(1),
+      k: () => view.scrollLines(-1), ArrowUp: () => view.scrollLines(-1), y: () => view.scrollLines(-1),
+      ' ': () => view.page(1), f: () => view.page(1), PageDown: () => view.page(1),
+      b: () => view.page(-1), PageUp: () => view.page(-1),
+      d: () => view.page(1, true), u: () => view.page(-1, true),
+      g: () => view.toStart(), Home: () => view.toStart(), '<': () => view.toStart(),
+      G: () => view.toEnd(), End: () => view.toEnd(), '>': () => view.toEnd(),
+      '/': () => { lg.dir = 1; q('.lsearch').focus(); q('.lsearch').select(); },
+      '?': () => { lg.dir = -1; q('.lsearch').focus(); q('.lsearch').select(); },
+      '&': () => { q('.lmode').value = 'filter'; lg.dir = 1; q('.lsearch').focus(); q('.lsearch').select(); filterAll(); },
+      n: () => jump(lg.dir), N: () => jump(-lg.dir),
+    };
+    if (!keys[k]) return;
+    e.preventDefault();
+    keys[k]();
+  };
   q('.lcopy').onclick = () => lg.cur && navigator.clipboard.writeText(lg.cur)
     .then(() => toast(`Copied ${lg.cur}`), err => toast(cleanErr(err), true));
 
-  function appendText(chunk) {
-    const atBottom = lbody.scrollHeight - lbody.scrollTop - lbody.clientHeight < 40;
-    const lines = (lg.partial + chunk.replace(/\r/g, '')).split('\n');
-    lg.partial = lines.pop();
-    const frag = document.createDocumentFragment();
-    const cutoff = sinceCutoff();
-    for (const line of lines) {
-      const lv = logLevel(line);
-      const row = el('div', { className: 'lrow ' + lv },
-        el('span', { className: 'ln', textContent: ++lg.n }), el('span', { textContent: line }));
-      row.dataset.text = line.toLowerCase();
-      row.dataset.lv = lv;
-      // Continuation lines (stack traces) take the time of the line above them.
-      const t = parseLogTime(line);
-      if (t !== null) lg.lastT = t;
-      if (lg.lastT != null) row.dataset.t = lg.lastT;
-      applyFilters(row, cutoff);
-      frag.append(row);
-    }
-    lbody.append(frag);
-    const max = Number(q('.llines').value); // keep the last N lines only
-    while (lbody.childElementCount > max) lbody.firstElementChild.remove();
-    if (atBottom) lbody.scrollTop = lbody.scrollHeight;
+  // New text from the server (a load or the live tail): parse it into the store; the view follows the end (except in less mode).
+  function feed(chunk) {
+    const old = store.length;
+    let r;
+    view.update(() => { r = store.push(chunk, !lg.less); }, !lg.less);
+    view.grew(old, r.dropped);
+    if (store.full) { stopTail(); toast(`Stopped at ${LOG_MAX_LINES.toLocaleString()} lines — use a filter, or a smaller option, for the rest`); }
     updateLogStat();
+    showHits();
+  }
+  function syncLessUi() {
+    lg.less = q('.llines').value === 'less';
+    if (lg.less) lg.live = false; // less reads the file, it does not follow it
+    q('.lless').hidden = !lg.less;
+    q('.llive').disabled = lg.less;
+    q('.llive').title = lg.less ? 'Not available in less mode (pick a line count to follow the log)' : 'Start / stop tailing';
   }
 
   async function reloadLog() {
     stopTail();
-    lbody.replaceChildren();
-    lg.partial = ''; lg.n = 0; lg.lastT = null;
-    updateLogStat();
+    syncLessUi();
+    store.reset(); view.reset();
+    const mode = q('.llines').value;
+    store.max = Number(mode) || LOG_MAX_LINES; // 500 / 2000 / 10000: keep the last N lines while following
+    filterAll(); // the reset cleared the filters: apply the controls again
     if (!lg.cur || !v.connId) return;
-    const n = q('.llines').value;
+    const n = lg.less ? 'all' : mode;
     const file = lg.cur;
+    let id = null;
     try {
       if (lg.live) {
-        const id = await api.logs.tail(v.connId, file, n);
+        id = await api.logs.tail(v.connId, file, n);
         if (!lg.live || lg.cur !== file) return api.logs.stop(id); // user changed something meanwhile
         lg.tailId = id;
         tailHandlers.set(id, {
-          data: appendText,
+          data: feed,
           end: () => { if (lg.tailId === id) { lg.tailId = null; lg.live = false; updateLogStat(); } },
         });
       } else {
-        appendText(await api.logs.read(v.connId, file, n) + '\n');
+        // Streamed: lines appear as they arrive, so a huge file is usable straight away.
+        id = crypto.randomUUID();
+        lg.tailId = id; lg.loading = true;
+        tailHandlers.set(id, {
+          data: feed,
+          end: () => {
+            if (lg.tailId !== id) return;
+            lg.tailId = null; lg.loading = false;
+            const old = store.length; let r;
+            view.update(() => { r = store.finish(); }, !lg.less);
+            view.grew(old, r.dropped);
+            updateLogStat();
+          },
+        });
+        updateLogStat();
+        await api.logs.load(v.connId, file, n, id);
       }
-    } catch (err) { toast(`${basename(file)}: ${cleanErr(err)}`, true); }
-    lbody.scrollTop = lbody.scrollHeight;
+    } catch (err) {
+      if (id && lg.tailId === id) { tailHandlers.delete(id); lg.tailId = null; lg.loading = false; updateLogStat(); }
+      toast(`${basename(file)}: ${cleanErr(err)}`, true);
+    }
+    if (lg.less) lbody.focus();
   }
 
   q('.llive').onclick = () => {
+    if (lg.less) return;
     lg.live = !lg.live;
     if (lg.live) reloadLog();
     else { stopTail(); updateLogStat(); } // stopping keeps what's on screen
   };
-  q('.llines').onchange = reloadLog;
+  q('.llines').onchange = () => {
+    reloadLog();
+    if (q('.llines').value === 'less') showLessHelp(() => lbody.focus());
+  };
   q('.lrefresh').onclick = reloadLog;
-  q('.lclear').onclick = () => { lbody.replaceChildren(); updateLogStat(); }; // screen only, tail keeps running
+  q('.lclear').onclick = () => { view.update(() => store.clear(), false); view.setMatcher(lg.m && !lg.m.error ? lg.m : null); showHits(); updateLogStat(); }; // screen only, tail keeps running
   // SFTP on Windows wants /C:/dir/file, people type C:\dir\file
   const sftpPath = p => (/^[A-Za-z]:[\\/]/.test(p) ? '/' + p.replace(/\\/g, '/') : p);
   q('.ldl').onclick = () => lg.cur && !isEventLogSrc(lg.cur) && download({ name: srcName(lg.cur), path: sftpPath(lg.cur), type: 'file' });
 
   // Ask AI about the log: sends the lines currently shown (filters applied), newest last.
-  const visibleLogText = () => [...lbody.children].filter(r => !r.hidden)
-    .map(r => r.lastElementChild.textContent).join('\n');
+  const AI_LINES = 3000; // the newest shown lines; the server side trims further to the model's limit
+  const visibleLogText = () => store.viewLines(AI_LINES).join('\n');
   q('.laiBtn').onclick = () => {
     const box = q('.lai');
     box.hidden = !box.hidden;
     if (!box.hidden) {
-      const n = [...lbody.children].filter(r => !r.hidden).length;
+      const n = Math.min(store.length, AI_LINES);
       q('.laiNote').textContent = lg.cur
-        ? `Sends the ${n} line${n === 1 ? '' : 's'} shown now (after filters) from ${lg.cur}. Narrow with the filters first for a focused answer.`
+        ? `Sends the ${store.length > AI_LINES ? 'newest ' : ''}${n} line${n === 1 ? '' : 's'} shown now (after filters) from ${lg.cur}. Narrow with the filters first for a focused answer.`
         : 'Select a log source first.';
       q('.laiQ').focus();
     }

@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   logs: {
     read: (connId, file, n) => ipcRenderer.invoke('logs:read', connId, file, n),
+    load: (connId, file, n, id) => ipcRenderer.invoke('logs:load', connId, file, n, id), // streamed: n lines or 'all'; data arrives on onData(id)
     tail: (connId, file, n) => ipcRenderer.invoke('logs:tail', connId, file, n),
     stop: id => ipcRenderer.send('logs:stop', id),
     onData: on('logs:data'),

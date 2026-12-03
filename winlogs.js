@@ -17,6 +17,9 @@ function eventLogName(src) {
   return name;
 }
 const lineCount = n => Math.min(Math.max(parseInt(n, 10) || 500, 1), 100000);
+// n = 'all': the whole file. ponytail: an event log has no cheap "whole log", so "all" reads its newest 100000 events.
+const tailArgs = n => (n === 'all' ? '-ReadCount 5000' : `-Tail ${lineCount(n)}`);
+const eventCount = n => (n === 'all' ? 100000 : lineCount(n));
 
 const PRELUDE = `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
@@ -29,16 +32,16 @@ const FMT_EVENT = `function Fmt($e){ $lv = switch($e.Level){1{'CRITICAL'}2{'ERRO
 `;
 
 function readCmd(src, n) {
-  const N = lineCount(n);
+  const N = eventCount(n);
   if (isEventLog(src)) {
     return psCommand(PRELUDE + FMT_EVENT +
       `Get-WinEvent -LogName ${psQuote(eventLogName(src))} -MaxEvents ${N} -ErrorAction SilentlyContinue | Sort-Object RecordId | ForEach-Object { Fmt $_ }`);
   }
-  return psCommand(PRELUDE + `Get-Content -LiteralPath ${psQuote(winPath(src))} -Tail ${N}`);
+  return psCommand(PRELUDE + `Get-Content -LiteralPath ${psQuote(winPath(src))} ${tailArgs(n)}`);
 }
 
 function tailCmd(src, n) {
-  const N = lineCount(n);
+  const N = eventCount(n);
   if (isEventLog(src)) {
     const log = psQuote(eventLogName(src));
     return psCommand(PRELUDE + FMT_EVENT + `$last = 0
@@ -53,7 +56,7 @@ while ($true) {
   }
   // Follow by byte offset; handles truncation/rotation (file shrinks → start over).
   return psCommand(PRELUDE + `$p = ${psQuote(winPath(src))}
-Get-Content -LiteralPath $p -Tail ${N}
+Get-Content -LiteralPath $p ${tailArgs(n)}
 $pos = (Get-Item -LiteralPath $p).Length
 $i = 0
 while ($true) {

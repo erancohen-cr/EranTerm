@@ -27,6 +27,13 @@ test('paths: SFTP form and quoting', () => {
   assert.strictEqual(psQuote("it's"), "'it''s'");
 });
 
+test("'all' reads the whole file (event logs: the newest 100000 events)", () => {
+  assert.match(script(readCmd('C:\\big.log', 'all')), /-ReadCount 5000/);
+  assert.doesNotMatch(script(readCmd('C:\\big.log', 'all')), /-Tail/);
+  assert.match(script(tailCmd('C:\\big.log', 'all')), /-ReadCount 5000/);
+  assert.match(script(readCmd('eventlog:System', 'all')), /-MaxEvents 100000/);
+});
+
 test('file read/tail: path stays a literal, no injection', () => {
   const evil = "C:\\logs\\a'; Remove-Item C:\\ -Recurse; '.log";
   const r = script(readCmd(evil, 200));
