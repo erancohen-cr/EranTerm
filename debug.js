@@ -92,14 +92,19 @@ function aRender() {
   $('#nActs').textContent = bad ? `${acts.length} · ${bad} failed` : acts.length;
   $('#nActs').classList.toggle('bad', bad > 0);
 }
-api.actions.all().then(all => { acts = all.filter(mineAct); aRender(); });
+const aLoad = () => api.actions.all().then(all => { acts = all.filter(mineAct); aRender(); });
+aLoad();
+api.actions.onCleared(aLoad); // cleared or pruned (Settings → Action Log)
 api.actions.onAction(a => { if (!mineAct(a)) return; acts.push(a); if (acts.length > 5000) acts.shift(); aRender(); });
 $('#aq').oninput = aRender;
 $('#acat').onchange = aRender;
 $('#afail').onchange = aRender;
 const csv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-$('#acopy').onclick = () => navigator.clipboard.writeText(['time,took_ms,action,target,details,result',
-  ...acts.filter(aVisible).reverse().map(a => [a.at, a.ms, a.action, a.target, a.detail, a.ok === false ? `failed: ${a.error}` : 'ok'].map(csv).join(','))].join('\n'));
+const aCsv = () => ['time,took_ms,action,target,details,result',
+  ...acts.filter(aVisible).reverse().map(a => [a.at, a.ms, a.action, a.target, a.detail, a.ok === false ? `failed: ${a.error}` : 'ok'].map(csv).join(','))].join('\n');
+$('#adl').onclick = () => api.actions.download(aCsv());
+$('#aclear').onclick = () => { if (confirm('Delete every Action Log entry? This cannot be undone.')) api.actions.clear(); };
+$('#acopy').onclick = () => navigator.clipboard.writeText(aCsv());
 
 // ---- docking ----
 if (SRV) { // server History: docked inside the server page, or its own window

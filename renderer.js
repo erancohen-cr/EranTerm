@@ -105,7 +105,7 @@ function toast(msg, isErr = false, links = []) {
   api.settings.get().then(s => { $('#ftVer').textContent = `v${s.version}`; });
   const paint = u => {
     $('#ftUpd').hidden = !u;
-    if (u) $('#ftUpd').textContent = u.downloaded ? `(v${u.version} ready to install)` : `(v${u.version} available)`;
+    if (u) $('#ftUpd').textContent = u.downloaded ? `v${u.version} ready to install` : `v${u.version} available`;
   };
   api.update.get().then(paint);
   api.update.onAvailable(paint);
@@ -582,12 +582,17 @@ const invRefresh = () => { try { const n = Number(localStorage.getItem('invRefre
 function notify(title, body) {
   try { if (notifyOn()) new Notification(title, { body }); } catch { /* notifications blocked */ }
 }
+let availNotify = { notifyApp: false, notifyOs: true };
+api.settings.get().then(s => { availNotify = s.avail; });
 function onAvail(next) {
   for (const [id, a] of Object.entries(next)) {
     const was = avail[id]?.server;
     if (!was || was === a.server) continue; // first check or no change: stay quiet
     const s = servers.find(x => x.id === id);
-    if (s && !isMuted(s.id)) notify(a.server === 'up' ? `✅ ${s.name} is back up` : `⛔ ${s.name} is not responding`, s.host);
+    if (!s || isMuted(s.id)) continue;
+    const msg = a.server === 'up' ? `✅ ${s.name} is back up` : `⛔ ${s.name} is not responding`;
+    if (availNotify.notifyOs) notify(msg, s.host); // Settings → Keep alive → Notify on down / up
+    if (availNotify.notifyApp) toast(`${msg} (${s.host})`, a.server !== 'up');
   }
   avail = next;
   if ($('#availFilter').value !== 'all') renderServers(); // the filtered list may have changed
@@ -1119,8 +1124,8 @@ function editServer(s = {}) {
   syncFormEnv();
   f.elements.domain.value = s.domain || '';
   f.elements.sshPort.value = s.sshPort || 22;
-  f.elements.userId.replaceChildren(el('option', { value: '', textContent: 'Enter username / password below' }),
-    ...users.map(u => el('option', { value: u.id, textContent: `Saved user: ${u.label} (${u.username})` })));
+  f.elements.userId.replaceChildren(el('option', { value: '', textContent: 'No user selected' }),
+    ...users.map(u => el('option', { value: u.id, textContent: `${u.label} (${u.username})` })));
   f.elements.userId.value = s.userId || '';
   syncFormType();
   f.elements.tags.value = (s.tags || []).join(', ');
@@ -1187,6 +1192,7 @@ function syncFormType() {
   if (rdp && port.value === '22') port.value = '3389';
   if (!rdp && port.value === '3389') port.value = '22';
 }
+$('#serverForm').addEventListener('input', e => { if (e.target.classList.contains('portin')) e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); }); // port: digits only
 $('#serverForm').elements.type.onchange = syncFormType;
 $('#serverForm').elements.userId.onchange = syncFormType;
 // Picking a suggested username that belongs to a saved user links that user (and its password).
@@ -1277,12 +1283,25 @@ function renderUsers() {
       el('td', { className: 'mono', textContent: u.username }),
       el('td', {}, ...[u.hasPassword && 'Password', u.keyPath && 'Key'].filter(Boolean).map(t => el('span', { className: 'tag', textContent: t })),
         !u.hasPassword && !u.keyPath ? el('span', { className: 'muted', textContent: 'SSH agent / prompt' }) : null),
-      el('td', { className: 'muted', textContent: usedBy.join(', ') || '—', title: usedBy.join('\n') }),
+      el('td', { className: 'muted ub' }, el('div', {},
+        el('span', { className: 'ublist', textContent: usedBy.join(', ') || '—', title: usedBy.join('\n') }),
+        el('a', { href: '#', className: 'ubmore', hidden: true, onclick: e => { e.preventDefault(); const td = e.target.closest('td'); td.classList.toggle('open'); e.target.textContent = td.classList.contains('open') ? 'less' : 'more'; } }))),
       el('td', { className: 'r actions' },
         iconBtn('✎', 'Edit', () => editUser(u)),
         iconBtn('🗑', 'Delete', () => deleteUser(u, usedBy), 'icon danger')));
   }));
+  requestAnimationFrame(paintUsedBy);
 }
+// "Used by" stays on one line; "more" shows only when the list doesn't fit, and expands the row ("less" folds it back).
+function paintUsedBy() {
+  for (const td of document.querySelectorAll('#userRows td.ub')) {
+    const l = td.querySelector('.ublist'), m = td.querySelector('.ubmore');
+    if (td.classList.contains('open')) { m.hidden = false; m.textContent = 'less'; continue; }
+    m.textContent = 'more';
+    m.hidden = l.scrollWidth <= l.clientWidth;
+  }
+}
+new ResizeObserver(() => paintUsedBy()).observe($('#userRows')); // also fires when the Users page is shown
 
 function editUser(u = {}) {
   const f = $('#userForm');
@@ -1377,10 +1396,19 @@ async function openSettings(focusKey = false) {
   f.reset();
   f.elements.theme.value = getThemePref();
   f.elements.autoUpdate.checked = aiSettings.autoUpdate;
+  f.elements.updateEvery.value = aiSettings.updateEvery;
+  f.elements.updPopup.checked = aiSettings.updateNotify.popup;
+  f.elements.updFooter.checked = aiSettings.updateNotify.footer;
   f.elements.logToFile.checked = aiSettings.logToFile;
   f.elements.logDir.value = aiSettings.logDir;
+  f.elements.logMaxMB.value = aiSettings.logMaxMB;
+  f.elements.logKeep.value = aiSettings.logKeep;
+  f.elements.actMaxDays.value = aiSettings.actMaxDays;
+  f.elements.actMaxMB.value = aiSettings.actMaxMB;
   f.elements.availOn.checked = aiSettings.avail.on;
   f.elements.availSec.value = aiSettings.avail.intervalSec;
+  f.elements.availApp.checked = aiSettings.avail.notifyApp;
+  f.elements.availOs.checked = aiSettings.avail.notifyOs;
   f.elements.notify.checked = notifyOn();
   f.elements.defaultPanel.value = defaultPanel();
   f.elements.invView.value = invView();
@@ -1397,7 +1425,7 @@ async function openSettings(focusKey = false) {
   f.elements.navBg.checked = navBgOn();
   f.elements.navBg.disabled = !navTreeOn();
   fillAppear(f.elements, appear);
-  $('#updHint').textContent = `You have version ${aiSettings.version}. Checks at startup and every 6 hours. Help → Check for Updates… checks now.`;
+  paintUpdUi();
   f.elements.aiProvider.replaceChildren(...Object.entries(aiSettings.providers)
     .map(([value, d]) => el('option', { value, textContent: d.label + (d.hasKey ? '  ✓' : '') })));
   f.elements.aiProvider.value = aiSettings.aiProvider;
@@ -1450,6 +1478,21 @@ function settingsTab(k) {
   for (const p of document.querySelectorAll('#settingsForm .spane')) p.hidden = p.dataset.pane !== k;
 }
 for (const b of document.querySelectorAll('#settingsForm .stabs button')) b.onclick = () => settingsTab(b.dataset.tab);
+// Settings → Upgrades: the interval and notice choices only matter while checking is on; the hint says what will happen.
+function paintUpdUi() {
+  const f = $('#settingsForm'), on = f.elements.autoUpdate.checked;
+  f.elements.updateEvery.disabled = f.elements.updPopup.disabled = f.elements.updFooter.disabled = !on;
+  const when = { '12h': 'every 12 hours', '24h': 'every 24 hours', start: 'each time it starts' }[f.elements.updateEvery.value];
+  $('#updCur').textContent = aiSettings.version;
+  $('#updLatest').textContent = aiSettings.latestVersion || 'not checked yet';
+  $('#updHint').textContent = on ? `The application will automatically check for updates ${when}.` : 'Automatic checks are off. Check now still checks on demand.';
+}
+$('#updCheck').onclick = async () => {
+  const b = $('#updCheck'); b.disabled = true;
+  try { aiSettings.latestVersion = await api.update.check() || aiSettings.latestVersion; paintUpdUi(); } finally { b.disabled = false; }
+};
+$('#settingsForm').elements.autoUpdate.onchange = paintUpdUi;
+$('#settingsForm').elements.updateEvery.onchange = paintUpdUi;
 $('#settingsForm').elements.aiProvider.onchange = e => showProvider(e.target.value);
 $('#settingsForm').elements.navMode.onchange = e => { $('#settingsForm').elements.navBg.disabled = e.target.value !== 'tree'; };
 $('#logPick').onclick = async () => {
@@ -1462,6 +1505,11 @@ document.querySelectorAll('.keyPick').forEach(b => (b.onclick = async () => {
   if (p) inp.value = p;
 }));
 $('#logOpen').onclick = () => api.log.openFolder();
+$('#actClear').onclick = async () => {
+  if (!confirm('Delete every Action Log entry? This cannot be undone.')) return;
+  await api.actions.clear(); toast('Action Log cleared');
+};
+$('#logClear').onclick = async () => { await api.log.clearFile(); toast('Log file cleared'); };
 $('#logConsole').onclick = () => api.log.openConsole();
 $('#settingsBtn').onclick = () => openSettings();
 $('#ftSettings').onclick = () => openSettings();
@@ -1670,12 +1718,18 @@ $('#settingsForm').addEventListener('submit', async e => {
       provider: f.aiProvider.value, model: f.aiModel.value,
       key: f.clearKey.checked ? null : f.apiKey.value.trim(),
     });
-    if (f.autoUpdate.checked !== aiSettings.autoUpdate) await api.settings.setAutoUpdate(f.autoUpdate.checked);
-    if (f.logToFile.checked !== aiSettings.logToFile || f.logDir.value.trim() !== aiSettings.logDir) {
-      await api.settings.setLog({ logToFile: f.logToFile.checked, logDir: f.logDir.value });
+    if (+f.actMaxDays.value !== aiSettings.actMaxDays || +f.actMaxMB.value !== aiSettings.actMaxMB) {
+      await api.settings.setActions({ actMaxDays: +f.actMaxDays.value, actMaxMB: +f.actMaxMB.value });
     }
-    if (f.availOn.checked !== aiSettings.avail.on || Number(f.availSec.value) !== aiSettings.avail.intervalSec) {
-      await api.settings.setAvail({ on: f.availOn.checked, intervalSec: f.availSec.value });
+    const upd = { on: f.autoUpdate.checked, every: f.updateEvery.value, popup: f.updPopup.checked, footer: f.updFooter.checked };
+    if (upd.on !== aiSettings.autoUpdate || upd.every !== aiSettings.updateEvery || upd.popup !== aiSettings.updateNotify.popup || upd.footer !== aiSettings.updateNotify.footer) await api.settings.setUpdates(upd);
+    if (f.logToFile.checked !== aiSettings.logToFile || f.logDir.value.trim() !== aiSettings.logDir || +f.logMaxMB.value !== aiSettings.logMaxMB || +f.logKeep.value !== aiSettings.logKeep) {
+      await api.settings.setLog({ logToFile: f.logToFile.checked, logDir: f.logDir.value, logMaxMB: +f.logMaxMB.value, logKeep: +f.logKeep.value });
+    }
+    if (f.availOn.checked !== aiSettings.avail.on || Number(f.availSec.value) !== aiSettings.avail.intervalSec
+      || f.availApp.checked !== aiSettings.avail.notifyApp || f.availOs.checked !== aiSettings.avail.notifyOs) {
+      await api.settings.setAvail({ on: f.availOn.checked, intervalSec: f.availSec.value, notifyApp: f.availApp.checked, notifyOs: f.availOs.checked });
+      availNotify = { notifyApp: f.availApp.checked, notifyOs: f.availOs.checked };
     }
     if (f.rdpClient.value !== aiSettings.rdp.client) {
       const r = await api.settings.setRdpClient(f.rdpClient.value);

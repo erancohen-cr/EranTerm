@@ -498,13 +498,11 @@
         </label>
         <label class="name-prefix" hidden>Prefix <input name="namePrefix" placeholder="linux_server_" value="server_"></label>
       </div>
-      <div class="two hp">
-        <label class="single-only">IP / Host <input name="host" required placeholder="192.168.1.1"></label>
-        <label><span class="portLabel">Port</span> <input name="port" type="number" value="22" min="1" max="65535"></label>
-      </div>
-      <label class="rdp-only"><span class="lt">SSH port<span class="qhelp" tabindex="-1" data-tip="Port used by Connect (SSH to the Windows server).">i</span></span> <input name="sshPort" type="number" value="22" min="1" max="65535"></label>
-      <label><span class="lt">Login</span>
-        <select name="userId"><option value="">Enter below</option></select>
+      <label class="single-only">IP / Host <input name="host" required placeholder="192.168.1.1"></label>
+      <label><span class="portLabel">Port</span> <input name="port" class="portin" inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" value="22" autocomplete="off"></label>
+      <label class="rdp-only"><span class="lt">SSH port<span class="qhelp" tabindex="-1" data-tip="Port used by Connect (SSH to the Windows server).">i</span></span> <input name="sshPort" class="portin" inputmode="numeric" maxlength="5" pattern="[0-9]{1,5}" value="22" autocomplete="off"></label>
+      <label><span class="lt">Saved User</span>
+        <select name="userId"><option value="">No user selected</option></select>
       </label>
       <p class="hint saved-user" hidden>Uses the saved user's login. Manage it in Users.</p>
       <div class="two">
@@ -659,11 +657,11 @@
         <button type="button" data-tab="account">Account</button>
         <button type="button" data-tab="team" hidden>Team</button>
         <button type="button" data-tab="avail">Keep alive</button>
-        <button type="button" data-tab="updates">Updates</button>
         <button type="button" data-tab="logging">Logs &amp; recordings</button>
         <button type="button" data-tab="ai">AI</button>
         <button type="button" data-tab="notify">Notifications</button>
         <button type="button" data-tab="flags" id="flagsTab" hidden>Feature flags</button>
+        <button type="button" data-tab="updates">Updates</button>
       </nav>
       <section class="spane" data-pane="general" hidden>
       <label>Theme
@@ -747,21 +745,33 @@
       </section>
       <section class="spane" data-pane="avail" hidden>
       <label class="row inl"><input name="availOn" type="checkbox"> Keep alive every <input name="availSec" type="number" min="10" step="10" class="num"> s <span class="qhelp" tabindex="-1" data-tip="Checks servers in the background with a quick TCP connect to each SSH / desktop port (2 s timeout). Turn it off per server in its Edit dialog.">i</span></label>
+      <div class="cfield"><span class="lt">Notify on down / up <span class="qhelp" tabindex="-1" data-tip="When a keep alive check finds a server went down or came back up. App: a message inside EranTerm. OS: a system notification (also needs Settings → Notifications on). Tick both, one, or none. Muted servers never notify.">i</span></span> <span class="inlchecks"><label class="row"><input name="availApp" type="checkbox"> App notification</label><label class="row"><input name="availOs" type="checkbox"> OS notification</label></span></div>
       </section>
       <section class="spane" data-pane="updates" hidden>
-      <label class="tog"><span class="lt">Auto update <span class="qhelp" tabindex="-1" data-tip="Update automatically when a new release is published.">i</span></span><input name="autoUpdate" type="checkbox"></label>
+      <div class="cfield"><span class="lt">Installed version</span> <span id="updCur"></span></div>
+      <div class="cfield"><span class="lt">Latest update version</span> <span id="updLatest"></span> <button type="button" id="updCheck">Check now</button></div>
+      <label class="tog"><span class="lt">Check for upgrades <span class="qhelp" tabindex="-1" data-tip="The application will automatically check for updates every 12 hours, every 24 hours or each time it starts, as selected below.">i</span></span><input name="autoUpdate" type="checkbox"></label>
+      <label><span class="lt">Check interval</span> <select name="updateEvery"><option value="12h">Every 12 hours</option><option value="24h">Every 24 hours</option><option value="start">Every app start</option></select></label>
+      <div class="cfield"><span class="lt">Notify by <span class="qhelp" tabindex="-1" data-tip="How a new version is announced. Tick both, one, or none (then Help → Check for Updates… is the only way to see it).">i</span></span> <span class="inlchecks"><label class="row"><input name="updPopup" type="checkbox"> Popup</label><label class="row"><input name="updFooter" type="checkbox"> Application footer</label></span></div>
       <p class="hint" id="updHint"></p>
       </section>
       <section class="spane" data-pane="logging" hidden>
-      <label class="row"><input name="logToFile" type="checkbox"> Save app log <span class="qhelp" tabindex="-1" data-tip="Writes connections, errors and update checks to eranterm.log. Passwords and keys are never logged.">i</span></label>
-      <label><span class="lt">Folder <span class="qhelp" tabindex="-1" data-tip="Where the app log and terminal recordings (⏺ in the Terminal toolbar) are saved, as &lt;server&gt;_&lt;date-time&gt;_&lt;session&gt;.txt. Live view and the Action Log (audit trail): Help → Log Console (Ctrl/⌘ + Shift + L).">i</span></span>
+      <h4>Application log</h4>
+      <label class="tog"><span class="lt">Save app log <span class="qhelp" tabindex="-1" data-tip="Writes connections, errors and update checks to eranterm.log. Passwords and keys are never logged.">i</span></span><input name="logToFile" type="checkbox"></label>
+      <label><span class="lt">Logs &amp; Recording Location <span class="qhelp" tabindex="-1" data-tip="Where the app log and terminal recordings (⏺ in the Terminal toolbar) are saved, as &lt;server&gt;_&lt;date-time&gt;_&lt;session&gt;.txt. Live view and the Action Log (audit trail): Help → Log Console (Ctrl/⌘ + Shift + L).">i</span></span>
         <span class="modelrow">
           <input name="logDir" spellcheck="false" autocomplete="off">
           <button type="button" id="logPick">Choose…</button>
           <button type="button" id="logOpen" title="Open the logs &amp; recordings folder">Open</button>
         </span>
       </label>
-      <button type="button" id="logConsole">Open Log Console</button>
+      <label><span class="lt">Max size <span class="qhelp" tabindex="-1" data-tip="When eranterm.log grows past this size it is archived as eranterm.log.1 and a new file is started.">i</span></span> <span><input name="logMaxMB" type="number" min="1" step="1" class="num"> MB</span></label>
+      <label><span class="lt">Rotate <span class="qhelp" tabindex="-1" data-tip="Maximum number of archived log files (eranterm.log.1 … .N) to keep before deleting the oldest.">i</span></span> <span><input name="logKeep" type="number" min="0" step="1" class="num"></span></label>
+      <span class="modelrow"><button type="button" id="logClear" title="Empty eranterm.log and start a new log file (archived files are kept)">Clear logs</button></span>
+      <h4>Action Log</h4>
+      <label><span class="lt">Max age <span class="qhelp" tabindex="-1" data-tip="Action Log entries older than this are deleted. 0 keeps them forever.">i</span></span> <span><input name="actMaxDays" type="number" min="0" step="1" class="num"> days</span></label>
+      <label><span class="lt">Max size <span class="qhelp" tabindex="-1" data-tip="When the Action Log file (actions.jsonl in the app's data folder) passes this size, the oldest entries are deleted.">i</span></span> <span><input name="actMaxMB" type="number" min="1" step="1" class="num"> MB</span></label>
+      <span class="modelrow"><button type="button" id="logConsole">Open Log Console</button> <button type="button" id="actClear" title="Delete every Action Log entry">Clear Action Log</button></span>
       </section>
       <section class="spane" data-pane="ai" hidden>
       <label><span class="lt">Provider <span class="qhelp" tabindex="-1" data-tip="Used by Ask AI in Terminal, Logs and the script editor. Each provider keeps its own key, encrypted with your macOS Keychain. Logs and terminal text are sent to the selected provider only when you click Ask AI.">i</span></span> <select name="aiProvider"></select></label>
