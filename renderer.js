@@ -105,7 +105,7 @@ function toast(msg, isErr = false, links = []) {
   api.settings.get().then(s => { $('#ftVer').textContent = `v${s.version}`; });
   const paint = u => {
     $('#ftUpd').hidden = !u;
-    if (u) $('#ftUpd').textContent = u.downloaded ? `(v${u.version} ready to install)` : `(v${u.version} available)`;
+    if (u) $('#ftUpd').textContent = u.downloaded ? `v${u.version} ready to install` : `v${u.version} available`;
   };
   api.update.get().then(paint);
   api.update.onAvailable(paint);
@@ -1377,6 +1377,9 @@ async function openSettings(focusKey = false) {
   f.reset();
   f.elements.theme.value = getThemePref();
   f.elements.autoUpdate.checked = aiSettings.autoUpdate;
+  f.elements.updateEvery.value = aiSettings.updateEvery;
+  f.elements.updPopup.checked = aiSettings.updateNotify.popup;
+  f.elements.updFooter.checked = aiSettings.updateNotify.footer;
   f.elements.logToFile.checked = aiSettings.logToFile;
   f.elements.logDir.value = aiSettings.logDir;
   f.elements.availOn.checked = aiSettings.avail.on;
@@ -1397,7 +1400,7 @@ async function openSettings(focusKey = false) {
   f.elements.navBg.checked = navBgOn();
   f.elements.navBg.disabled = !navTreeOn();
   fillAppear(f.elements, appear);
-  $('#updHint').textContent = `You have version ${aiSettings.version}. Checks at startup and every 6 hours. Help → Check for Updates… checks now.`;
+  paintUpdUi();
   f.elements.aiProvider.replaceChildren(...Object.entries(aiSettings.providers)
     .map(([value, d]) => el('option', { value, textContent: d.label + (d.hasKey ? '  ✓' : '') })));
   f.elements.aiProvider.value = aiSettings.aiProvider;
@@ -1450,6 +1453,17 @@ function settingsTab(k) {
   for (const p of document.querySelectorAll('#settingsForm .spane')) p.hidden = p.dataset.pane !== k;
 }
 for (const b of document.querySelectorAll('#settingsForm .stabs button')) b.onclick = () => settingsTab(b.dataset.tab);
+// Settings → Upgrades: the interval and notice choices only matter while checking is on; the hint says what will happen.
+function paintUpdUi() {
+  const f = $('#settingsForm'), on = f.elements.autoUpdate.checked;
+  f.elements.updateEvery.disabled = f.elements.updPopup.disabled = f.elements.updFooter.disabled = !on;
+  const when = { '12h': 'every 12 hours', '24h': 'every 24 hours', start: 'each time it starts' }[f.elements.updateEvery.value];
+  $('#updHint').textContent = `You have version ${aiSettings.version}. ` + (on
+    ? `The application will automatically check for updates ${when}. Help → Check for Updates… checks now.`
+    : 'Automatic checks are off. Help → Check for Updates… still checks on demand.');
+}
+$('#settingsForm').elements.autoUpdate.onchange = paintUpdUi;
+$('#settingsForm').elements.updateEvery.onchange = paintUpdUi;
 $('#settingsForm').elements.aiProvider.onchange = e => showProvider(e.target.value);
 $('#settingsForm').elements.navMode.onchange = e => { $('#settingsForm').elements.navBg.disabled = e.target.value !== 'tree'; };
 $('#logPick').onclick = async () => {
@@ -1670,7 +1684,8 @@ $('#settingsForm').addEventListener('submit', async e => {
       provider: f.aiProvider.value, model: f.aiModel.value,
       key: f.clearKey.checked ? null : f.apiKey.value.trim(),
     });
-    if (f.autoUpdate.checked !== aiSettings.autoUpdate) await api.settings.setAutoUpdate(f.autoUpdate.checked);
+    const upd = { on: f.autoUpdate.checked, every: f.updateEvery.value, popup: f.updPopup.checked, footer: f.updFooter.checked };
+    if (upd.on !== aiSettings.autoUpdate || upd.every !== aiSettings.updateEvery || upd.popup !== aiSettings.updateNotify.popup || upd.footer !== aiSettings.updateNotify.footer) await api.settings.setUpdates(upd);
     if (f.logToFile.checked !== aiSettings.logToFile || f.logDir.value.trim() !== aiSettings.logDir) {
       await api.settings.setLog({ logToFile: f.logToFile.checked, logDir: f.logDir.value });
     }

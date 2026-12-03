@@ -166,7 +166,7 @@ const AUDIT = {
   'deploy:save': d => ({ action: `deployment.${verb(deployments(), d.id)}`, target: d.name }),
   'deploy:delete': id => ({ action: 'deployment.delete', target: deployments().find(x => x.id === id)?.name || id }),
   'deploy:run': d => ({ action: 'deployment.run', target: d.name, detail: `on ${(d.targets || []).map(srvName).join(', ')}` }),
-  'settings:setAutoUpdate': on => ({ action: 'settings.autoUpdate', detail: onOff(on) }),
+  'settings:setUpdates': u => ({ action: 'settings.updates', detail: u.on ? `on · ${u.every} · ${[u.popup && 'popup', u.footer && 'footer'].filter(Boolean).join('+') || 'no notice'}` : 'off' }),
   'settings:setLog': a => ({ action: 'settings.logFile', detail: a.logToFile ? `on · ${a.logDir}` : 'off' }),
   'settings:setAi': a => ({ action: 'settings.ai', detail: `${a.provider}${a.model ? ' · ' + a.model : ''}${a.key ? ' · new key' : ''}` }),
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
@@ -365,6 +365,14 @@ autoUpdater.autoDownload = !isMac;
 autoUpdater.on('error', e => console.error('update:', e?.message || e)); // no listener = crash on 'error'
 let offered = ''; // version already offered, so the 6-hourly check doesn't nag
 let pendingUpdate = null; // newest version found: { version, downloaded } — shown in the footer, which can reopen the offer
+// Settings → Upgrades: on/off, how often, and how to tell the user (popup and/or the footer link).
+const UPDATE_EVERY = { '12h': 12 * 3600e3, '24h': 24 * 3600e3, start: 0 };
+const updatePrefs = () => {
+  const s = readJson('settings.json', {});
+  return { on: s.autoUpdate !== false, every: s.updateEvery in UPDATE_EVERY ? s.updateEvery : '12h', popup: s.updateNotify?.popup !== false, footer: s.updateNotify?.footer !== false };
+};
+const sendUpdate = () => send('update:available', updatePrefs().footer ? pendingUpdate : null);
+let manualAsk = false; // "Check for Updates…" was clicked: show the message even if popups are off
 const offerDownload = async version => {
   const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is available`,
     detail: `You have ${app.getVersion()}. Download the new .dmg and drag it into Applications.`, buttons: ['Download', 'Later'] });
@@ -377,19 +385,20 @@ const offerRestart = async version => {
 };
 autoUpdater.on('update-available', async i => {
   pendingUpdate = { version: i.version, downloaded: false };
-  send('update:available', pendingUpdate);
-  if (!isMac || offered === i.version) return;
+  sendUpdate();
+  if (!isMac || offered === i.version || !(manualAsk || updatePrefs().popup)) return;
   offered = i.version;
   offerDownload(i.version);
 });
 autoUpdater.on('update-downloaded', async i => {
   pendingUpdate = { version: i.version, downloaded: true };
-  send('update:available', pendingUpdate);
-  if (offered === i.version) return;
+  sendUpdate();
+  const ask = manualAsk; manualAsk = false;
+  if (offered === i.version || !(ask || updatePrefs().popup)) return;
   offered = i.version;
   offerRestart(i.version);
 });
-ipcMain.handle('update:get', () => pendingUpdate);
+ipcMain.handle('update:get', () => (updatePrefs().footer ? pendingUpdate : null));
 ipcMain.handle('update:offer', () => { // the footer's "available" link
   if (pendingUpdate) return pendingUpdate.downloaded ? offerRestart(pendingUpdate.version) : offerDownload(pendingUpdate.version);
 });
@@ -399,15 +408,19 @@ async function checkUpdates(manual = false) {
     return;
   }
   if (manual) offered = ''; // asked explicitly: show the prompt again even if dismissed before
+  manualAsk = manual;
+  writeJson('settings.json', { ...readJson('settings.json', {}), lastUpdateCheck: Date.now() });
   try {
     const r = await autoUpdater.checkForUpdates();
+    if (!r?.isUpdateAvailable || isMac) manualAsk = false;
     if (manual && !r?.isUpdateAvailable) dialog.showMessageBox(win, { message: `You're up to date (${app.getVersion()}).` });
   } catch (e) {
     if (manual) dialog.showMessageBox(win, { type: 'error', message: 'Could not check for updates.', detail: String(e?.message || e) });
   }
 }
-const autoUpdateOn = () => readJson('settings.json', {}).autoUpdate !== false; // default on
-setInterval(() => autoUpdateOn() && checkUpdates(), 6 * 3600e3);
+// 12 h / 24 h: check when the last check is older than that (at startup, then every 30 min); "start": only at startup.
+const updateDue = () => { const p = updatePrefs(); return p.on && Date.now() - (readJson('settings.json', {}).lastUpdateCheck || 0) >= UPDATE_EVERY[p.every]; };
+setInterval(() => updatePrefs().every !== 'start' && updateDue() && checkUpdates(), 30 * 60e3);
 
 // callback -> promise
 const p = fn => new Promise((resolve, reject) => fn((err, v) => (err ? reject(err) : resolve(v))));
@@ -709,9 +722,12 @@ function aiConf(p) {
 const aiProvider = () => (AI_PROVIDERS[readJson('settings.json', {}).aiProvider] ? readJson('settings.json', {}).aiProvider : 'anthropic');
 const aiKey = p => process.env[AI_PROVIDERS[p].env] || (aiConf(p).keyEnc ? dec(aiConf(p).keyEnc) : '');
 
-ipcMain.handle('settings:setAutoUpdate', (_e, on) => {
-  writeJson('settings.json', { ...readJson('settings.json', {}), autoUpdate: !!on });
-  if (on) checkUpdates();
+ipcMain.handle('settings:setUpdates', (_e, u) => {
+  const was = updatePrefs();
+  writeJson('settings.json', { ...readJson('settings.json', {}), autoUpdate: !!u.on, updateEvery: u.every in UPDATE_EVERY ? u.every : '12h',
+    updateNotify: { popup: !!u.popup, footer: !!u.footer } });
+  sendUpdate();
+  if (u.on && !was.on) checkUpdates();
 });
 // Log to file: { logToFile, logDir }. Default off; folder defaults to the OS log folder.
 const logSettings = () => {
@@ -754,7 +770,7 @@ ipcMain.handle('log:openFolder', () => shell.openPath(logSettings().logDir));
 ipcMain.handle('settings:get', () => ({
   version: app.getVersion(),
   rdp: { client: rdpClientEff(), installed: !!freerdpBin(), brew: !!BREW, installing: !!freerdpInstalling },
-  autoUpdate: autoUpdateOn(),
+  autoUpdate: updatePrefs().on, updateEvery: updatePrefs().every, updateNotify: { popup: updatePrefs().popup, footer: updatePrefs().footer },
   avail: availSettings(),
   ...logSettings(),
   aiProvider: aiProvider(),
@@ -2080,6 +2096,6 @@ app.whenReady().then(async () => {
   }
   createWindow();
   scheduleAvail();
-  if (autoUpdateOn()) setTimeout(checkUpdates, 10e3); // after startup settles
+  if (updatePrefs().on && (updatePrefs().every === 'start' || updateDue())) setTimeout(checkUpdates, 10e3); // after startup settles
 });
 app.on('window-all-closed', () => { for (const c of conns.values()) c.conn.end(); app.quit(); });

@@ -30,7 +30,7 @@ contextBridge.exposeInMainWorld('api', {
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),
     setAi: a => ipcRenderer.invoke('settings:setAi', a), // { provider, key?, model }
-    setAutoUpdate: on => ipcRenderer.invoke('settings:setAutoUpdate', on),
+    setUpdates: u => ipcRenderer.invoke('settings:setUpdates', u),
     setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
     pickKeyFile: cur => ipcRenderer.invoke('settings:pickKeyFile', cur),

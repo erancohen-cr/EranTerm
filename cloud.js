@@ -21,7 +21,7 @@ const SCOPES = 'openid email https://www.googleapis.com/auth/drive.appdata';
 const SYNCED = ['servers.json', 'users.json', 'groups.json', 'group_colors.json', 'scripts.json', 'scriptvars.json', 'deployments.json', 'settings.json', 'environments.json'];
 // Fields that stay on this machine, per file of records (matched back by id when cloud data comes in).
 const LOCAL_FIELDS = { 'servers.json': ['passwordEnc', 'lastSeen'], 'users.json': ['passwordEnc'] };
-const SETTINGS_SYNC = ['aiProvider', 'autoUpdate', 'avail'];
+const SETTINGS_SYNC = ['aiProvider', 'autoUpdate', 'updateEvery', 'updateNotify', 'avail'];
 const omit = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !keys.includes(k)));
 
 function settingsToCloud(st = {}) {
