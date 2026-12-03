@@ -1398,3 +1398,4 @@ button.icon.star.on .ti { fill: currentColor; }
 #serversView .srvtb .btng > button.on { background: var(--accent-dim); color: var(--accent); }
 #serversView .srvtb { gap: 8px; }
 #serversView .srvtb .tbgap { flex: 0 1 2cm; min-width: 0; } /* ~2cm between groups, shrinks in a narrow window */
+.envcols .it .iacts { background: var(--panel2); border-radius: 6px; }

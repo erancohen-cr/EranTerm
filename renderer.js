@@ -4038,13 +4038,14 @@ function renderEnvPage() {
   wrap.style.gridTemplateColumns = envColsTpl();
   $('#envsList').replaceChildren(wrap);
 }
-// Row action buttons float to the right of the mouse (about 2 cm away), kept inside the table.
-$('#envsList').addEventListener('mousemove', ev => {
+// Row action buttons sit just right of the row's end (after its › arrow), over the next column, with a solid
+// background so the text under them doesn't show through. They stay while the mouse is anywhere in the row.
+$('#envsList').addEventListener('mouseover', ev => {
   const row = ev.target.closest?.('.it'), bar = row?.querySelector('.iacts');
   if (!bar) return;
   const r = row.getBoundingClientRect(), box = row.closest('.envcols').getBoundingClientRect();
   const w = bar.offsetWidth || bar.children.length * 26 + 6;
-  bar.style.left = Math.max(4, Math.min(ev.clientX + 76, box.right - w - 6) - r.left) + 'px';
+  bar.style.left = Math.max(4, Math.min(r.right + 4, box.right - w - 6) - r.left) + 'px';
 });
 $('#envsQ').oninput = e => { envUi.q = e.target.value.trim().toLowerCase(); renderEnvPage(); };
 $('#envsSort').onchange = e => { envUi.sort = e.target.value; renderEnvPage(); };
