@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, dialog, shell, clipboard, Menu, Notification } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, dialog, shell, clipboard, Menu, Notification, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { Client } = require('ssh2');
 const fs = require('node:fs');
@@ -63,12 +63,26 @@ const shells = new Map(); // shellId -> stream
 const tails = new Map();  // tailId -> stream
 
 function createWindow() {
+  // Reopen where it was last closed (screen, position, size, maximized); ignored if that screen is gone.
+  const saved = readJson('window.json', null);
+  const onScreen = saved && screen.getAllDisplays().some(d => { const a = d.workArea;
+    return saved.x < a.x + a.width - 50 && saved.x + saved.width > a.x + 50 && saved.y < a.y + a.height - 50 && saved.y + saved.height > a.y + 20; });
   win = new BrowserWindow({
     width: 1400, height: 880, title: 'EranTerm', backgroundColor: '#0b0d10',
+    ...(onScreen ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
+  if (saved?.max) win.maximize();
   win.loadFile('index.html');
   win.on('resize', layoutDock);
+  let saveT;
+  const keep = () => { // not while maximized / full screen: remember the normal bounds
+    if (!win || win.isDestroyed()) return;
+    const prev = readJson('window.json', {});
+    writeJson('window.json', { ...(win.isMaximized() || win.isFullScreen() ? prev : win.getBounds()), max: win.isMaximized() });
+  };
+  for (const ev of ['resize', 'move', 'maximize', 'unmaximize']) win.on(ev, () => { clearTimeout(saveT); saveT = setTimeout(keep, 400); });
+  win.on('close', keep);
 }
 
 // ---------- app log: Log Console + optional log file ----------

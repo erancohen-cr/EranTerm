@@ -1266,3 +1266,127 @@ dialog label.tog small { margin-left: 8px; }
 /* info tips: hover or keyboard focus only (a dialog's initial focus must not pop one open) */
 .qhelp:focus::after { display: none; }
 .qhelp:hover::after, .qhelp:focus-visible::after { display: block; }
+#envsView .tbi, .pagehead .tbi { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.envlinks { display: flex; gap: 4px; }
+.envlinks button.icon { width: 28px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.i3d { filter: none; }
+button.icon:has(.i3d), button:has(> .i3d) { color: var(--fg); opacity: 1; }
+button.icon:has(.i3d):hover { color: var(--accent); }
+/* sharp icons: full-strength text color, 3D comes from a hard offset shadow */
+#serversView .pagehead button.icon { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+button.icon:has(.tbi) { color: var(--fg); opacity: 1; }
+button.icon:has(.tbi):hover { color: var(--accent); }
+.tbi, .i3d { shape-rendering: geometricPrecision; }
+/* instant tooltip (replaces the delayed native title) */
+#tip { position: fixed; z-index: 1000; pointer-events: none; max-width: 320px; padding: 4px 8px; border-radius: 6px; background: var(--panel2); color: var(--fg); border: 1px solid var(--line); font-size: 11px; line-height: 1.4; box-shadow: 0 4px 14px #0006; white-space: pre-line; }
+
+/* ---------- Environments page: three cascading columns (environment → group → servers) ---------- */
+.envcols { display: grid; grid-template-columns: 1fr 1fr 1.2fr; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-height: 320px; overflow: hidden; }
+.envcols .col { position: relative; padding: 8px; min-width: 0; border-right: 1px solid var(--line); }
+.envcols .col:last-child { border-right: 0; }
+.envcols .hd { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); padding: 2px 8px 6px; }
+.envcols .ab { display: flex; gap: 2px; }
+.envcols .ab button.icon { width: 24px; height: 22px; padding: 0; font-size: 14px; }
+.envcols .ab button.icon.on { background: var(--accent-dim); color: var(--accent); }
+.envcols .it { position: relative; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; font-size: 13px; cursor: pointer; user-select: none; }
+.envcols .it:hover { background: var(--panel2); }
+.envcols .it.on { background: var(--accent-dim); color: var(--accent); }
+.envcols .it .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.envcols .it small { color: var(--muted); }
+.envcols .it.on small, .envcols .it.on .chev { color: inherit; }
+.envcols .it .chev { color: var(--muted); font-size: 16px; }
+.envcols .it .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.envcols .it .gico { color: var(--gc, var(--muted)); }
+.envcols .it.gc { box-shadow: inset 3px 0 var(--gc); }
+.envcols .it.dragging { opacity: .4; }
+.envcols .it.over { outline: 1px dashed var(--accent); background: var(--accent-dim); }
+.envcols .it .iacts { position: absolute; left: 60%; top: 3px; display: none; gap: 2px; padding: 1px 2px; background: transparent; border: 0; z-index: 4; }
+.envcols .it:hover .iacts { display: flex; }
+.envcols .iacts button.icon { width: 24px; height: 22px; padding: 0; font-size: 13px; }
+.envcols .pad { padding: 8px; }
+.envcols .gridwrap { overflow-x: auto; }
+.envcols .envsrvtbl { width: 100%; }
+
+/* ---- All Servers: tree view (Option A) — guide lines, IP beside the name, actions on hover; Table view keeps every column ---- */
+.grid .sname .ip { display: none; }
+.grid.tree .sname .ip { display: inline; margin-left: 8px; color: var(--muted); font-size: 11px; }
+.grid.tree thead, .grid.tree .srow td:nth-child(3), .grid.tree .srow td:nth-child(4), .grid.tree .srow td:nth-child(5),
+.grid.tree .srow td:nth-child(6), .grid.tree .srow td:nth-child(8) { display: none; }
+.grid.tree td { border-bottom: 0; }
+.grid.tree .srow .actions > * { opacity: 0; transition: opacity .12s; }
+.grid.tree .srow:hover .actions > *, .grid.tree .srow.sel .actions > *, .grid.tree .srow .actions .mutebtn.muted, .grid.tree .srow .actions .star.on { opacity: 1; }
+/* guide lines: group → servers (and environment → groups when nested) */
+.grid.tree .srow td:first-child { position: relative; padding-left: 40px; }
+.grid.tree .srow td:first-child::before { content: ''; position: absolute; left: 20px; top: 0; bottom: 0; border-left: 1.5px solid var(--line2); }
+.grid.tree .srow td:first-child::after { content: ''; position: absolute; left: 20px; top: 50%; width: 12px; border-top: 1.5px solid var(--line2); }
+.grid.tree.nested .srow td:first-child { padding-left: 64px; background-image: linear-gradient(var(--line2), var(--line2)); background-size: 1.5px 100%; background-position: 14px 0; background-repeat: no-repeat; }
+.grid.tree.nested .srow td:first-child::before, .grid.tree.nested .srow td:first-child::after { left: 44px; }
+.grid.tree.nested .grprow td { padding-left: 30px; background-image: linear-gradient(var(--line2), var(--line2)); background-size: 1.5px 100%; background-position: 14px 0; background-repeat: no-repeat; }
+.grid.tree.nested .grprow td::before { content: ''; position: absolute; left: 14px; top: 50%; width: 14px; border-top: 1.5px solid var(--line2); }
+/* environment rows */
+.envtr td { padding: 8px 12px; cursor: pointer; user-select: none; position: relative; background: color-mix(in srgb, var(--ec) 10%, var(--bg)); border-bottom: 1px solid var(--line); }
+.envtr:hover td { background: color-mix(in srgb, var(--ec) 18%, var(--bg)); }
+.envtr .ebar { display: inline-block; width: 3px; height: 16px; border-radius: 2px; background: var(--ec); vertical-align: middle; margin-right: 8px; }
+.envtr small { margin-left: 8px; font-weight: normal; }
+.envtr .gacts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: flex; gap: 4px; opacity: 0; }
+.envtr:hover .gacts, .envtr .gacts:has(.mutebtn.muted) { opacity: 1; }
+.envtr.shut td { color: var(--muted); }
+/* online / offline counters on group and environment rows */
+.updown { margin-left: 10px; font-size: 11px; font-weight: normal; display: inline-flex; gap: 8px; }
+.updown .on { color: #1d9e75; } .updown .off { color: #e24b4a; }
+/* drag and drop */
+#serverRows tr[draggable="true"] { cursor: grab; }
+#serverRows tr.dragging { opacity: .45; }
+#serverRows tr.over td { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* ---- Option A look (mockup): Tabler icons, toolbar with search first, bordered square buttons, tree in a panel ---- */
+.ti { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; flex: none; }
+.srvtb { display: flex; gap: 6px; align-items: center; margin: -6px 0 12px; }
+.tbsearch { flex: 0 1 300px; min-width: 160px; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); }
+.tbsearch:focus-within { border-color: var(--accent); }
+.tbsearch .ti { width: 16px; height: 16px; }
+.tbsearch input.search { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; padding: 0; background: transparent; box-shadow: none; }
+.tbb { width: 32px; height: 32px; padding: 0; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--muted); }
+.tbb:hover { color: var(--fg); border-color: var(--line2); background: var(--panel2); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); }
+#serversView .pagehead .seg button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#serversView .pagehead .seg button + button { border-left: 1px solid var(--line); }
+#serversView .pagehead .seg button.on { background: var(--accent-dim); color: var(--accent); }
+.caret .ti { width: 16px; height: 16px; color: var(--muted); }
+.grprow .caret, .envtr .caret { width: 20px; vertical-align: middle; }
+.fico { color: var(--gc, #378add); margin-right: 6px; } .fico .ti { width: 17px; height: 17px; }
+.sico { color: var(--muted); margin-right: 6px; } .sico .ti { width: 16px; height: 16px; }
+.grprow small.gn { margin-left: 6px; }
+button.icon .ti { width: 16px; height: 16px; }
+button.icon.star.on .ti { fill: currentColor; }
+.actions .desk .ti, .actions .conn .ti { width: 15px; height: 15px; }
+/* tree view: one panel, no row stripes, colour only on the folder icon and the environment bar */
+.grid.tree { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; border-collapse: separate; border-spacing: 0; padding: 8px 10px; }
+.grid.tree td { font-size: 13px; padding: 4px 6px; }
+.grid.tree tbody tr:hover { background: transparent; }
+.grid.tree tbody tr:hover td { background-color: var(--panel2); }
+.grid.tree .grprow td, .grid.tree .grprow.gc td, .grid.tree .envtr td { background-color: transparent; box-shadow: none; border: 0; }
+.grid.tree .grprow:hover td, .grid.tree .envtr:hover td { background-color: var(--panel2); }
+.grid.tree .grprow b, .grid.tree .grprow.gc b { color: inherit; font-weight: 400; margin-right: 0; }
+.grid.tree .envtr td { font-weight: 400; padding-top: 6px; padding-bottom: 6px; }
+.grid.tree .envtr b { font-weight: 600; }
+.grid.tree .envtr + .grprow td, .grid.tree .srow + .envtr td, .grid.tree .grprow + .envtr td { border-top: 0; }
+.grid.tree .av.up { background: #1d9e75; box-shadow: none; }
+.grid.tree .av.down { background: #e24b4a; }
+.grid.tree .av.none { background: #888780; }
+.grid.tree .gacts button.icon, .grid.tree .actions button.icon { width: 26px; height: 24px; padding: 0; }
+.grid.tree .gacts { opacity: 0; } .grid.tree .grprow:hover .gacts, .grid.tree .envtr:hover .gacts { opacity: .8; }
+.grid.tree .actions .desk, .grid.tree .actions .conn { height: 24px; padding: 2px 7px; }
+
+.envcols .iacts button.icon, .envcols .iacts button.icon:hover { background: transparent; border: 0; box-shadow: none; }
+.envcols .iacts button.icon:hover { color: var(--accent); }
+.envcols .sep { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: col-resize; z-index: 3; }
+.envcols .sep:hover { background: var(--accent-dim); }
+
+/* All Servers: mouse shape over rows (Settings → Appearance → Mouse shape; default arrow) */
+#serverRows tr, #serverRows tr td, #serverRows tr[draggable="true"] { cursor: var(--clk, default); }
+#serversView .srvtb { flex-wrap: wrap; row-gap: 6px; }
+#serversView .srvtb .grow { flex: 1 1 0; }
+#serversView .srvtb .seg button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+#serversView .srvtb .seg button + button { border-left: 1px solid var(--line); }
+#serversView .srvtb .seg button.on { background: var(--accent-dim); color: var(--accent); }
