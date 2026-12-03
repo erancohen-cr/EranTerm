@@ -1221,3 +1221,8 @@ body.vresizing { cursor: row-resize; user-select: none; }
 #lessDlg .lesskeys td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 #lessDlg .lesskeys td:first-child { white-space: nowrap; }
 #lessDlg kbd { padding: 2px 6px; font-size: 11px; }
+
+/* footer: version + "available" link */
+.ftver { font-size: 10px; color: var(--dimmer); margin-left: 12px; white-space: nowrap; }
+.ftupd { font-size: 10px; padding: 0 2px; margin-left: 4px; background: none; border: 0; color: var(--accent); text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.ftupd:hover { filter: brightness(1.2); }
