@@ -1650,6 +1650,15 @@ function recPaint() {
   $('#recAll').replaceChildren('⏺', el('small', { textContent: 'Rec' }), ` ${recs.size}`);
   for (const v of views.values()) { v.tabEl.classList.toggle('rec', [...recs].some(x => x.v === v)); v.paintRec?.(); }
 }
+// Quit / close window with recordings running: cancel it, ask Save / Discard / Cancel, then quit for real.
+let recQuitOk = false;
+window.addEventListener('beforeunload', e => {
+  if (!recs.size || recQuitOk) return;
+  e.preventDefault();
+  e.returnValue = false; // Electron: cancels the close / quit without a dialog of its own
+  if ($('#actDlg').open) return;
+  recFinish([...recs], 'Quit EranTerm').then(ok => { if (ok) { recQuitOk = true; api.quit(); } });
+});
 $('#recAll').onclick = async () => {
   const r = await ask({ title: `Stop all ${recs.size} recording${recs.size > 1 ? 's' : ''}?`, ok: 'Stop and save all', alt: 'Discard all',
     body: 'Save: each recorded terminal is saved as its own file in the logs & recordings folder. Discard: recordings are dropped, nothing is saved.' });

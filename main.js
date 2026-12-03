@@ -302,6 +302,7 @@ function openManual(hash, page = 'manual.html') {
 }
 ipcMain.handle('help:manual', (_e, hash) => openManual(hash));
 // Native context menu; resolves the clicked item's id (null when dismissed).
+ipcMain.on('app:quit', () => app.quit()); // after the renderer's quit prompt (active terminal recordings)
 ipcMain.handle('menu:popup', (e, items) => new Promise(res => {
   let picked = null;
   Menu.buildFromTemplate(items.map(i => (i.sep ? { type: 'separator' }
