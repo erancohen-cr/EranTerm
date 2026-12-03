@@ -58,6 +58,7 @@
     <a href="#rdp">Windows &amp; RDP</a>
     <a href="#files">File Manager</a>
     <a href="#term">Terminal &amp; scripts</a>
+    <a href="#recording">Recording a terminal</a>
     <a href="#scripting">Writing scripts (variables)</a>
     <a href="#broadcast">Broadcast (many terminals)</a>
     <a href="#logs">Logs</a>
@@ -118,6 +119,16 @@
     <li>A full shell. You can open several sessions per server.</li>
     <li>As you type, command suggestions come from this server's history and from common commands.</li>
     <li><b>Scripts</b>: a searchable library of commands and multi-line scripts, with tags. Click one to run it in the terminal. Scripts can use <a href="#scripting">variables</a>; manage them all in <b>Scripts</b> on the Home page. You can import and export scripts (<code>.json</code>, <code>.sh</code>, <code>.txt</code>), and re-add any built-in scripts you deleted. Tick <b>Run as root</b> on a script to run it with <code>sudo</code> (marked 🔒); sudo asks for the password in the terminal unless the user has passwordless sudo. Tick <b>Wait for Enter</b> (marked ⏎) to have Run type the script into the terminal without executing it; press Enter to run it. <b>Hide built-in scripts</b> shows only the scripts you added; the choice is remembered.</li>
+  </ul>
+
+  <h2 id="recording">Recording a terminal</h2>
+  <ul>
+    <li>Click <b>⏺ Rec</b> in the Terminal toolbar to record the session you are in. The recording starts with everything already in that session (its whole scrollback) and keeps adding new output until you stop. Click <b>⏺ Rec</b> again to stop.</li>
+    <li>While recording: the session tab shows a red dot, the server tab shows ⏺, and the top bar shows <b>⏺ Rec</b> with the number of recordings running in all servers.</li>
+    <li>Each recorded session is saved as its own plain-text file (colours and control codes removed) in the <b>logs &amp; recordings folder</b> (<a href="#settings">Settings → Logs &amp; recordings</a>), named <code>&lt;server&gt;_&lt;date&gt;_&lt;time&gt;_&lt;session&gt;.txt</code> after the time the recording started. An existing file is never overwritten; <code>-2</code>, <code>-3</code>… is added instead.</li>
+    <li>Stopping a recording, closing a recorded session or server tab, or quitting EranTerm asks <b>Save</b>, <b>Discard</b> or <b>Cancel</b> (Cancel keeps it open and recording). A reconnect saves running recordings without asking.</li>
+    <li>Stop many at once: click <b>⏺ Rec</b> in the top bar to <b>Stop and save all</b> or <b>Discard all</b>, or right-click a server tab → <b>Stop all terminal recordings</b> (saves that server's recordings).</li>
+    <li>Full-screen programs such as <code>vim</code> or <code>top</code> redraw the screen, so they come out jumbled in a recording; normal shell output records cleanly.</li>
   </ul>
 
   <h2 id="scripting">Writing scripts</h2>
@@ -237,8 +248,9 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
       </ul>
     </li>
   </ul>
-  <h3>Logging</h3>
+  <h3>Logs &amp; recordings</h3>
   <ul>
+    <li>One folder holds both the app log and <a href="#recording">terminal recordings</a>; <b>Open</b> opens it.</li>
     <li>Optionally save the app log to <code>eranterm.log</code> in a folder you choose (default: <code>~/Library/Logs/EranTerm</code> on macOS).</li>
     <li><b>Log Console</b>: open it with the <b>›_ Log Console</b> button in the side menu, from Settings, or with <kbd>Ctrl/⌘ + Shift + L</kbd>. It has two tabs:
       <ul>
