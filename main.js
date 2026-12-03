@@ -87,18 +87,29 @@ function createWindow() {
 
 // ---------- app log: Log Console + optional log file ----------
 // Everything main prints (console.*, IPC handler errors, Node warnings) goes to an in-memory ring buffer
-// shown in Help → Log Console. With Settings → "Save log to a file" on (default off) it is also appended
-// to <folder>/eranterm.log. ponytail: one file, rotated once to eranterm.log.1 at 10 MB on startup/enable.
+// shown in Help → Log Console. With Settings → "Save app log" on (default on) it is also appended
+// to <folder>/eranterm.log, rotated to eranterm.log.1 … .N when it passes the max size (Settings → Logs & Recordings).
 const LOG_MAX = 3000;
 const logBuf = [];
-let logWin, logFile = '';
+let logWin, logFile = '', logSize = 0, logMax = 20 * 1024 * 1024, logKeep = 5;
 const hists = new Map(); // serverId -> { view (docked in the server page), win (undocked) }: Log Console filtered to one server
 const logFileIn = dir => path.join(dir, 'eranterm.log');
 function setLogFile(dir) {
   fs.mkdirSync(dir, { recursive: true }); // throws before logFile is set, so a bad folder never half-enables
   const f = logFileIn(dir);
-  try { if (fs.statSync(f).size > 10 * 1024 * 1024) fs.renameSync(f, f + '.1'); } catch { /* no file yet */ }
+  try { logSize = fs.statSync(f).size; } catch { logSize = 0; }
   logFile = f;
+  if (logSize > logMax) rotateLog();
+}
+function setLogLimits(maxMB, keep) { logMax = maxMB * 1024 * 1024; logKeep = keep; }
+// eranterm.log -> .1, .1 -> .2, …; the oldest past logKeep is deleted.
+function rotateLog() {
+  try {
+    fs.rmSync(`${logFile}.${logKeep}`, { force: true });
+    for (let i = logKeep - 1; i >= 1; i--) if (fs.existsSync(`${logFile}.${i}`)) fs.renameSync(`${logFile}.${i}`, `${logFile}.${i + 1}`);
+    if (logKeep > 0) fs.renameSync(logFile, `${logFile}.1`); else fs.rmSync(logFile, { force: true });
+  } catch { /* a failed rotation must never break the app */ }
+  logSize = 0;
 }
 function logLine(level, args) {
   const text = args.map(a => (a instanceof Error ? a.stack || a.message : typeof a === 'string' ? a : util.inspect(a, { depth: 3 }))).join(' ');
@@ -106,7 +117,11 @@ function logLine(level, args) {
   logBuf.push(line);
   if (logBuf.length > LOG_MAX) logBuf.shift();
   logSend('log:line', line);
-  if (logFile) fs.appendFile(logFile, line + '\n', () => {}); // a failed write must never break the app
+  if (logFile) {
+    if (logSize > logMax) rotateLog();
+    logSize += Buffer.byteLength(line) + 1;
+    try { fs.appendFileSync(logFile, line + '\n'); } catch { /* a failed write must never break the app */ } // sync: rotation renames must not race pending writes
+  }
 }
 for (const level of ['log', 'info', 'warn', 'error']) {
   const orig = console[level].bind(console);
@@ -120,25 +135,50 @@ process.on('warning', w => logLine('warn', [w.message]));
 // ---------- Action Log (audit) ----------
 // Every change the user makes (servers, users, groups, scripts, deployments, settings) and every remote action
 // (connect, file changes, kill, maintenance, deploy runs) is appended to actions.jsonl in the data folder.
-// Never contains passwords, keys or file contents. ponytail: one file, rotated once to actions.jsonl.1 at 5 MB.
+// Never contains passwords, keys or file contents. Settings → Logs & Recordings → Action Log: entries older than
+// Max age (days) and the oldest past Max size (MB) are dropped from the file.
 const ACT_MAX = 5000;
 const actBuf = [];
+let actSize = 0;
 const actFile = () => dataFile('actions.jsonl');
+const actSettings = () => {
+  const st = readJson('settings.json', {});
+  return { actMaxDays: st.actMaxDays >= 0 ? st.actMaxDays : 90, actMaxMB: st.actMaxMB > 0 ? st.actMaxMB : 5 };
+};
 function audit(rec) {
   const a = { at: new Date().toISOString(), ...rec };
   actBuf.push(a);
   if (actBuf.length > ACT_MAX) actBuf.shift();
   logLine('info', [`ACTION ${a.action} ${a.target || ''}${a.detail ? ' · ' + a.detail : ''}${a.ok === false ? ' · FAILED: ' + a.error : ''}`]);
   logSend('log:action', a);
-  fs.appendFile(actFile(), JSON.stringify(a) + '\n', () => {}); // a failed write must never break the app
+  const line = JSON.stringify(a) + '\n';
+  actSize += Buffer.byteLength(line);
+  try { fs.appendFileSync(actFile(), line); } catch { /* a failed write must never break the app */ }
+  if (actSize > actSettings().actMaxMB * 1024 * 1024) pruneActions();
+}
+// Rewrites actions.jsonl without entries past Max age, then drops the oldest until it is under 80% of Max size
+// (headroom, so it isn't rewritten on every action). 0 days = keep forever. ponytail: reads the whole file, fine at a few MB.
+function pruneActions() {
+  const { actMaxDays, actMaxMB } = actSettings(), f = actFile();
+  let lines;
+  try { lines = fs.readFileSync(f, 'utf8').split('\n').filter(Boolean); } catch { actSize = 0; return; }
+  const cutoff = actMaxDays ? new Date(Date.now() - actMaxDays * 864e5).toISOString() : '';
+  const atOf = l => { try { return JSON.parse(l).at || ''; } catch { return ''; } };
+  if (cutoff) lines = lines.filter(l => atOf(l) >= cutoff);
+  let size = lines.reduce((n, l) => n + Buffer.byteLength(l) + 1, 0);
+  const keep = actMaxMB * 1024 * 1024 * 0.8;
+  while (size > keep && lines.length) size -= Buffer.byteLength(lines.shift()) + 1;
+  try { fs.writeFileSync(f, lines.map(l => l + '\n').join('')); } catch { /* keep going without pruning */ }
+  actSize = size;
+  if (cutoff) { const n = actBuf.findIndex(a => a.at >= cutoff); actBuf.splice(0, n < 0 ? actBuf.length : n); }
 }
 function loadActions() {
+  pruneActions();
   try {
-    const f = actFile();
-    if (fs.statSync(f).size > 5 * 1024 * 1024) fs.renameSync(f, f + '.1');
-    for (const l of fs.readFileSync(f, 'utf8').split('\n').slice(-ACT_MAX)) if (l) try { actBuf.push(JSON.parse(l)); } catch { /* skip a broken line */ }
+    for (const l of fs.readFileSync(actFile(), 'utf8').split('\n').slice(-ACT_MAX)) if (l) try { actBuf.push(JSON.parse(l)); } catch { /* skip a broken line */ }
   } catch { /* no file yet */ }
 }
+setInterval(() => actSettings().actMaxDays && actBuf[0] && actBuf[0].at < new Date(Date.now() - actSettings().actMaxDays * 864e5).toISOString() && pruneActions(), 3600e3);
 const srvName = id => (id === 'local' ? 'localhost' : servers().find(x => x.id === id)?.name || id);
 const connName = id => (id === 'local' ? 'localhost' : srvName(conns.get(id)?.serverId) || id);
 const verb = (list, id) => (list.some(x => x.id === id) ? 'modify' : 'create');
@@ -167,10 +207,12 @@ const AUDIT = {
   'deploy:delete': id => ({ action: 'deployment.delete', target: deployments().find(x => x.id === id)?.name || id }),
   'deploy:run': d => ({ action: 'deployment.run', target: d.name, detail: `on ${(d.targets || []).map(srvName).join(', ')}` }),
   'settings:setUpdates': u => ({ action: 'settings.updates', detail: u.on ? `on · ${u.every} · ${[u.popup && 'popup', u.footer && 'footer'].filter(Boolean).join('+') || 'no notice'}` : 'off' }),
-  'settings:setLog': a => ({ action: 'settings.logFile', detail: a.logToFile ? `on · ${a.logDir}` : 'off' }),
+  'settings:setLog': a => ({ action: 'settings.logFile', detail: a.logToFile ? `on · ${a.logDir} · max ${a.logMaxMB} MB · keep ${a.logKeep}` : 'off' }),
+  'log:clearFile': () => ({ action: 'log.clearFile' }),
+  'settings:setActions': a => ({ action: 'settings.actionLog', detail: `max age ${a.actMaxDays ? a.actMaxDays + ' days' : 'forever'} · max ${a.actMaxMB} MB` }),
   'settings:setAi': a => ({ action: 'settings.ai', detail: `${a.provider}${a.model ? ' · ' + a.model : ''}${a.key ? ' · new key' : ''}` }),
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
-  'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s` }),
+  'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s · notify ${[a.notifyApp && 'app', a.notifyOs && 'OS'].filter(Boolean).join('+') || 'none'}` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
   'account:backupNow': () => ({ action: 'account.backup' }),
   'account:restore': () => ({ action: 'account.restore' }),
@@ -211,6 +253,28 @@ ipcMain.handle = (ch, fn) => handle(ch, async (e, ...args) => {
     else console.debug(`IPC ${ch} failed: ${err.message || err}`);
     throw err;
   }
+});
+// Action Log: clear, download (CSV from the console), Max age / Max size.
+ipcMain.handle('actions:clear', () => {
+  try { fs.writeFileSync(actFile(), ''); } catch { /* no file */ }
+  actBuf.length = 0; actSize = 0;
+  logSend('actions:cleared');
+  audit({ action: 'actions.clear' }); // the trail starts with who cleared it
+});
+ipcMain.handle('actions:download', async (e, csv) => {
+  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, {
+    defaultPath: path.join(app.getPath('downloads'), `eranterm-actions-${new Date().toISOString().slice(0, 10)}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, String(csv));
+  return filePath;
+});
+ipcMain.handle('settings:setActions', (_e, { actMaxDays, actMaxMB }) => {
+  actMaxDays = Number(actMaxDays); actMaxMB = Number(actMaxMB);
+  if (!Number.isInteger(actMaxDays) || actMaxDays < 0) throw new Error('Action Log max age must be a whole number of days (0 = keep forever).');
+  if (!(actMaxMB > 0)) throw new Error('Action Log max size must be a number of MB above 0.');
+  writeJson('settings.json', { ...readJson('settings.json', {}), actMaxDays, actMaxMB });
+  pruneActions();
+  logSend('actions:cleared'); // consoles reload the pruned list
 });
 ipcMain.handle('actions:all', () => actBuf);
 ipcMain.handle('log:debug', (_e, on) => { if (on !== undefined) { debugOn = !!on; console.info(`Debug logging ${onOff(debugOn)}`); } return debugOn; });
@@ -399,6 +463,7 @@ autoUpdater.on('update-downloaded', async i => {
   offerRestart(i.version);
 });
 ipcMain.handle('update:get', () => (updatePrefs().footer ? pendingUpdate : null));
+ipcMain.handle('update:check', async () => { await checkUpdates(true); return readJson('settings.json', {}).latestVersion || null; }); // Settings → Updates "Check now"
 ipcMain.handle('update:offer', () => { // the footer's "available" link
   if (pendingUpdate) return pendingUpdate.downloaded ? offerRestart(pendingUpdate.version) : offerDownload(pendingUpdate.version);
 });
@@ -412,6 +477,7 @@ async function checkUpdates(manual = false) {
   writeJson('settings.json', { ...readJson('settings.json', {}), lastUpdateCheck: Date.now() });
   try {
     const r = await autoUpdater.checkForUpdates();
+    if (r?.updateInfo?.version) writeJson('settings.json', { ...readJson('settings.json', {}), latestVersion: r.updateInfo.version }); // shown in Settings → Updates
     if (!r?.isUpdateAvailable || isMac) manualAsk = false;
     if (manual && !r?.isUpdateAvailable) dialog.showMessageBox(win, { message: `You're up to date (${app.getVersion()}).` });
   } catch (e) {
@@ -729,20 +795,25 @@ ipcMain.handle('settings:setUpdates', (_e, u) => {
   sendUpdate();
   if (u.on && !was.on) checkUpdates();
 });
-// Log to file: { logToFile, logDir }. Default off; folder defaults to the OS log folder.
+// Log to file: { logToFile, logDir }. Default on; folder defaults to the OS log folder.
 const logSettings = () => {
   const st = readJson('settings.json', {});
   // A saved folder equal to the old default (…/EraTerm logs) follows the new default.
   // Same for a folder inside the old data folder (Windows default …\EraTerm\logs), which moved to EranTerm.
   const old = st.logDir === OLD_LOGS || String(st.logDir || '').startsWith(path.join(app.getPath('appData'), 'EraTerm') + path.sep);
-  return { logToFile: !!st.logToFile, logDir: st.logDir && !old ? st.logDir : app.getPath('logs') };
+  return { logToFile: st.logToFile !== false, logDir: st.logDir && !old ? st.logDir : app.getPath('logs'),
+    logMaxMB: st.logMaxMB > 0 ? st.logMaxMB : 20, logKeep: Number.isInteger(st.logKeep) && st.logKeep >= 0 ? st.logKeep : 5 };
 };
-ipcMain.handle('settings:setLog', (_e, { logToFile, logDir }) => {
+ipcMain.handle('settings:setLog', (_e, { logToFile, logDir, logMaxMB = 20, logKeep = 5 }) => {
   logDir = String(logDir || '').trim() || app.getPath('logs');
   if (!path.isAbsolute(logDir)) throw new Error('Log folder must be a full path.');
+  logMaxMB = Number(logMaxMB); logKeep = Number(logKeep);
+  if (!(logMaxMB > 0)) throw new Error('Max size must be a number of MB above 0.');
+  if (!Number.isInteger(logKeep) || logKeep < 0) throw new Error('Rotate must be a whole number (0 or more).');
+  setLogLimits(logMaxMB, logKeep);
   if (logToFile) setLogFile(logDir); // creates the folder; throws (shown in Settings) if it can't
   else logFile = '';
-  writeJson('settings.json', { ...readJson('settings.json', {}), logToFile: !!logToFile, logDir });
+  writeJson('settings.json', { ...readJson('settings.json', {}), logToFile: !!logToFile, logDir, logMaxMB, logKeep });
   console.info(logToFile ? `Logging to ${logFileIn(logDir)}` : 'Logging to file turned off');
 });
 ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
@@ -766,13 +837,22 @@ ipcMain.handle('rec:save', (_e, name, text) => {
   console.info(`Terminal recording saved: ${p}`);
   return p;
 });
+// Clear logs: start a new, empty eranterm.log (archives .1 … .N are kept).
+ipcMain.handle('log:clearFile', () => {
+  const f = logFile || logFileIn(logSettings().logDir);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '');
+  logSize = 0;
+  console.info(`Log file cleared: ${f}`);
+});
 ipcMain.handle('log:openFolder', () => shell.openPath(logSettings().logDir));
 ipcMain.handle('settings:get', () => ({
   version: app.getVersion(),
   rdp: { client: rdpClientEff(), installed: !!freerdpBin(), brew: !!BREW, installing: !!freerdpInstalling },
-  autoUpdate: updatePrefs().on, updateEvery: updatePrefs().every, updateNotify: { popup: updatePrefs().popup, footer: updatePrefs().footer },
+  autoUpdate: updatePrefs().on, latestVersion: readJson('settings.json', {}).latestVersion || null, updateEvery: updatePrefs().every, updateNotify: { popup: updatePrefs().popup, footer: updatePrefs().footer },
   avail: availSettings(),
   ...logSettings(),
+  ...actSettings(),
   aiProvider: aiProvider(),
   providers: Object.fromEntries(Object.entries(AI_PROVIDERS).map(([id, d]) => [id, {
     label: d.label, models: d.models, env: d.env, model: aiConf(id).model,
@@ -1212,7 +1292,7 @@ const probePort = (host, port, ms = 2000) => new Promise(resolve => {
 });
 const availSettings = () => {
   const a = readJson('settings.json', {}).avail || {};
-  return { on: a.on !== false, intervalSec: Math.max(10, Number(a.intervalSec) || 60) };
+  return { on: a.on !== false, intervalSec: Math.max(10, Number(a.intervalSec) || 60), notifyApp: !!a.notifyApp, notifyOs: a.notifyOs !== false };
 };
 // Ports behind each Home button. Desktop of an SSH server with unknown OS: RDP or VNC, whichever answers.
 const DESK_PORTS = { windows: [3389], macos: [5900], linux: [5900], unix: [5900] };
@@ -1253,8 +1333,8 @@ ipcMain.handle('settings:setRdpClient', (_e, c) => {
   if (!BREW) throw new Error('FreeRDP needs Homebrew. Install it from brew.sh, or run: brew install freerdp');
   return startFreerdpInstall();
 });
-ipcMain.handle('settings:setAvail', (_e, { on, intervalSec }) => {
-  writeJson('settings.json', { ...readJson('settings.json', {}), avail: { on: !!on, intervalSec: Math.max(10, Number(intervalSec) || 60) } });
+ipcMain.handle('settings:setAvail', (_e, { on, intervalSec, notifyApp, notifyOs }) => {
+  writeJson('settings.json', { ...readJson('settings.json', {}), avail: { on: !!on, intervalSec: Math.max(10, Number(intervalSec) || 60), notifyApp: !!notifyApp, notifyOs: !!notifyOs } });
   scheduleAvail();
 });
 
@@ -2083,6 +2163,7 @@ ipcMain.handle('feedback:send', () => { throw new Error('Feedback is coming in t
 app.whenReady().then(async () => {
   const ls = logSettings();
   loadActions();
+  setLogLimits(ls.logMaxMB, ls.logKeep);
   if (ls.logToFile) try { setLogFile(ls.logDir); } catch (e) { console.error(`Log file disabled: ${e.message}`); }
   console.info(`EranTerm ${app.getVersion()} started (${process.platform} ${process.arch}, Electron ${process.versions.electron})`);
   buildMenu();

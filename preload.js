@@ -31,11 +31,12 @@ contextBridge.exposeInMainWorld('api', {
     get: () => ipcRenderer.invoke('settings:get'),
     setAi: a => ipcRenderer.invoke('settings:setAi', a), // { provider, key?, model }
     setUpdates: u => ipcRenderer.invoke('settings:setUpdates', u),
-    setLog: a => ipcRenderer.invoke('settings:setLog', a), // { logToFile, logDir }
+    setLog: a => ipcRenderer.invoke('settings:setLog', a),
+    setActions: a => ipcRenderer.invoke('settings:setActions', a), // { actMaxDays, actMaxMB } // { logToFile, logDir, logMaxMB, logKeep }
     pickLogDir: cur => ipcRenderer.invoke('settings:pickLogDir', cur),
     pickKeyFile: cur => ipcRenderer.invoke('settings:pickKeyFile', cur),
     saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
-    setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec }
+    setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec, notifyApp, notifyOs }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
   envs: {
@@ -59,7 +60,7 @@ contextBridge.exposeInMainWorld('api', {
     publish: (kind, id) => ipcRenderer.invoke('team:publish', kind, id), // kind: server|script|deployment|vars
     copyToPersonal: (kind, id) => ipcRenderer.invoke('team:copyToPersonal', kind, id),
   },
-  update: { get: () => ipcRenderer.invoke('update:get'), offer: () => ipcRenderer.invoke('update:offer'), onAvailable: on('update:available') }, // newer version found: { version, downloaded }
+  update: { get: () => ipcRenderer.invoke('update:get'), check: () => ipcRenderer.invoke('update:check'), offer: () => ipcRenderer.invoke('update:offer'), onAvailable: on('update:available') }, // newer version found: { version, downloaded }
   mute: { list: () => ipcRenderer.invoke('mute:list'), set: (ids, on) => ipcRenderer.invoke('mute:set', ids, on) }, // per-server notification mute
   hist: { // per-server History (Log Console filtered to one server)
     bounds: (sid, rect, meta) => ipcRenderer.invoke('hist:bounds', sid, rect, meta), // rect null = hide
@@ -80,12 +81,16 @@ contextBridge.exposeInMainWorld('api', {
   },
   actions: {
     all: () => ipcRenderer.invoke('actions:all'),
+    clear: () => ipcRenderer.invoke('actions:clear'),
+    download: csv => ipcRenderer.invoke('actions:download', csv), // save dialog; resolves to the path or null
     onAction: on('log:action'),
+    onCleared: on('actions:cleared'),
   },
   log: {
     all: () => ipcRenderer.invoke('log:all'),
     clear: () => ipcRenderer.send('log:clear'),
     openFolder: () => ipcRenderer.invoke('log:openFolder'),
+    clearFile: () => ipcRenderer.invoke('log:clearFile'),
     openConsole: () => ipcRenderer.send('log:openConsole'),
     dockMode: () => ipcRenderer.invoke('log:dockMode'),
     dock: mode => ipcRenderer.invoke('log:dock', mode), // 'undocked' | 'bottom' | 'right'

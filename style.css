@@ -1402,3 +1402,12 @@ button.icon.star.on .ti { fill: currentColor; }
 
 .inlchecks { display: flex; gap: 16px; flex-wrap: wrap; }
 .inlchecks label.row { margin-bottom: 0; }
+
+#serverDlg input.portin { width: 84px; justify-self: start; text-align: left; }
+
+/* Users → Used by: one line with ellipsis and a more / less link */
+#userRows td.ub { width: 100%; max-width: 0; }
+#userRows td.ub > div { display: flex; align-items: baseline; gap: 8px; }
+#userRows td.ub .ublist { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#userRows td.ub.open .ublist { white-space: normal; }
+#userRows td.ub .ubmore { flex: none; color: var(--accent); }
