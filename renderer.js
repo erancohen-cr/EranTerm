@@ -85,13 +85,15 @@ const srcName = p => (isEventLogSrc(p) ? p.replace(/^eventlog:/i, '') : p.replac
 const dirname = p => p.replace(/\/[^/]*\/?$/, '') || '/';
 
 let toastTimer;
-function toast(msg, isErr = false) {
+// links: [{ label, fn }] shown as clickable links after the message (the toast stays up longer).
+function toast(msg, isErr = false, links = []) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.replaceChildren(msg, ...links.map(l => el('a', { href: '#', className: 'tlink', textContent: l.label,
+    onclick: ev => { ev.preventDefault(); Promise.resolve(l.fn()).catch(err => toast(cleanErr(err), true)); } })));
   t.className = isErr ? 'err' : '';
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), isErr ? 6000 : 3000);
+  toastTimer = setTimeout(() => (t.hidden = true), links.length ? 10000 : isErr ? 6000 : 3000);
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
@@ -1050,6 +1052,13 @@ function editServer(s = {}) {
   for (const k of ['name', 'host', 'port', 'group', 'tags', 'details', 'domain', 'sshPort']) f.elements[k].readOnly = lock;
   f.elements.inherit.disabled = lock;
   f.elements.type.disabled = lock;
+  const showKa = a => {
+    const box = $('#serverDlg .kaInt');
+    box.replaceChildren(a ? `${a.on ? 'every ' + a.intervalSec + ' s' : 'off in Settings'} ` : '',
+      el('a', { href: '#', textContent: 'change', onclick: async e => { e.preventDefault(); await openSettings(); settingsTab('avail'); } }));
+  };
+  showKa(aiSettings?.avail);
+  if (!aiSettings) api.settings.get().then(x => showKa(x?.avail)).catch(() => {}); // settings not opened yet this run
   $('#serverDlg').returnValue = ''; // Esc must not reuse the last 'save'
   $('#serverDlg').showModal();
 }
@@ -1085,7 +1094,7 @@ function syncFormType() {
   f.querySelectorAll('.rdp-only').forEach(x => (x.hidden = !rdp));
   f.querySelectorAll('.ssh-only').forEach(x => (x.hidden = rdp));
   f.querySelectorAll('.own-cred').forEach(x => (x.hidden = saved));
-  f.querySelector('.portLabel').textContent = rdp ? 'RDP port (for Desktop)' : 'Port';
+  f.querySelector('.portLabel').textContent = rdp ? 'RDP port' : 'Port';
   f.querySelector('.saved-user').hidden = !saved;
   f.elements.username.required = !rdp && !saved; // RDP can prompt for the user
   const port = f.elements.port;
@@ -1360,6 +1369,11 @@ $('#logPick').onclick = async () => {
   const dir = await api.settings.pickLogDir($('#settingsForm').elements.logDir.value);
   if (dir) $('#settingsForm').elements.logDir.value = dir;
 };
+document.querySelectorAll('.keyPick').forEach(b => (b.onclick = async () => {
+  const inp = b.closest('label').querySelector('input[name=keyPath]');
+  const p = await api.settings.pickKeyFile(inp.value);
+  if (p) inp.value = p;
+}));
 $('#logOpen').onclick = () => api.log.openFolder();
 $('#logConsole').onclick = () => api.log.openConsole();
 $('#settingsBtn').onclick = () => openSettings();
@@ -1429,8 +1443,9 @@ function renderTeam() {
   if (a.role === 'owner') {
     const ta = (name, list) => { const x = el('textarea', { name, rows: 4, spellcheck: false, className: 'mono' }); x.value = list.join('\n'); return x; };
     const admins = ta('teamAdmins', t.admins), members = ta('teamMembers', t.members);
-    kids.push(el('label', {}, 'Admins: can publish and edit team servers, scripts and deployments (one email per line)', admins),
-      el('label', {}, 'Members: can use team items (one email per line)', members),
+    const lab = (txt, help) => { const q = el('span', { className: 'qhelp', textContent: 'i' }); q.tabIndex = -1; q.dataset.tip = help; return el('span', { className: 'lt' }, txt, q); };
+    kids.push(el('label', { className: 'stack' }, lab('Admins', 'Can publish and edit team servers, scripts and deployments. One email per line.'), admins),
+      el('label', { className: 'stack' }, lab('Members', 'Can use team items. One email per line.'), members),
       el('button', { type: 'button', className: 'primary', textContent: 'Save team',
         onclick: e => acctAction(e.currentTarget, () => api.team.setMembers({ admins: admins.value, members: members.value }), 'Team saved') }),
       el('p', { className: 'hint', textContent: 'Each person signs in to EranTerm with that Google account. Removing an email removes their access to team items at their next sync.' }));
@@ -2816,7 +2831,9 @@ async function openServer(s) {
     const isDir = e.type === 'dir';
     const saved = await transfer('down', { resumable: !isDir, run: (id, resume, info) =>
       api.sftp.download(v.connId, e.path, isDir, id, resume ? info.target : undefined) })(false);
-    if (saved) toast(`Saved to ${saved}`);
+    if (saved) toast(`Saved to ${saved}`, false, [
+      { label: 'Open file', fn: () => api.sftp.openLocal(saved) },
+      { label: 'Open containing folder', fn: () => api.sftp.revealLocal(saved) }]);
   }
 
   async function remove(e) {

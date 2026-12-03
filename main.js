@@ -720,6 +720,11 @@ ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
     title: 'Folder for eranterm.log and terminal recordings', defaultPath: cur, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
+ipcMain.handle('settings:pickKeyFile', async (_e, cur) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
+    title: 'Select private key file', defaultPath: cur || path.join(os.homedir(), '.ssh'), properties: ['openFile', 'showHiddenFiles'] });
+  return r.canceled ? null : r.filePaths[0];
+});
 // Terminal recording -> <logs & recordings folder>/<name>; never overwrites (adds -2, -3, …).
 ipcMain.handle('rec:save', (_e, name, text) => {
   const dir = logSettings().logDir;
@@ -1477,8 +1482,14 @@ ipcMain.handle('sftp:download', async (_e, connId, remote, isDir, xferId, resume
       prog.end();
     }
   } finally { xfers.delete(xferId); }
+  downloaded.add(filePath);
   return filePath;
 });
+// "Open file" / "Show in folder" from the download toast; only for files this session downloaded.
+const downloaded = new Set();
+const ownDownload = f => { if (!downloaded.has(f)) throw new Error('Not a downloaded file'); return f; };
+ipcMain.handle('sftp:openLocal', async (_e, f) => { const err = await shell.openPath(ownDownload(f)); if (err) throw new Error(err); });
+ipcMain.handle('sftp:revealLocal', (_e, f) => shell.showItemInFolder(ownDownload(f)));
 
 // Streams a local file or folder as tar.gz into remote `dir` (created if missing; "~/x" allowed).
 // Compressed here (not by tar) so `onBytes` can count the uncompressed bytes for progress.

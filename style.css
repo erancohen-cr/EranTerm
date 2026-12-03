@@ -209,6 +209,7 @@ dialog#scriptDlg { width: 560px; }
 /* toast + dialogs */
 #toast { position: fixed; bottom: 18px; right: 18px; max-width: 480px; background: var(--panel2); border: 1px solid var(--accent); color: var(--fg); padding: 10px 14px; border-radius: 8px; z-index: 10; box-shadow: 0 6px 24px #0008; }
 #toast.err { border-color: var(--error); }
+#toast .tlink { display: inline-block; margin-left: 12px; color: var(--accent); }
 dialog { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; width: 400px; }
 dialog::backdrop { background: #000a; }
 dialog input { width: 100%; }
@@ -1226,3 +1227,42 @@ body.vresizing { cursor: row-resize; user-select: none; }
 .ftver { font-size: 10px; color: var(--dimmer); margin-left: 12px; white-space: nowrap; }
 .ftupd { font-size: 10px; padding: 0 2px; margin-left: 4px; background: none; border: 0; color: var(--accent); text-decoration: underline; cursor: pointer; white-space: nowrap; }
 .ftupd:hover { filter: brightness(1.2); }
+
+/* ---------- forms: label and field on one line; long text lives in the (i) button ---------- */
+dialog { --lw: 110px; }
+#settingsDlg { --lw: 150px; }
+dialog label:not(.row):not(.chk):not(.stack):not(.cp-hexrow) { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr); align-items: center; column-gap: 8px; }
+dialog label.ta { align-items: start; }
+dialog label.stack { display: flex; flex-direction: column; }
+dialog label .lt, dialog .cfield .lt { display: inline-flex; align-items: center; }
+dialog .cfield { flex-direction: row; align-items: center; gap: 8px; }
+dialog .cfield .lt { width: var(--lw); }
+#serverDlg { width: 560px; }
+#serverDlg .two label:not(.row) { grid-template-columns: auto minmax(0, 1fr); }
+#serverDlg .two { align-items: center; }
+#serverDlg .two.hp { grid-template-columns: 1fr 150px; }
+dialog .modelrow { flex-wrap: nowrap; }
+.qhelp::after { width: 280px; white-space: normal; font-style: normal; }
+dialog .qhelp::after { bottom: auto; top: 130%; left: -4px; transform: none; }
+.qhelp { font: italic 600 10px/1 Georgia, serif; flex: none; }
+dialog label.row .qhelp::after, dialog .checks .qhelp::after { top: auto; bottom: 130%; }
+
+/* server form: second field of a pair keeps its own label; first fields all start at the same x */
+#serverDlg .two > label:first-child:not(.name-prefix) { grid-template-columns: var(--lw) minmax(0, 1fr); }
+#serverDlg .two.hp > label + label { grid-template-columns: auto minmax(0, 1fr); }
+/* checkbox that belongs to the field above: sits under that field's value */
+#serverDlg #multiRow, #serverDlg label.row.single-only { margin-left: calc(var(--lw) + 8px); }
+/* toggle switch: label first, then the switch in the value column */
+dialog label.tog input { appearance: none; -webkit-appearance: none; width: 34px; height: 18px; padding: 0; border-radius: 9px; border: 1px solid var(--line); background: var(--panel2); position: relative; cursor: pointer; justify-self: start; transition: background .15s; }
+dialog label.tog input::after { content: ''; position: absolute; top: 1px; left: 1px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+dialog label.tog input:checked { background: var(--accent); border-color: var(--accent); }
+dialog label.tog input:checked::after { transform: translateX(16px); background: #fff; }
+dialog label.tog input:disabled { opacity: .5; cursor: default; }
+dialog label.tog .lt { white-space: nowrap; }
+.keybox { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 0; }
+.keybox input { align-self: stretch; }
+dialog label.tog:not(.row):not(.chk):not(.stack):not(.cp-hexrow) { grid-template-columns: var(--lw) auto 1fr; }
+dialog label.tog small { margin-left: 8px; }
+/* info tips: hover or keyboard focus only (a dialog's initial focus must not pop one open) */
+.qhelp:focus::after { display: none; }
+.qhelp:hover::after, .qhelp:focus-visible::after { display: block; }
