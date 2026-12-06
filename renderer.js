@@ -427,6 +427,7 @@ async function navGroupMenu(name, members, inTable = false) {
     del: () => deleteGroup(name),
     delServers: () => deleteGroupServers(name, members),
     refreshNames: () => refreshNames(inherit),
+    bulk: () => bulkEdit(name, members),
   })[await api.menu([
     ...(inTable ? [] : [{ id: 'open', label: 'Open group' }, { id: 'fold', label: open ? 'Collapse' : 'Expand' }, { sep: true }]),
     { id: 'connectAll', label: `Connect all${closed.length ? ` (${closed.length})` : ''}`, enabled: !!closed.length },
@@ -434,6 +435,7 @@ async function navGroupMenu(name, members, inTable = false) {
     { sep: true },
     { id: 'mute', label: gm ? `Unmute all servers in ${name}` : `Mute all servers in ${name}`, enabled: ids.length > 0 },
     { id: 'refreshNames', label: `Refresh hosts names${inherit.length ? ` (${inherit.length})` : ''}`, enabled: !!inherit.length },
+    { id: 'bulk', label: 'Edit Group Servers (bulk)…', enabled: members.length > 0 },
     { sep: true },
     ...(name === UNGROUPED ? [] : [{ id: 'edit', label: 'Edit group…' }, { id: 'del', label: 'Delete group…' }]),
     { id: 'delServers', label: `Delete all servers in ${name}…`, enabled: members.some(canEdit) },
@@ -484,7 +486,7 @@ function renderNav() {
   if (homeMode === 'bcast') bcastOptions();
   // suggestions for the server form
   $('#groupList').replaceChildren(...groupNames().filter(x => x !== UNGROUPED).map(value => el('option', { value })));
-  $('#usernameList').replaceChildren(...users.map(u => el('option', { value: u.username, label: u.label })));
+  $('#usernameList').replaceChildren(...users.map(u => el('option', { value: userText(u) })));
 }
 
 // ---- alerts on the home table ----
@@ -811,7 +813,7 @@ function renderServers() {
       const all = blocks.flatMap(([, m]) => m);
       if (!all.length && (q || homeMode === 'fav' || $('#availFilter').value !== 'all')) continue;
       const shut = !q && collapsed.has('env:' + e.id);
-      const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => fold('env:' + e.id) }, el('td', { colSpan: 9 },
+      const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => fold('env:' + e.id), oncontextmenu: ev => { ev.preventDefault(); envMenu(e); } }, el('td', { colSpan: 9 },
         chev(shut), el('span', { className: 'ebar' }),
         el('b', { textContent: e.name, title: e.shared ? 'Shared with the team' : 'Only yours' }),
         el('small', { className: 'muted', textContent: `${names.length} group${names.length === 1 ? '' : 's'} · ${all.length} server${all.length === 1 ? '' : 's'}` }),
@@ -1127,16 +1129,20 @@ function editServer(s = {}) {
   f.elements.userId.replaceChildren(el('option', { value: '', textContent: 'No user selected' }),
     ...users.map(u => el('option', { value: u.id, textContent: `${u.label} (${u.username})` })));
   f.elements.userId.value = s.userId || '';
+  const su = users.find(u => u.id === f.elements.userId.value);
+  if (su) f.elements.username.value = userText(su);
   syncFormType();
   f.elements.tags.value = (s.tags || []).join(', ');
   f.elements.details.value = s.details || '';
   f.elements.starred.checked = !!s.starred;
   f.elements.probe.checked = !s.noProbe;
   f.elements.muted.checked = !!s.id && isMuted(s.id);
-  f.elements.multi.checked = false;
   f.elements.inherit.checked = !!s.autoName;
-  $('#multiRow').hidden = !!s.id; // adding several is for new servers only
+  f.dataset.multi = '';
+  $('#srvTabs').hidden = !!s.id; // adding several is for new servers only
   syncMulti();
+  scFill(f.querySelector('.scdd'), s.onConnect?.scriptId || '');
+  f.elements.onConnectOnce.checked = !!s.onConnect?.once;
   // Team server, not an admin: shared fields are read-only; the login fields stay editable (saved locally).
   const lock = !canEdit(s);
   $('#serverTeamNote').hidden = !lock;
@@ -1164,9 +1170,65 @@ function syncFormEnv() {
 }
 $('#serverForm').elements.group.addEventListener('input', syncFormEnv);
 $('#serverForm').elements.env.addEventListener('change', e => { e.target.dataset.pick = e.target.value; });
-// 'Add several servers': a list of IPs replaces Name + Host; names follow the chosen scheme.
+// Scripts for a 'Run script on connect' select; a script deleted since stays listed so saving keeps it.
+async function fillScriptSelect(sel, cur, head = [['', 'None']]) {
+  sel.scHead = head;
+  sel.scList = await api.scripts.list().catch(() => []);
+  sel.scCur = cur;
+  sel.replaceChildren(); // a fresh fill starts from cur, not the last pick
+  filterScriptSelect(sel);
+}
+// q: text in name, description or tags; tag: one tag. The selected script always stays listed.
+function filterScriptSelect(sel, q = '', tag = '') {
+  const opt = ([value, textContent]) => el('option', { value, textContent });
+  const cur = sel.options.length ? sel.value : sel.scCur, t = q.trim().toLowerCase();
+  const hit = x => (!tag || (x.tags || []).includes(tag)) && (!t || [x.name, x.description, ...(x.tags || [])].join(' ').toLowerCase().includes(t));
+  const list = sel.scList.filter(x => x.id === cur || hit(x));
+  sel.replaceChildren(...sel.scHead.map(opt), ...list.map(x => opt([x.id, x.name])));
+  if (cur && !sel.scList.some(x => x.id === cur) && !sel.scHead.some(h => h[0] === cur)) sel.append(opt([cur, '(deleted script)']));
+  sel.value = cur;
+}
+// Server form script dropdown: search + tag filter inside the list (a native <select> popup can't hold them).
+// The hidden select keeps the value; the button and list mirror its options.
+// Used by the server form and bulk edit.
+const scPart = (dd, c) => dd.querySelector(c);
+function scPaint(dd) {
+  const sel = scPart(dd, 'select');
+  scPart(dd, '.scbtn').textContent = sel.selectedOptions[0]?.text || 'None';
+  scPart(dd, '.scopts').replaceChildren(...[...sel.options].map(o => el('li', { textContent: o.text, className: o.value === sel.value ? 'on' : '',
+    onclick: () => { sel.value = o.value; scOpen(dd, false); } })));
+}
+function scOpen(dd, on) {
+  scPart(dd, '.scpop').hidden = !on;
+  scPaint(dd);
+  if (on) scPart(dd, '.scq').focus();
+}
+// Load the scripts and their tags, clear the filters, select cur.
+async function scFill(dd, cur, head) {
+  scPart(dd, '.scq').value = '';
+  scPart(dd, '.scpop').hidden = true;
+  const sel = scPart(dd, 'select');
+  await fillScriptSelect(sel, cur, head);
+  const tags = [...new Set(sel.scList.flatMap(x => x.tags || []))].sort();
+  scPart(dd, '.sctag').replaceChildren(el('option', { value: '', textContent: 'All tags' }), ...tags.map(t => el('option', { value: t, textContent: t })));
+  scPaint(dd);
+}
+for (const dd of document.querySelectorAll('dialog .scdd')) {
+  const q = scPart(dd, '.scq'), tag = scPart(dd, '.sctag');
+  q.oninput = tag.onchange = () => { filterScriptSelect(scPart(dd, 'select'), q.value, tag.value); scPaint(dd); };
+  q.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); scPart(dd, '.scopts li:not(.on)')?.click(); } // Enter: the first match (not Save)
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); scOpen(dd, false); } // closes the list, not the dialog
+  };
+  scPart(dd, '.scbtn').onclick = () => scOpen(dd, scPart(dd, '.scpop').hidden);
+  dd.closest('dialog').addEventListener('pointerdown', e => { if (!dd.contains(e.target)) scPart(dd, '.scpop').hidden = true; });
+}
+const onConnectOf = (id, once) => (id ? { scriptId: id, once: !!once } : null);
+// Single / Multiple servers tabs: a list of IPs replaces Name + Host; names follow the chosen scheme.
+for (const b of $('#srvTabs').children) b.onclick = () => { $('#serverForm').dataset.multi = b.dataset.tab === 'multi' ? '1' : ''; syncMulti(); };
 function syncMulti() {
-  const f = $('#serverForm'), on = f.elements.multi.checked;
+  const f = $('#serverForm'), on = !!f.dataset.multi;
+  for (const b of $('#srvTabs').children) b.classList.toggle('on', (b.dataset.tab === 'multi') === on);
   f.querySelectorAll('.single-only').forEach(x => (x.hidden = on));
   f.querySelectorAll('.multi-only').forEach(x => (x.hidden = !on));
   f.elements.name.disabled = !on && f.elements.inherit.checked; // inherit: named after the host
@@ -1174,7 +1236,6 @@ function syncMulti() {
   f.elements.host.required = !on;
   f.elements.hosts.required = on;
 }
-$('#serverForm').elements.multi.onchange = syncMulti;
 $('#serverForm').elements.inherit.onchange = syncMulti;
 $('#serverForm').elements.nameMode.onchange = syncMulti;
 // Show only the fields that apply; swap the default port when the type changes.
@@ -1195,11 +1256,11 @@ function syncFormType() {
 $('#serverForm').addEventListener('input', e => { if (e.target.classList.contains('portin')) e.target.value = e.target.value.replace(/\D/g, '').slice(0, 5); }); // port: digits only
 $('#serverForm').elements.type.onchange = syncFormType;
 $('#serverForm').elements.userId.onchange = syncFormType;
-// Picking a suggested username that belongs to a saved user links that user (and its password).
-$('#serverForm').elements.username.onchange = () => {
-  const f = $('#serverForm');
-  const u = users.find(x => x.username === f.elements.username.value);
-  if (u && users.filter(x => x.username === u.username).length === 1) { f.elements.userId.value = u.id; syncFormType(); }
+// Username doubles as the saved-user picker: a saved user's text (from the list) links it; anything else is a plain username.
+function userText(u) { return `${u.label} (${u.username})`; } // hoisted: renderNav fills the list early
+$('#serverForm').elements.username.oninput = () => {
+  const f = $('#serverForm'), id = users.find(u => userText(u) === f.elements.username.value)?.id || '';
+  if (id !== f.elements.userId.value) { f.elements.userId.value = id; syncFormType(); }
 };
 
 $('#serverDlg').addEventListener('close', async () => {
@@ -1210,10 +1271,10 @@ $('#serverDlg').addEventListener('close', async () => {
     port: e.port.value, group: e.group.value, env: e.env.value, userId: e.userId.value,
     username: e.username.value, keyPath: e.keyPath.value.trim(), password: e.userId.value ? '' : e.password.value,
     tags: e.tags.value.split(',').map(t => t.trim()).filter(Boolean), starred: e.starred.checked,
-    details: e.details.value, noProbe: !e.probe.checked,
+    details: e.details.value, noProbe: !e.probe.checked, onConnect: onConnectOf(e.onConnect.value, e.onConnectOnce.checked),
   });
   try {
-    if (e.multi.checked && !e.id.value) {
+    if ($('#serverForm').dataset.multi && !e.id.value) {
       const hosts = [...new Set(e.hosts.value.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean))].slice(0, 200);
       const mode = e.nameMode.value, prefix = e.namePrefix.value.trim() || 'server_';
       const ids = [];
@@ -1235,6 +1296,76 @@ $('#serverDlg').addEventListener('close', async () => {
   } catch (err) { toast(`Save failed: ${cleanErr(err)}`, true); }
   refreshServers();
 });
+
+// Bulk edit: settings every server of a group / environment can share. A field left on 'keep' (or unchanged) is not touched.
+let bulkList = [], bulkInit = {};
+async function bulkEdit(title, list) {
+  if (!list.length) return toast('No servers to edit', true);
+  bulkList = list;
+  const f = $('#bulkForm'), e = f.elements;
+  const same = get => { const v = list.map(get); return v.every(x => JSON.stringify(x) === JSON.stringify(v[0])) ? v[0] : undefined; };
+  const keep = v => el('option', { value: 'keep', textContent: v === undefined ? 'Mixed (keep)' : 'Keep' });
+  const opts = (sel, pairs, common) => { sel.replaceChildren(keep(common), ...pairs.map(([value, textContent]) => el('option', { value, textContent }))); sel.value = common === undefined ? 'keep' : String(common); };
+  const tri = (sel, common) => opts(sel, [['true', 'On'], ['false', 'Off']], common);
+  const login = same(x => { const u = users.find(y => y.id === x.userId); return u ? userText(u) : x.username || ''; });
+  e.login.value = login || '';
+  e.login.placeholder = login === undefined ? 'Mixed (keep)' : 'blank = keep';
+  e.password.value = '';
+  syncBulkPw();
+  tri(e.probe, same(x => !x.noProbe));
+  tri(e.muted, same(x => isMuted(x.id)));
+  tri(e.inherit, same(x => !!x.autoName));
+  tri(e.onConnectOnce, same(x => !!x.onConnect?.once));
+  const sc = same(x => x.onConnect?.scriptId || '');
+  await scFill($('#bulkForm .scdd'), sc === undefined ? 'keep' : sc, [['keep', sc === undefined ? 'Mixed (keep)' : 'Keep'], ['', 'None']]);
+  const common = list.map(x => x.tags || []).reduce((a, t) => a.filter(y => t.includes(y)));
+  e.tags.value = common.join(', ');
+  bulkInit = Object.fromEntries([...e].filter(x => x.name).map(x => [x.name, x.value]));
+  const locked = list.filter(x => !canEdit(x)).length;
+  $('#bulkTitle').textContent = `Edit ${title} servers (bulk)`;
+  $('#bulkInfo').textContent = `${list.length} server${list.length === 1 ? '' : 's'}.` + (locked ? ` ${locked} team server${locked === 1 ? '' : 's'}: inherit host name and tags are kept.` : '');
+  $('#bulkDlg').returnValue = '';
+  $('#bulkDlg').showModal();
+}
+$('#bulkDlg').addEventListener('close', async () => {
+  if ($('#bulkDlg').returnValue !== 'save') return;
+  const e = $('#bulkForm').elements;
+  const ch = k => e[k].value !== 'keep' && e[k].value !== bulkInit[k]; // changed by the user
+  const tagsOf = v => v.split(',').map(t => t.trim()).filter(Boolean);
+  const oldTags = tagsOf(bulkInit.tags), newTags = tagsOf(e.tags.value);
+  let n = 0;
+  try {
+    for (const s of bulkList) {
+      const own = canEdit(s), r = { ...s };
+      if (e.login.value.trim() && e.login.value !== bulkInit.login) { // a saved user's text links it; anything else is a typed username
+        const u = users.find(y => userText(y) === e.login.value);
+        r.userId = u ? u.id : ''; if (!u) r.username = e.login.value.trim();
+      }
+      if (ch('probe')) r.noProbe = e.probe.value !== 'true';
+      if (own && ch('inherit')) { r.autoName = e.inherit.value === 'true'; if (r.autoName && !s.autoName) r.name = s.host; } // the IP until the hostname is known
+      if (ch('onConnect') || ch('onConnectOnce')) {
+        const id = e.onConnect.value === 'keep' ? s.onConnect?.scriptId : e.onConnect.value;
+        r.onConnect = onConnectOf(id, e.onConnectOnce.value === 'keep' ? s.onConnect?.once : e.onConnectOnce.value === 'true');
+      }
+      if (e.password.value && !r.userId) r.password = e.password.value; // saved users keep their own password
+      if (own && e.tags.value !== bulkInit.tags) r.tags = [...new Set([...(s.tags || []).filter(t => !oldTags.includes(t)), ...newTags])];
+      if (Object.keys(r).some(k => r[k] !== s[k])) { await api.servers.save(r); n++; }
+    }
+    if (ch('muted')) await setMute(bulkList.map(s => s.id), e.muted.value === 'true');
+    toast(n || ch('muted') ? `Updated ${ch('muted') ? bulkList.length : n} server${(ch('muted') ? bulkList.length : n) === 1 ? '' : 's'}` : 'Nothing changed');
+  } catch (err) { toast(`Bulk edit failed: ${cleanErr(err)}`, true); }
+  refreshServers();
+});
+// A saved user brings its password: the field shows only for a typed username (or blank = each server's own).
+function syncBulkPw() {
+  const e = $('#bulkForm').elements;
+  $('#bulkForm .bulk-pw').hidden = users.some(u => userText(u) === e.login.value);
+}
+$('#bulkForm').elements.login.oninput = syncBulkPw;
+const envMenu = async x => ({ bulk: () => bulkEdit(x.name, servers.filter(s => envOfServer(s) === x.id)), edit: () => editEnv(x.id) })[await api.menu([
+  { id: 'bulk', label: 'Edit Environment Servers (bulk)…', enabled: idsOfEnv(x.id).length > 0 },
+  { id: 'edit', label: 'Edit environment…' },
+])]?.();
 
 async function deleteServer(s) {
   if (!confirm(`Delete ${s.name}? Its saved password and host key are removed too.`)) return;
@@ -2782,6 +2913,18 @@ async function openServer(s) {
     sess.t.term.focus();
   }
   const openInTerminal = dir => runInTerminal(`cd ${shq(dir)}\r`);
+  // 'Run script on connect': run it in a terminal; 'run once' clears it from the server afterwards.
+  async function runOnConnect() {
+    const cur = servers.find(x => x.id === s.id), oc = cur?.onConnect;
+    if (!oc?.scriptId) return;
+    const [list, globals] = await Promise.all([api.scripts.list(), api.scripts.globals()]).catch(() => [[], {}]);
+    const x = list.find(y => y.id === oc.scriptId);
+    if (!x) return toast(`${s.name}: the script to run on connect no longer exists`, true);
+    const { text, missing } = fillVars(x.command, x.vars || {}, globals, envVarsFor(s.id), envByKey());
+    await runInTerminal(scriptKeys(text, x));
+    toast(`${s.name}: ran ${x.name}${missing.length ? ` (not defined: ${missing.map(k => `{{${k}}}`).join(' ')})` : ''}`, !!missing.length);
+    if (oc.once) { await api.servers.save({ ...cur, onConnect: null }).catch(e => toast(cleanErr(e), true)); refreshServers(); }
+  }
 
   q('.tnew').onclick = () => newSession();
   q('.tdownload').onclick = () => {
@@ -3899,6 +4042,7 @@ async function openServer(s) {
   }
   if (!views.has(s.id)) return api.ssh.disconnect(v.connId); // tab closed while connecting
   setStatus('● CONNECTED', 'on');
+  if (!s.local) runOnConnect();
   if (!s.local) for (const ms of [3000, 10000]) setTimeout(() => { if (views.has(s.id)) paintSys(); }, ms); // OS detection finishes in the background
   pickPanel(v.panel);
   if (!s.local && invStart() === 'connect') loadAllInv(); // Settings → Inventory → Start sampling: when connecting
@@ -4044,6 +4188,7 @@ function renderEnvPage() {
         ...(!x.builtin ? [iconBtn('🗑', 'Delete environment', () => deleteEnv(x), 'icon danger')] : []))],
       () => { envUi.selEnv = x.id; envUi.selGroup = null; renderEnvPage(); }, `${names.length} groups · ${total} servers`);
     dropZone(row, x.id, null); // drop a group (or a server) here to move it to this environment
+    row.oncontextmenu = ev => { ev.preventDefault(); envMenu(x); };
     return row;
   });
   const col2 = groupNames.map(n => {
@@ -4057,6 +4202,7 @@ function renderEnvPage() {
     tintGroup(row, n);
     if (e.id !== 'team') drag(row, { grp: n, env: e.id });
     dropZone(row, e.id, n); // drop a server here to put it in this group
+    row.oncontextmenu = ev => { ev.preventDefault(); navGroupMenu(n, inGroup(n), true); };
     return row;
   });
   if (showUng) {

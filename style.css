@@ -1411,3 +1411,24 @@ button.icon.star.on .ti { fill: currentColor; }
 #userRows td.ub .ublist { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #userRows td.ub.open .ublist { white-space: normal; }
 #userRows td.ub .ubmore { flex: none; color: var(--accent); }
+
+/* Server form: IP + port on one line (port fits 5 digits); run script on connect: filters above, script + Run once below */
+#serverDlg .two.hp { grid-template-columns: minmax(0, 1fr) auto; }
+#serverDlg .two.hp:has(> label:first-child[hidden]) { grid-template-columns: minmax(0, 1fr); }
+#serverDlg .two.hp input.portin { width: calc(5ch + 22px); }
+:is(#serverDlg, #bulkDlg) .onconn { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr); column-gap: 8px; align-items: start; margin-bottom: 8px; color: var(--muted); }
+:is(#serverDlg, #bulkDlg) .onconn > .lt { padding-top: 6px; }
+:is(#serverDlg, #bulkDlg) .scrow { display: flex; gap: 6px; align-items: center; min-width: 0; }
+:is(#serverDlg, #bulkDlg) .scdd { position: relative; flex: 1; min-width: 0; }
+:is(#serverDlg, #bulkDlg) .scbtn { width: 100%; text-align: left; padding-right: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--bg) no-repeat right 8px center / 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E"); }
+:is(#serverDlg, #bulkDlg) .scpop { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 2px); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 6px; }
+:is(#serverDlg, #bulkDlg) .scfilt { display: flex; gap: 6px; }
+:is(#serverDlg, #bulkDlg) .scfilt input { flex: 1; min-width: 0; }
+:is(#serverDlg, #bulkDlg) .scfilt select { width: auto; max-width: 40%; }
+:is(#serverDlg, #bulkDlg) .scopts { list-style: none; margin: 6px 0 0; padding: 0; max-height: 220px; overflow: auto; }
+:is(#serverDlg, #bulkDlg) .scopts li { padding: 5px 8px; border-radius: 4px; cursor: pointer; color: var(--fg); }
+:is(#serverDlg, #bulkDlg) .scopts li:hover { background: var(--panel2); }
+:is(#serverDlg, #bulkDlg) .scopts li.on { background: var(--panel2); font-weight: 600; }
+:is(#serverDlg, #bulkDlg) .scrow label.tog { margin: 0; white-space: nowrap; }
+#serverDlg .two.hp > label:first-child[hidden] + label { grid-template-columns: var(--lw) minmax(0, 1fr); } /* multiple servers: port lines up with the other fields */
+#bulkDlg, #bulkForm { overflow: visible; } /* the script list may extend below this short dialog */

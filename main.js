@@ -595,6 +595,7 @@ ipcMain.handle('servers:save', async (_e, s) => {
     passwordEnc: s.password ? enc(s.password) : prev?.passwordEnc || '',
     os: type === 'rdp' ? 'windows' : prev?.host === String(s.host) ? prev.os || '' : '', // new host: detect again
     noProbe: !!s.noProbe, // keep alive checks off for this server
+    onConnect: s.onConnect === undefined ? prev?.onConnect : s.onConnect?.scriptId ? { scriptId: String(s.onConnect.scriptId), once: !!s.onConnect.once } : undefined, // script run when it connects
     autoName: s.autoName !== undefined ? !!s.autoName : prev && String(s.name || s.host) !== prev.name ? false : prev?.autoName, // an explicit flag (the form's checkbox) wins; renaming by hand ends the auto name
     // named by IP for now: the hostname replaces it once known
   };
