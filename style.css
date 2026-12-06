@@ -1412,6 +1412,23 @@ button.icon.star.on .ti { fill: currentColor; }
 #userRows td.ub.open .ublist { white-space: normal; }
 #userRows td.ub .ubmore { flex: none; color: var(--accent); }
 
+/* Tab row "+" (Cmd+N): the All Servers tree in a floating popover */
+#treeTab { flex: none; align-self: center; margin: 0 2px; font-size: 18px; }
+.treepop { position: fixed; z-index: 9; width: 470px; max-width: calc(100vw - 16px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; box-shadow: 0 10px 30px #0008; padding: 8px; }
+.treepop[hidden] { display: none; }
+.treepop .tpq { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+.treepop .tpbody { max-height: 65vh; overflow: auto; }
+.treepop .grid { width: 100%; }
+.treepop .grid.tree .srow td:nth-child(7) { display: none; } /* alerts: no room */
+.treepop .srow { cursor: pointer; }
+.treepop .kf td { background-color: var(--accent-dim) !important; }
+.treepop .srow .sname { white-space: nowrap; }
+.treepop .srow .actions > :not(.star) { display: none; } /* click the row to open; the rest is on right-click */
+.treepop .grprow td, .treepop .envtr td { white-space: nowrap; }
+.treepop .grprow .grpmute { margin-right: 0; }
+.treepop .gacts { display: none; } /* group / environment management stays on the All Servers page */
+.treepop .tpbody { overflow-x: hidden; }
+
 /* Server form: IP + port on one line (port fits 5 digits); run script on connect: filters above, script + Run once below */
 #serverDlg .two.hp { grid-template-columns: minmax(0, 1fr) auto; }
 #serverDlg .two.hp:has(> label:first-child[hidden]) { grid-template-columns: minmax(0, 1fr); }

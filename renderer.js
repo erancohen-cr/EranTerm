@@ -166,6 +166,7 @@ const SHORTCUTS = [
   { id: 'nextTab', label: 'Next tab', note: 'Terminal sessions when a terminal has focus, otherwise the server tabs', def: 'Ctrl+Tab' },
   { id: 'prevTab', label: 'Previous tab', note: 'Same rule as Next tab', def: 'Ctrl+Shift+Tab' },
   { id: 'goTab', label: 'Go to tab number', note: 'Tab 1 is the left-most; a number past the last tab goes to the last one', def: IS_MAC ? 'Cmd+#' : 'Alt+#', digit: true },
+  { id: 'openTree', label: 'Open servers tree', note: 'Floating All Servers tree: on a server tab it opens at that server, elsewhere where you left it', def: IS_MAC ? 'Cmd+N' : 'Ctrl+N' },
   { id: 'killLine', label: 'Delete the current line', note: 'In a terminal: clears what is typed at the prompt', def: IS_MAC ? 'Cmd+Backspace' : 'Ctrl+Backspace' },
 ];
 const scSaved = () => { try { return JSON.parse(localStorage.getItem('shortcuts')) || {}; } catch { return {}; } };
@@ -209,6 +210,7 @@ document.addEventListener('keydown', e => {
   } else if (hit('nextTab')) goTab(1);
   else if (hit('prevTab')) goTab(-1);
   else if (num) goTab(0, Number(c.slice(-1)));
+  else if (hit('openTree')) toggleTreePop();
   else if (hit('killLine')) {
     const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
     if (!term) return;
@@ -683,7 +685,7 @@ async function paintSrvPanel() {
   });
 }
 let clickTimer = 0;
-function serverRow(s) {
+function serverRow(s, popup = false) {
   const tr = el('tr', { className: 'srow' + (alertState.get(s.id)?.size ? ' alerting' : '') + (selSrv === s.id ? ' sel' : '') },
     el('td', { className: 'state' }, avMark(s.id, 'server')),
     el('td', { className: 'sname' }, el('span', { className: 'sico' }, tiSvg('server')), el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s), el('small', { className: 'ip mono', textContent: s.host })),
@@ -707,8 +709,10 @@ function serverRow(s) {
       withAv(iconBtn(views.has(s.id) ? '↗ Open' : '▶ SSH',
         typeOf(s) === 'rdp' ? `Open SSH (Windows OpenSSH, port ${s.sshPort || 22}) with the same login` : 'Connect', () => connectServer(s), 'primary conn'), s.id, 'ssh')));
   tr.dataset.sid = s.id;
-  if (canEdit(s) && !s.team) dragSrc(tr, { srv: s });
-  dropZone(tr, envOfServer(s), s.group || '');
+  if (!popup) {
+    if (canEdit(s) && !s.team) dragSrc(tr, { srv: s });
+    dropZone(tr, envOfServer(s), s.group || '');
+  }
   tr.oncontextmenu = e => { e.preventDefault(); navServerMenu(s); };
   tr.onclick = e => {
     if (e.target.closest('button, a') || e.detail > 1) return; // action buttons keep their own meaning
@@ -767,24 +771,12 @@ function dropZone(row, envId, group) {
     refreshServers();
   };
 }
-function renderServers() {
-  const q = $('#filter').value.toLowerCase();
-  const g = modeGroup();
-  const list = servers
-    .filter(s => homeMode !== 'fav' || s.starred)
-    .filter(inEnv)
-    .filter(s => !g || groupOf(s) === g)
-    .filter(s => availOk(s))
-    .filter(s => !q || [s.name, s.host, s.username, s.group || '', s.details || '', ...tagsOf(s)].some(x => x.toLowerCase().includes(q)))
-    .sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
-  $('#countBadge').textContent = `${list.length} server${list.length === 1 ? '' : 's'}`;
-  $('#homeTitle').textContent = g || (homeMode === 'fav' ? 'Favorites' : curEnv === 'all' ? 'All Servers' : envById(curEnv)?.name || 'All Servers');
-  const tree = srvView() === 'tree', nested = curEnv === 'all' && !g; // All environments: Environment → Group → Server
-  $('#srvTable').classList.toggle('tree', tree);
-  $('#srvTable').classList.toggle('nested', nested);
-  const fold = key => { collapsed[collapsed.has(key) ? 'delete' : 'add'](key); saveCollapsed(); renderServers(); };
+// All Servers tree rows (environment → group → server), shared by the All Servers page and the + popover.
+// shut(key) / fold(key): fold state ('env:<id>' or group name). popup(tr, s): the popover adapts each server row (no drag and drop).
+function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fold, popup = null }) {
+  const fav = !popup && homeMode === 'fav', filtered = !popup && $('#availFilter').value !== 'all'; // the page's filters, not the popover's
   const groupRow = (name, members, envId) => {
-    const shut = !q && collapsed.has(name); // searching always shows matches
+    const shut = !q && isShut(name); // searching always shows matches
     const tr = el('tr', {
       className: 'grprow' + (shut ? ' shut' : ''), oncontextmenu: e => { e.preventDefault(); navGroupMenu(name, members, true); },
       onclick: () => fold(name),
@@ -800,19 +792,22 @@ function renderServers() {
         ...(name === UNGROUPED ? [] : [tiBtn('edit', `Edit group ${name}`, () => editGroup(name)), tiBtn('trash', `Delete group ${name}`, () => deleteGroup(name), 'icon danger')]),
         tiBtn('plus', `Add a server to ${name}`, () => editServer({ group: name === UNGROUPED ? '' : name, env: envId })))));
     tintGroup(tr, name === UNGROUPED ? '' : name);
-    if (name !== UNGROUPED && envId !== 'team') dragSrc(tr, { grp: name, env: envId }, `Drag onto an environment to move group ${name}`);
-    dropZone(tr, envId, name === UNGROUPED ? '' : name);
-    return [tr, ...(shut ? [] : members.map(serverRow))];
+    if (!popup) {
+      if (name !== UNGROUPED && envId !== 'team') dragSrc(tr, { grp: name, env: envId }, `Drag onto an environment to move group ${name}`);
+      dropZone(tr, envId, name === UNGROUPED ? '' : name);
+    }
+    tr.dataset.grp = name;
+    return [tr, ...(shut ? [] : members.map(m => (popup ? popup(serverRow(m, true), m) : serverRow(m))))];
   };
   const rows = [];
   if (nested) {
     for (const e of envs.list) {
       const names = groupNames().filter(n => n !== UNGROUPED && envOfGroup(n) === e.id);
       const blocks = [...names, UNGROUPED].map(n => [n, list.filter(s => groupOf(s) === n && (n !== UNGROUPED || envOfServer(s) === e.id))])
-        .filter(([n, m]) => m.length || (n !== UNGROUPED && !q && homeMode !== 'fav'));
+        .filter(([n, m]) => m.length || (n !== UNGROUPED && !q && !fav));
       const all = blocks.flatMap(([, m]) => m);
-      if (!all.length && (q || homeMode === 'fav' || $('#availFilter').value !== 'all')) continue;
-      const shut = !q && collapsed.has('env:' + e.id);
+      if (!all.length && (q || fav || filtered)) continue;
+      const shut = !q && isShut('env:' + e.id);
       const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => fold('env:' + e.id), oncontextmenu: ev => { ev.preventDefault(); envMenu(e); } }, el('td', { colSpan: 9 },
         chev(shut), el('span', { className: 'ebar' }),
         el('b', { textContent: e.name, title: e.shared ? 'Shared with the team' : 'Only yours' }),
@@ -823,22 +818,118 @@ function renderServers() {
           tiBtn('edit', 'Edit environment', () => editEnv(e.id)),
           ...(e.builtin ? [] : [tiBtn('trash', 'Delete environment', () => deleteEnv(e), 'icon danger')]))));
       tr.style.setProperty('--ec', e.color || 'var(--line)');
-      dropZone(tr, e.id, null);
+      if (!popup) dropZone(tr, e.id, null);
       rows.push(tr);
       if (!shut) for (const [n, m] of blocks) rows.push(...groupRow(n, m, e.id));
     }
   } else {
     for (const name of g ? [g] : groupNames()) { // a selected group shows only itself, not the others as empty
       const members = list.filter(s => groupOf(s) === name);
-      if (!members.length && (q || homeMode === 'fav')) continue; // empty groups show only when not filtering
+      if (!members.length && (q || fav)) continue; // empty groups show only when not filtering
       rows.push(...groupRow(name, members, name === UNGROUPED ? (curEnv === 'all' ? 'local' : curEnv) : envOfGroup(name)));
     }
   }
+  return rows;
+}
+function renderServers() {
+  const q = $('#filter').value.toLowerCase();
+  const g = modeGroup();
+  const list = servers
+    .filter(s => homeMode !== 'fav' || s.starred)
+    .filter(inEnv)
+    .filter(s => !g || groupOf(s) === g)
+    .filter(s => availOk(s))
+    .filter(s => !q || [s.name, s.host, s.username, s.group || '', s.details || '', ...tagsOf(s)].some(x => x.toLowerCase().includes(q)))
+    .sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
+  $('#countBadge').textContent = `${list.length} server${list.length === 1 ? '' : 's'}`;
+  $('#homeTitle').textContent = g || (homeMode === 'fav' ? 'Favorites' : curEnv === 'all' ? 'All Servers' : envById(curEnv)?.name || 'All Servers');
+  const tree = srvView() === 'tree', nested = curEnv === 'all' && !g; // All environments: Environment → Group → Server
+  $('#srvTable').classList.toggle('tree', tree);
+  $('#srvTable').classList.toggle('nested', nested);
+  const rows = serverTreeRows(list, { q, g, nested, shut: key => collapsed.has(key), fold: key => { collapsed[collapsed.has(key) ? 'delete' : 'add'](key); saveCollapsed(); renderServers(); } });
   $('#serverRows').replaceChildren(...rows);
   paintAvail();
   paintSrvPanel();
   $('#emptyHome').hidden = servers.filter(inEnv).length > 0;
 }
+// ---- tab row "+" (and Cmd+N): the All Servers tree in a floating popover ----
+// Opens at the shown server's group (that server marked); from Home or localhost, at the last group used here (localStorage treeLast).
+const treePop = $('#treePop');
+const tpOpen = new Set(); // groups unfolded in the popover (its own, not the page's)
+let tpFocus = null; // server id marked in the popover
+const tpLast = () => { try { return JSON.parse(localStorage.getItem('treeLast')) || {}; } catch { return {}; } };
+const tpSave = (group, scroll = treePop.querySelector('.tpbody').scrollTop) => { try { localStorage.setItem('treeLast', JSON.stringify({ group, scroll })); } catch { /* not remembered */ } };
+function renderTreePop() {
+  const q = treePop.querySelector('.tpq').value.toLowerCase();
+  const list = servers.filter(inEnv)
+    .filter(s => !q || [s.name, s.host, s.username, s.group || '', s.details || '', ...tagsOf(s)].some(x => x.toLowerCase().includes(q)))
+    .sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
+  const nested = curEnv === 'all';
+  treePop.querySelector('table').classList.toggle('nested', nested);
+  treePop.querySelector('tbody').replaceChildren(...serverTreeRows(list, {
+    q, nested,
+    shut: key => (key.startsWith('env:') ? false : !tpOpen.has(key)), // environments open, groups folded unless opened
+    fold: key => { if (key.startsWith('env:')) return; if (tpOpen.delete(key)) tpSave(''); else { tpOpen.add(key); tpSave(key); } renderTreePop(); },
+    popup: (tr, s) => {
+      tr.classList.toggle('sel', s.id === tpFocus);
+      tr.onclick = async e => { // opens the server; the tree stays open until you click outside it
+        if (e.target.closest('button, a')) return;
+        tpSave(groupOf(s));
+        tpFocus = s.id;
+        for (const r of treePop.querySelectorAll('.srow')) r.classList.toggle('sel', r === tr);
+        await openServer(s);
+        treePop.querySelector('.tpq').focus(); // the new page focuses its terminal: give the keys back to the tree
+      };
+      tr.ondblclick = null;
+      return tr;
+    },
+  }));
+  paintAvail();
+}
+function openTreePop() {
+  const s = servers.find(x => x.id === shownId && !x.local);
+  const last = tpLast();
+  tpOpen.clear();
+  tpFocus = s?.id || null;
+  const group = s ? groupOf(s) : last.group;
+  if (group) tpOpen.add(group);
+  treePop.querySelector('.tpq').value = '';
+  const b = $('#treeTab').getBoundingClientRect();
+  treePop.style.left = Math.max(8, Math.min(b.left, innerWidth - 480)) + 'px';
+  treePop.style.top = b.bottom + 4 + 'px';
+  treePop.hidden = false;
+  renderTreePop();
+  const body = treePop.querySelector('.tpbody');
+  const at = (tpFocus && body.querySelector(`.srow[data-sid="${CSS.escape(tpFocus)}"]`)) || (group && [...body.querySelectorAll('.grprow')].find(r => r.dataset.grp === group));
+  if (s || !last.scroll) at?.scrollIntoView({ block: 'center' }); else body.scrollTop = last.scroll;
+  at?.classList.add('kf');
+  treePop.querySelector('.tpq').focus();
+}
+function closeTreePop() {
+  if (treePop.hidden) return;
+  if (!tpFocus) tpSave(tpLast().group || ''); // keep the scroll position for the next open from Home
+  treePop.hidden = true;
+}
+const toggleTreePop = () => (treePop.hidden ? openTreePop() : closeTreePop());
+$('#treeTab').onclick = toggleTreePop;
+$('#treeTab').title = `Open a server (${scCombo('openTree')})`;
+treePop.querySelector('.tpq').oninput = renderTreePop;
+document.addEventListener('mousedown', e => { if (!treePop.hidden && !e.target.closest('#treePop, #treeTab')) closeTreePop(); }, true);
+// Keys: Esc closes; arrows walk the visible rows; Enter opens a server / folds a group.
+treePop.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); return closeTreePop(); }
+  const rows = [...treePop.querySelectorAll('.grprow, .srow')], at = rows.findIndex(r => r.classList.contains('kf'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const to = rows[Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+    rows[at]?.classList.remove('kf'); to?.classList.add('kf'); to?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && rows[at]) {
+    e.preventDefault();
+    const grp = rows[at].dataset.grp;
+    rows[at].click();
+    if (grp) [...treePop.querySelectorAll('.grprow')].find(r => r.dataset.grp === grp)?.classList.add('kf'); // re-rendered: keep the spot
+  }
+});
 // ---- groups: new / rename / delete ----
 // Gentle (muted pastel) colors: readable as text tint and as a soft background in both themes.
 const GROUP_PALETTE = ['#8fb3d9', '#8fc9a8', '#d9c48f', '#d9a38f', '#d98fa8', '#b39fd9', '#8fcfcf', '#b8c98f',
@@ -1269,7 +1360,7 @@ $('#serverDlg').addEventListener('close', async () => {
   const base = () => ({
     type: e.type.value, domain: e.domain.value.trim(), sshPort: e.sshPort.value,
     port: e.port.value, group: e.group.value, env: e.env.value, userId: e.userId.value,
-    username: e.username.value, keyPath: e.keyPath.value.trim(), password: e.userId.value ? '' : e.password.value,
+    username: e.userId.value ? '' : e.username.value, keyPath: e.keyPath.value.trim(), password: e.userId.value ? '' : e.password.value,
     tags: e.tags.value.split(',').map(t => t.trim()).filter(Boolean), starred: e.starred.checked,
     details: e.details.value, noProbe: !e.probe.checked, onConnect: onConnectOf(e.onConnect.value, e.onConnectOnce.checked),
   });
@@ -2742,7 +2833,7 @@ async function openServer(s) {
   const tabEl = el('button', { className: 'tab', draggable: true, onclick: () => show(s.id) },
     el('span', { textContent: '▤ ' + s.name }),
     el('span', { className: 'x', textContent: '×', title: 'Disconnect', onclick: e => { e.stopPropagation(); closeServer(s.id); } }));
-  $('#tabs .tabtools').before(tabEl);
+  $('#treeTab').before(tabEl); // the + stays right after the last tab
 
   tabEl.dataset.sid = s.id;
   tabEl.oncontextmenu = e => { e.preventDefault(); tabMenu(s.id); };
