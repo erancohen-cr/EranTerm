@@ -342,6 +342,7 @@
             <select class="tscope" title="Where to search"><option value="cur">Current Tab</option><option value="all">All Tabs</option></select>
             <button class="trec icon" title="Record this session: its text so far plus everything after, until you stop">⏺<small>Rec</small></button>
             <button class="tdownload icon" title="Download this session's text as a .txt file">⤓</button>
+            <button class="tAiShow aiAsk" title="Show the Ask AI bar">✦ Ask AI</button>
             <button class="tscripts" title="Show scripts">{ } Scripts</button>
           </div>
           <div class="thosts"><p class="tempty empty" hidden>No open sessions. Click ＋ to start one.</p></div>
@@ -350,6 +351,7 @@
               <input class="aiInput" placeholder="Ask AI: e.g. show the 5 largest files in /var/log — or ask about the output" autocomplete="off">
               <button class="aiSuggest" title="Turn your request into a command (runs only after you approve)">Suggest command</button>
               <button type="button" class="aiAsk" title="Ask about what's on the terminal screen (recent output)">✦ Ask about output</button>
+              <button type="button" class="tAiHide icon" title="Hide Ask AI">✕</button>
             </form>
             <div class="aiOut tAiOut" hidden></div>
             <div class="aiResult" hidden>
