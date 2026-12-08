@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('api', {
     setLogPaths: (id, paths) => ipcRenderer.invoke('servers:setLogPaths', id, paths),
     setAlerts: (id, alerts) => ipcRenderer.invoke('servers:setAlerts', id, alerts),
     refreshName: id => ipcRenderer.invoke('servers:refreshName', id),
+    notifications: id => ipcRenderer.invoke('servers:notifications', id),
+    markRead: (id, how, noteId) => ipcRenderer.invoke('servers:markRead', id, how, noteId), // noteId: one notification, else all
   },
   groups: {
     list: () => ipcRenderer.invoke('groups:list'),
@@ -137,6 +139,7 @@ contextBridge.exposeInMainWorld('api', {
     load: (connId, file, n, id) => ipcRenderer.invoke('logs:load', connId, file, n, id), // streamed: n lines or 'all'; data arrives on onData(id)
     tail: (connId, file, n) => ipcRenderer.invoke('logs:tail', connId, file, n),
     stop: id => ipcRenderer.send('logs:stop', id),
+    attach: (tailId, viewId) => ipcRenderer.invoke('logs:attach', tailId, viewId),
     onData: on('logs:data'),
     onEnd: on('logs:end'),
   },
@@ -160,6 +163,19 @@ contextBridge.exposeInMainWorld('api', {
     run: d => ipcRenderer.invoke('deploy:run', d),
     cancel: runId => ipcRenderer.send('deploy:cancel', runId),
     onEvent: on('deploy:event'),
+  },
+  apps: {
+    list: () => ipcRenderer.invoke('apps:list'),
+    save: doc => ipcRenderer.invoke('apps:save', doc),
+    known: () => ipcRenderer.invoke('apps:known'),
+    matching: (when, ids) => ipcRenderer.invoke('apps:matching', when, ids),
+    check: (appId, serverId) => ipcRenderer.invoke('apps:check', appId, serverId),
+    setEnabled: on => ipcRenderer.invoke('apps:setEnabled', on),
+    connectLogs: (connId, serverId) => ipcRenderer.invoke('apps:connectLogs', connId, serverId),
+    matchRules: rules => ipcRenderer.invoke('apps:matchRules', rules), // -> ids of the servers an assign set's rules pick
+    onEvent: on('apps:event'),
+    onStatus: on('apps:status'),
+    onChanged: on('apps:changed'), // applications.json saved: open server pages resync their app logs
   },
   rdp: { open: serverId => ipcRenderer.invoke('rdp:open', serverId), active: () => ipcRenderer.invoke('rdp:active'), onActive: on('rdp:active') },
   remote: { open: serverId => ipcRenderer.invoke('remote:open', serverId) },

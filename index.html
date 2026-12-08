@@ -32,6 +32,7 @@
         <h6 class="lbl navsec" data-sec="tools">Tools</h6>
         <div class="navgrp" data-grp="tools">
         <button class="navitem" id="navDeploy" title="Deployments"><i>🚀</i><span class="lbl">Deployments</span></button>
+        <button class="navitem" id="navApps" data-feature="apps" title="Applications: define applications, bind them to servers, health checks, app logs and alerts"><i>🧩</i><span class="lbl">Applications</span></button>
         <button class="navitem" id="navScripts" title="Scripts"><i>{ }</i><span class="lbl">Scripts</span></button>
         <button class="navitem" id="navBcast" title="Broadcast: type into many terminals at once"><i>📡</i><span class="lbl">Broadcast</span></button>
         </div>
@@ -51,6 +52,7 @@
           <div class="srvtb">
             <label class="tbsearch"><svg class="ti" aria-hidden="true"><use href="#t-search"/></svg><input id="filter" class="search" placeholder="Search servers, IPs, users, tags…"></label>
             <select id="availFilter" hidden title="Filter by availability (State column)"><option value="all">All states</option><option value="up">● Available</option><option value="down">● Not available</option><option value="none">○ Not checked</option></select>
+            <select id="osFilter" hidden title="Filter by operating system"><option value="all">All OS</option></select>
             <span class="tbgap"></span>
             <span class="btng" role="group" aria-label="Add"><button id="srvNewGroup" class="tbb" title="Add group"><svg class="ti" aria-hidden="true"><use href="#t-users-group"/></svg></button><button id="srvNewServer" class="tbb" title="New connection"><svg class="ti" aria-hidden="true"><use href="#t-plus"/></svg></button></span>
             <span class="tbgap"></span>
@@ -84,9 +86,12 @@
         </div>
 
         </div>
+        <div id="appsView" hidden>
+          <div class="panel apps"></div>
+        </div>
         <div id="scriptsView" hidden>
           <header class="pagehead">
-            <h1>Scripts</h1><button id="scriptsManual" class="sc-help icon" title="Script writing manual (variables, multi-line, root)">?</button>
+            <h1>Scripts</h1><button id="scriptsManual" class="sc-help icon">?</button>
             <span class="grow"></span>
           </header>
           <p class="muted">Saved commands you can run from any terminal (server Terminal → { } Scripts, or Broadcast). Use {{name}} for variables.</p>
@@ -186,6 +191,7 @@
           <button class="navitem" data-panel="logs" title="Logs"><i>≡</i><span class="lbl">Logs</span></button>
           <button class="navitem" data-panel="stats" title="Metrics"><i>◔</i><span class="lbl">Metrics</span></button>
           <button class="navitem" data-panel="inv" title="Inventory"><i>▦</i><span class="lbl">Inventory</span></button>
+          <button class="navitem" data-panel="sapps" title="Applications: status, checks and notifications" hidden><i>🧩</i><span class="lbl">Applications</span></button>
           <button class="navitem histnav" title="History: actions and log lines for this server (docked at the bottom)"><i>🕘</i><span class="lbl">History</span></button>
         </aside>
 
@@ -367,6 +373,13 @@
         </div>
 
         <!-- Logs -->
+        <!-- Applications on this server (feature 'apps'): status cards + notifications -->
+        <div class="panel sapps" hidden>
+          <div class="sahead"><b>Applications</b><small class="sacount muted"></small><span class="grow"></span><button class="sacheck sm" title="Check every application on this server now">⟳ Check all</button></div>
+          <div class="sacards"></div>
+          <div class="sanotes"></div>
+        </div>
+
         <div class="panel logs" hidden>
           <aside class="logsrc">
             <h6>Log sources · <span class="lcount">0</span></h6>
@@ -415,6 +428,8 @@
                   <button class="lrefresh icon" title="Reload">⟳</button>
                   <button class="lclear icon" title="Clear screen (the file is not changed; Live keeps adding new lines)">⌫</button>
                   <button class="ldl icon" title="Download full log file">⤓</button>
+                  <button class="lsplit icon" data-split="right" title="Terminal at the right (click again to close)">◫</button>
+                  <button class="lsplit icon" data-split="bottom" title="Terminal at the bottom (click again to close)">⬓</button>
                 </span>
               </div>
             </div>
@@ -443,16 +458,16 @@
     <aside class="scripts">
       <header>
         <b>Scripts</b><span class="grow"></span>
-        <button class="sc-help icon" title="Script writing manual (variables, multi-line, root)">?</button>
-        <button class="sc-up icon" title="Import scripts (.json, .sh, .txt)">⤒</button>
-        <button class="sc-down icon" title="Export scripts (.json)">⤓</button>
-        <button class="sc-refresh icon" title="Refresh">⟳</button>
-        <button class="sc-add icon" title="New script">＋</button>
-        <button class="sc-close icon" title="Close">×</button>
+        <button class="sc-help icon">?</button>
+        <button class="sc-up icon">⤒</button>
+        <button class="sc-down icon">⤓</button>
+        <button class="sc-refresh icon">⟳</button>
+        <button class="sc-add icon">＋</button>
+        <button class="sc-close icon">×</button>
       </header>
       <div class="sc-tools">
         <input class="sc-filter search" placeholder="Search scripts…">
-        <select class="sc-sort" title="Order">
+        <select class="sc-sort">
           <option value="manual">My order</option>
           <option value="name">Name A–Z</option>
           <option value="recent">Recently run</option>
@@ -460,7 +475,7 @@
       </div>
       <label class="chk"><input type="checkbox" class="sc-hidebuiltin"> Hide built-in scripts</label>
       <div class="sc-tagbar">
-        <select class="sc-tagmode" title="How the selected tags combine" hidden>
+        <select class="sc-tagmode" hidden>
           <option value="or">Any selected tag (OR)</option>
           <option value="and">All selected tags (AND)</option>
         </select>
@@ -468,7 +483,7 @@
       </div>
       <small class="sc-hint muted"></small>
       <ul class="sc-list"></ul>
-      <button class="sc-restore linkbtn" title="Re-add built-in scripts you deleted">↺ Restore built-in scripts</button>
+      <button class="sc-restore linkbtn">↺ Restore built-in scripts</button>
     </aside>
   </template>
 
@@ -774,7 +789,7 @@
         <h4>What is backed up</h4>
         <ul>
           <li>Servers, saved users, groups and environments</li>
-          <li>Scripts, variables and deployments</li>
+          <li>Scripts, variables, deployments and applications</li>
           <li>Settings</li>
         </ul>
         <h4>What never leaves this computer</h4>
@@ -850,5 +865,6 @@
   <script src="logview.js"></script>
   <script src="renderer.js"></script>
   <script src="deployments.js"></script>
+  <script src="applications.js"></script>
 </body>
 </html>
