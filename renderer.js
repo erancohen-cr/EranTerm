@@ -2194,6 +2194,10 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
     if (e.key === 'Escape') { hide(); return false; }
     return true;
   });
+  // With no scrollback (alternate screen) xterm turns the wheel into ↑/↓ keys. Only key-reading apps want that
+  // (vim/less/tmux/htop turn on app-cursor keys or mouse reporting); a busy program just echoes them as ^[[A^[[B.
+  term.attachCustomWheelEventHandler(() =>
+    term.modes.mouseTrackingMode !== 'none' || term.modes.applicationCursorKeysMode || term.buffer.active.length > term.rows);
   term.onWriteParsed(() => { if (sug.line) refresh(); }); // re-check after the shell echoes
   term.onScroll(hide);
 
