@@ -16,6 +16,7 @@ const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
+const apps = require('./apps');
 
 const rpath = path.posix;
 
@@ -828,12 +829,15 @@ ipcMain.handle('settings:pickKeyFile', async (_e, cur) => {
   return r.canceled ? null : r.filePaths[0];
 });
 // Terminal recording -> <logs & recordings folder>/<name>; never overwrites (adds -2, -3, …).
+const freePath = (dir, base) => {
+  let p = path.join(dir, base);
+  for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, base.replace(/(\.(txt|log))?$/, `-${i}$1`));
+  return p;
+};
 ipcMain.handle('rec:save', (_e, name, text) => {
   const dir = logSettings().logDir;
   fs.mkdirSync(dir, { recursive: true });
-  const base = path.basename(String(name)).replace(/[^\w.@ -]+/g, '_'); // the renderer picks the name: keep it inside the folder
-  let p = path.join(dir, base);
-  for (let i = 2; fs.existsSync(p); i++) p = path.join(dir, base.replace(/(\.txt)?$/, `-${i}$1`));
+  const p = freePath(dir, path.basename(String(name)).replace(/[^\w.@ -]+/g, '_')); // the renderer picks the name: keep it inside the folder
   fs.writeFileSync(p, String(text));
   console.info(`Terminal recording saved: ${p}`);
   return p;
@@ -890,6 +894,8 @@ const exec = (conn, cmd, check = false) => new Promise((resolve, reject) => {
 // (PowerShell) on stderr: that error is itself the Windows signal, so no second command is needed.
 const WIN_NOT_FOUND = /is not recognized as (an internal or external command|the name of a cmdlet)|CommandNotFoundException/i;
 // "Ubuntu 22.04.4 LTS" on Linux, "macOS 14.5" on a Mac, plain `uname -sr` on anything else (BSD…).
+const osFactsCmdOf = os => (os === 'windows' ? winlogs.psCommand(apps.osFactsWinCmd) : apps.osFactsCmd);
+const parseOsFactsOf = (os, out) => apps.parseOsFacts(out, os);
 const OS_INFO_CMD = `(. /etc/os-release && echo "$PRETTY_NAME") 2>/dev/null || { n=$(sw_vers -productName 2>/dev/null) && echo "$n $(sw_vers -productVersion)"; } || uname -sr`;
 async function detectOs(conn) {
   let u = '';
@@ -951,6 +957,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
         const distro = os === 'windows' ? c.uname
           : (await exec(conn, OS_INFO_CMD).catch(() => '')).trim().replace(/\s+/g, ' ');
         patchServer(serverId, { osInfo: distro.slice(0, 200), kernel: os === 'windows' ? '' : c.uname.slice(0, 300), osAt: Date.now() });
+        patchServer(serverId, parseOsFactsOf(os, await exec(conn, osFactsCmdOf(os)).catch(() => ''))); // flavor / like / version for application scoping
         if (os !== 'windows') autoRename(serverId, c.uname.split(/\s+/)[1]); // `uname -a`: Linux <hostname> <kernel> …
         else if (servers().find(x => x.id === serverId)?.autoName) autoRename(serverId, (await exec(conn, 'hostname').catch(() => '')).trim().split(/\s+/)[0]); // Windows: `hostname` works in cmd and PowerShell
       });
@@ -964,7 +971,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
   });
   conn.on('close', () => {
     const c = conns.get(connId);
-    if (c && conns.delete(connId)) { console.info(`SSH closed ${who}`); send('ssh:connClosed', connId, c.err); }
+    if (c && conns.delete(connId)) { stopBg(connId); console.info(`SSH closed ${who}`); send('ssh:connClosed', connId, c.err); }
   });
   conn.connect(cfg);
 });
@@ -1267,10 +1274,16 @@ ipcMain.handle('remote:open', async (_e, serverId) => {
   if (!s) throw new Error('Server not found');
   let os = s.os;
   if (!os) {
-    const id = await openConn(serverId);
-    try { os = await detectOs(conns.get(id).conn); } finally { conns.get(id)?.conn.end(); }
-    if (!os) throw new Error(`Could not detect the OS of ${s.name}.`);
-    patchServer(serverId, { os });
+    let sshErr = null;
+    try {
+      const id = await openConn(serverId);
+      try { os = await detectOs(conns.get(id).conn); } finally { conns.get(id)?.conn.end(); }
+    } catch (e) { sshErr = e; }
+    if (os) patchServer(serverId, { os });
+    // SSH down (e.g. a Windows VM without sshd): pick the protocol by which desktop port answers. Not saved.
+    else if (await probePort(s.host, 3389) === 'up') os = 'windows';
+    else if (await probePort(s.host, 5900) === 'up') os = 'unix';
+    else throw new Error(`Could not detect the OS of ${s.name}` + (sshErr ? ` (SSH: ${sshErr.message}); no RDP or VNC port answered.` : '.'));
   }
   if (os === 'windows') return { os, ...(await launchRdp({ ...s, port: 3389, domain: '' })) };
   const host = s.host.includes(':') ? `[${s.host}]` : s.host;
@@ -1800,7 +1813,7 @@ ipcMain.handle('logs:read', async (_e, connId, file, n) => {
 
 // Unix: pty so the remote tail gets SIGHUP when we close the channel.
 // Windows: no pty (ConPTY would wrap lines and add escape codes); the PowerShell loop's heartbeat ends it instead.
-ipcMain.handle('logs:tail', async (_e, connId, file, n) => {
+async function startTail(connId, file, n, { onText, onEnd } = {}) {
   const { conn } = getConn(connId);
   const win = await isWin(connId);
   if (!win) notWinEventLog(file);
@@ -1809,12 +1822,14 @@ ipcMain.handle('logs:tail', async (_e, connId, file, n) => {
     : await p(cb => conn.exec(`tail -n ${n === 'all' ? '+1' : lineCount(n)} -F -- ${shq(file)}`, { pty: true }, cb));
   const id = crypto.randomUUID();
   const decoder = new StringDecoder('utf8');
+  const out = onText || (t => send('logs:data', id, t));
   tails.set(id, stream);
-  stream.on('data', d => send('logs:data', id, win ? winlogs.stripHeartbeat(decoder.write(d)) : decoder.write(d)));
-  if (win) stream.stderr.on('data', d => send('logs:data', id, `ERROR ${String(d).trim()}\n`)); // e.g. file not found
-  stream.on('close', () => { tails.delete(id); send('logs:end', id); });
+  stream.on('data', d => out(win ? winlogs.stripHeartbeat(decoder.write(d)) : decoder.write(d)));
+  if (win) stream.stderr.on('data', d => out(`ERROR ${String(d).trim()}\n`)); // e.g. file not found
+  stream.on('close', () => { tails.delete(id); send('logs:end', id); onEnd?.(id); });
   return id;
-});
+}
+ipcMain.handle('logs:tail', (_e, connId, file, n) => startTail(connId, file, n));
 // Streamed read for the log viewer: lines show as they arrive, so a 300,000-line file is usable at once.
 // n = a line count (the last n lines) or 'all'. The renderer picks the id so it is listening before the first byte.
 // No pty here (no \r\n rewriting); chunks are batched (~25 ms) so a big file is a few hundred IPC messages, not thousands.
@@ -1833,7 +1848,229 @@ ipcMain.handle('logs:load', async (_e, connId, file, n, id) => {
   stream.stderr.on('data', d => feed(`ERROR ${String(d).trim()}\n`)); // e.g. "cat: /x: No such file or directory"
   stream.on('close', () => { flush(); tails.delete(id); send('logs:end', id); });
 });
-ipcMain.on('logs:stop', (_e, id) => tails.get(id)?.close());
+const viewOf = new Map(); // viewId -> tailId of a background tail it is attached to (see logs:attach)
+ipcMain.on('logs:stop', (_e, id) => {
+  const bt = bg.get(viewOf.get(id));
+  if (bt) { bt.views.delete(id); viewOf.delete(id); return; } // detach only: the background tail keeps running
+  tails.get(id)?.close();
+});
+ipcMain.handle('logs:attach', (_e, tailId, viewId) => {
+  const bt = bg.get(tailId);
+  if (!bt) throw new Error('Tail not running');
+  const text = bt.lines.join('') + bt.part;
+  if (text) send('logs:data', viewId, text);
+  bt.views.add(viewId); viewOf.set(viewId, tailId);
+});
+
+// ---------- Applications: checks, scheduler, background log tails ----------
+// Servers map straight to an Application (stored in types: serverIds / listId / rules / familyId).
+// `apps` is derived here, one per Application with the same id, so checks / logs / scheduler work on it unchanged.
+// One-time migration: the old per-app "assign sets" fold into their Application (servers merged; overrides dropped).
+function appsData() {
+  const raw = { types: [], families: [], lists: [], ...readJson('applications.json', {}) };
+  if (raw.apps?.length) {
+    const own = a => (a.listId ? raw.lists.find(l => l.id === a.listId)?.serverIds : a.serverIds) || [];
+    raw.types = raw.types.map(t => {
+      const sets = raw.apps.filter(a => a.typeId === t.id);
+      if (!sets.length || t.serverIds) return t;
+      return { ...t, serverIds: [...new Set(sets.flatMap(own))], familyId: t.familyId || sets.find(a => a.familyId)?.familyId || '',
+        ...(sets.find(a => a.rules)?.rules ? { rules: sets.find(a => a.rules).rules } : {}) };
+    });
+    delete raw.apps;
+    writeJson('applications.json', raw);
+    console.info('Applications: assign sets folded into their applications');
+  }
+  delete raw.apps;
+  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, familyId: t.familyId || '', serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
+}
+// An app's servers: its own (direct) or those of the Servers List it uses.
+const appServerIds = (doc, a) => apps.assignedIds(doc, a, servers()); // own / list servers + the ones its rules match
+const writeApps = doc => writeJson('applications.json', doc);
+const sysOfServer = (s, os) => ({ os: os || s?.os || '', osFlavor: s?.osFlavor || '', osLike: s?.osLike || '', osVersion: s?.osVersion || '' });
+// OS facts of an open connection: stored on the server, fetched (and stored) when missing.
+async function connSys(connId) {
+  const c = getConn(connId);
+  const os = await connOs(connId);
+  let s = servers().find(x => x.id === c.serverId);
+  if (s && s.osFlavor === undefined) {
+    const facts = parseOsFactsOf(os, await exec(c.conn, osFactsCmdOf(os)).catch(() => ''));
+    patchServer(c.serverId, facts);
+    s = { ...s, ...facts };
+  }
+  return sysOfServer(s, os);
+}
+// Newest first, capped at 100; also tells the window.
+function addNotes(serverId, app, events, patch = {}) {
+  const at = Date.now();
+  const notes = events.map(e => ({ id: crypto.randomUUID(), at, appId: app.id, level: e.level, title: e.title, body: e.body, read: false }));
+  patchServer(serverId, { ...patch, ...(notes.length ? { notifications: [...notes, ...(servers().find(x => x.id === serverId)?.notifications || [])].slice(0, 100) } : {}) });
+  for (const n of notes) send('apps:event', { serverId, serverName: srvName(serverId), appId: app.id, appName: app.name, level: n.level, title: n.title, body: n.body, at: n.at });
+}
+async function checkApp(app, server) {
+  if (server.type === 'rdp') return null; // ssh servers only
+  const type = appsData().types.find(t => t.id === app.typeId) || {};
+  const connId = await openConn(server.id);
+  try {
+    const sys = await connSys(connId);
+    const cfg = apps.resolve(app, type, sys);
+    const script = apps.checkScript(cfg, server.appInfo?.[app.id]?.logOffset, sys.os);
+    const out = await exec(getConn(connId).conn, sys.os === 'windows' ? winlogs.psCommand(script) : script);
+    const result = apps.parseCheck(out, cfg);
+    // Installed app as Inventory lists it: Apps first, then all Packages. Its version fills in when no version check is set.
+    // ponytail: runs the Inventory queries every check; cache per connection if it gets slow.
+    let installed = null;
+    if (cfg.osName) for (const section of ['apps', 'packages']) {
+      const win = sys.os === 'windows', want = cfg.osName.toLowerCase();
+      const rows = parseInv(section, win, await exec(getConn(connId).conn, invCmd(section, win)).catch(() => ''))?.rows || [];
+      const hit = rows.find(r => String(r.name).toLowerCase() === want);
+      if (hit) { installed = { name: hit.name, version: hit.version || '', source: hit.source || section }; break; }
+    }
+    if (cfg.osName && !result.version && installed?.version) result.version = installed.version;
+    const { info, events } = apps.evaluate(server.appInfo?.[app.id], result, cfg);
+    // Not installed: alert once, again only after it was seen installed.
+    if (cfg.osName && !installed && server.appInfo?.[app.id]?.installed !== null) events.push({ level: 'warn', title: 'Not installed', body: `"${cfg.osName}" is not in the server's installed apps or packages` });
+    if (cfg.osName) info.installed = installed; info.os = sys.os; info.at = Date.now();
+    addNotes(server.id, app, events, { appInfo: { ...(servers().find(x => x.id === server.id)?.appInfo || {}), [app.id]: info } });
+    send('apps:status', { serverId: server.id, appId: app.id, info });
+    return { serverId: server.id, info, events };
+  } finally { conns.get(connId)?.conn.end(); }
+}
+let appsEnabled = false;
+const appsRunning = new Set(), appsTried = new Map(); // serverId running; `${serverId}/${appId}` -> last attempt
+const appsDue = new Set(); // app ids whose configuration changed: checked at the next tick, whatever the interval
+async function appsTick() {
+  if (!appsEnabled) return;
+  const doc = appsData(), now = Date.now();
+  const byServer = new Map();
+  for (const a of doc.apps) for (const sid of appServerIds(doc, a)) {
+    const sv = servers().find(x => x.id === sid);
+    const every = (doc.types.find(t => t.id === a.typeId)?.intervalSec || 300) * 1000;
+    if (!sv || sv.type === 'rdp' || appsRunning.has(sid) || !appsDue.has(a.id) && now - Math.max(sv.appInfo?.[a.id]?.at || 0, appsTried.get(`${sid}/${a.id}`) || 0) < every) continue;
+    byServer.set(sid, [...(byServer.get(sid) || []), a]);
+  }
+  for (const list of byServer.values()) for (const a of list) appsDue.delete(a.id);
+  for (const [sid, list] of byServer) { // servers in parallel, the checks of one server one after another
+    appsRunning.add(sid);
+    (async () => {
+      for (const a of list) {
+        appsTried.set(`${sid}/${a.id}`, Date.now());
+        try { await checkApp(a, servers().find(x => x.id === sid)); } catch (e) { console.warn(`Application check ${a.name} on ${srvName(sid)}: ${e.message}`); }
+      }
+    })().finally(() => appsRunning.delete(sid));
+  }
+}
+setInterval(() => appsTick().catch(e => console.warn('applications:', e.message)), 30000);
+
+// Background tails: connId -> Map(`${appId}/${logId}` -> tailId); tailId -> { connId, lines, part, views, rec }.
+const bgByConn = new Map(), bg = new Map(), BG_LINES = 5000;
+function stopBg(connId) {
+  for (const id of bgByConn.get(connId)?.values() || []) tails.get(id)?.close();
+  bgByConn.delete(connId);
+}
+async function startBg(connId, serverId, app, log) {
+  const t = { connId, lines: [], part: '', views: new Set() };
+  let hits = [], timer = null;
+  const flush = () => { timer = null; const h = hits; hits = []; if (h.length) addNotes(serverId, app, [{ level: h[0].level, title: `${log.name}: ${h.length} match${h.length > 1 ? 'es' : ''}`, body: h.slice(0, 20).map(x => x.line).join('\n') }]); };
+  if (log.mode === 'record') {
+    const dir = logSettings().logDir;
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+    const clean = x => String(x).replace(/[^\w.@ -]+/g, '_');
+    const file = freePath(dir, `${clean(srvName(serverId))}_${clean(app.name)}_${clean(log.name)}_${stamp}.log`);
+    var rec = fs.createWriteStream(file); // ponytail: var so onEnd below sees it
+    console.info(`Recording ${log.name} to ${file}`);
+  }
+  const id = await startTail(connId, log.path, 200, {
+    onText: text => {
+      rec?.write(text);
+      const all = t.part + text, parts = all.split('\n');
+      t.part = parts.pop();
+      const done = parts.map(l => l + '\n');
+      t.lines.push(...done);
+      if (t.lines.length > BG_LINES) t.lines.splice(0, t.lines.length - BG_LINES);
+      for (const v of t.views) send('logs:data', v, text);
+      for (const l of parts) { const level = apps.matchLine(l, log.alert); if (level) hits.push({ level, line: l }); }
+      if (hits.length && !timer) timer = setTimeout(flush, 1000);
+    },
+    onEnd: tid => { rec?.end(); bg.delete(tid); for (const v of t.views) viewOf.delete(v); },
+  });
+  bg.set(id, t);
+  return id;
+}
+// matched: servers each set's rules pick right now (shown in the UI, never saved).
+const withMatched = doc => ({ ...doc, apps: doc.apps.map(a => ({ ...a, matched: servers().filter(s => s.type !== 'rdp' && apps.ruleMatch(a.rules, s)).map(s => s.id) })) });
+ipcMain.handle('apps:list', () => withMatched(appsData()));
+ipcMain.handle('apps:matchRules', (_e, rules) => servers().filter(s => s.type !== 'rdp' && apps.ruleMatch(rules, s)).map(s => s.id));
+// Saving pushes the change to every server it touches: changed apps are re-checked now, status of apps no longer
+// bound is dropped, and open server pages re-read their app logs (apps:changed -> connectLogs resyncs the tails).
+const appSig = (doc, a) => JSON.stringify([doc.types.find(t => t.id === a.typeId) || null, a, appServerIds(doc, a)]);
+ipcMain.handle('apps:save', (_e, next) => {
+  const prev = appsData();
+  const { apps: _derived, ...store } = next; // apps (and their matched) are derived, never stored
+  writeApps(store);
+  const doc = appsData();
+  for (const a of doc.apps) { const was = prev.apps.find(x => x.id === a.id); if (!was || appSig(prev, was) !== appSig(doc, a)) appsDue.add(a.id); }
+  for (const sv of servers()) {
+    const bound = new Set(doc.apps.filter(a => appServerIds(doc, a).includes(sv.id)).map(a => a.id));
+    const info = sv.appInfo || {}, keep = Object.fromEntries(Object.entries(info).filter(([id]) => bound.has(id)));
+    if (Object.keys(keep).length !== Object.keys(info).length) patchServer(sv.id, { appInfo: keep });
+  }
+  appsTick().catch(() => {});
+  send('apps:changed');
+  return withMatched(doc);
+});
+ipcMain.handle('apps:known', () => apps.KNOWN_OS);
+ipcMain.handle('apps:matching', (_e, when, ids) => (ids || []).filter(id => { const s = servers().find(x => x.id === id); return s && apps.appliesTo(when, sysOfServer(s)); }));
+ipcMain.handle('apps:check', async (_e, appId, serverId) => {
+  const doc = appsData(), a = doc.apps.find(x => x.id === appId);
+  if (!a) throw new Error('Application not found');
+  const out = [];
+  for (const sid of serverId ? [serverId] : appServerIds(doc, a)) {
+    const sv = servers().find(x => x.id === sid);
+    if (!sv) continue;
+    try { const r = await checkApp(a, sv); if (r) out.push(r); } catch (e) { console.warn(`Application check ${a.name} on ${sv.name}: ${e.message}`); out.push({ serverId: sid, info: null, events: [], error: e.message }); }
+  }
+  return out;
+});
+ipcMain.handle('apps:setEnabled', (_e, on) => {
+  appsEnabled = !!on;
+  if (appsEnabled) appsTick().catch(() => {});
+  else for (const id of [...bgByConn.keys()]) stopBg(id);
+});
+ipcMain.handle('apps:connectLogs', async (_e, connId, serverId) => {
+  if (!appsEnabled || !conns.has(connId)) return [];
+  const doc = appsData(), sys = await connSys(connId), res = [];
+  const mine = bgByConn.get(connId) || bgByConn.set(connId, new Map()).get(connId);
+  const want = new Set(); // tails still wanted; the rest (log removed, mode now load/none, app unbound) stop below
+  for (const a of doc.apps.filter(x => appServerIds(doc, x).includes(serverId))) {
+    const cfg = apps.resolve(a, doc.types.find(t => t.id === a.typeId) || {}, sys);
+    for (const l of cfg.logs.filter(x => x.mode !== 'none')) {
+      const key = `${a.id}/${l.id}`;
+      let tailId = null;
+      if (l.mode !== 'load') {
+        want.add(key);
+        const sig = JSON.stringify([l.path, l.mode, l.alert, a.name, l.name]);
+        tailId = mine.get(key);
+        if (tailId && bg.get(tailId)?.sig !== sig) { tails.get(tailId)?.close(); tailId = null; } // path / mode / alert changed: restart
+        if (!tailId || !bg.has(tailId)) {
+          try { mine.set(key, tailId = await startBg(connId, serverId, a, l)); bg.get(tailId).sig = sig; } catch (e) { console.warn(`Background tail ${l.name}: ${e.message}`); tailId = null; }
+        }
+      }
+      res.push({ appId: a.id, appName: a.name, logId: l.id, name: l.name, path: l.path, mode: l.mode, tailId });
+    }
+  }
+  for (const [key, id] of mine) if (!want.has(key)) { tails.get(id)?.close(); mine.delete(key); }
+  return res;
+});
+ipcMain.handle('servers:notifications', (_e, id) => servers().find(x => x.id === id)?.notifications || []);
+// how = 'read' | 'clear'; noteId = just that notification (else all of them).
+ipcMain.handle('servers:markRead', (_e, id, how, noteId) => {
+  const cur = servers().find(x => x.id === id)?.notifications || [];
+  const mine = n => !noteId || n.id === noteId;
+  const next = how === 'clear' ? cur.filter(n => !mine(n)) : cur.map(n => (mine(n) ? { ...n, read: true } : n));
+  patchServer(id, { notifications: next });
+  return next;
+});
 
 // ---------- AI (suggest only; never executes) ----------
 const SYSTEM = `You turn a sysadmin's plain-English request into ONE shell command for the given server.

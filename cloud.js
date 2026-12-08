@@ -18,9 +18,9 @@ const configured = () => !!(CONFIG.googleClientId && CONFIG.googleClientSecret);
 const SCOPES = 'openid email https://www.googleapis.com/auth/drive.appdata';
 
 // ---------- what syncs (pure, tested in cloud.test.js) ----------
-const SYNCED = ['servers.json', 'users.json', 'groups.json', 'group_colors.json', 'scripts.json', 'scriptvars.json', 'deployments.json', 'settings.json', 'environments.json'];
+const SYNCED = ['servers.json', 'users.json', 'groups.json', 'group_colors.json', 'scripts.json', 'scriptvars.json', 'deployments.json', 'settings.json', 'environments.json', 'applications.json'];
 // Fields that stay on this machine, per file of records (matched back by id when cloud data comes in).
-const LOCAL_FIELDS = { 'servers.json': ['passwordEnc', 'lastSeen'], 'users.json': ['passwordEnc'] };
+const LOCAL_FIELDS = { 'servers.json': ['passwordEnc', 'lastSeen', 'appInfo', 'notifications'], 'users.json': ['passwordEnc'] };
 const SETTINGS_SYNC = ['aiProvider', 'autoUpdate', 'updateEvery', 'updateNotify', 'avail'];
 const omit = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !keys.includes(k)));
 

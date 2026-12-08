@@ -55,7 +55,7 @@ const cleanErr = e => String(e?.message || e).replace(/^Error invoking remote me
 
 // ---- Google account / team: shared helpers (Settings → Account / Team; also used by deployments.js) ----
 let acctInfo = { signedIn: false, role: 'none', team: null };
-const loadAcct = async () => { try { acctInfo = await api.account.get(); } catch { /* keep the last known state */ } paintAcct(); return acctInfo; };
+const loadAcct = async () => { try { acctInfo = await api.account.get(); } catch { /* keep the last known state */ } paintAcct(); devFlags(); return acctInfo; };
 const teamAdmin = () => ['owner', 'admin'].includes(acctInfo.role);
 const canEdit = x => !x?.team || teamAdmin(); // team items: admins only
 const teamBadge = x => (x?.team ? el('span', { className: 'team-badge', textContent: 'Team', title: 'Shared with your team' }) : null);
@@ -142,6 +142,7 @@ document.addEventListener('drop', e => e.preventDefault());
 // ================= top tabs =================
 const views = new Map(); // serverId -> server view
 let deploys; // home Deployments panel, built on first visit
+let apps; // home Applications panel, built on first visit
 
 let shownId = 'home';
 function show(id) {
@@ -167,6 +168,7 @@ const SHORTCUTS = [
   { id: 'prevTab', label: 'Previous tab', note: 'Same rule as Next tab', def: 'Ctrl+Shift+Tab' },
   { id: 'goTab', label: 'Go to tab number', note: 'Tab 1 is the left-most; a number past the last tab goes to the last one', def: IS_MAC ? 'Cmd+#' : 'Alt+#', digit: true },
   { id: 'openTree', label: 'Open servers tree', note: 'Floating All Servers tree: on a server tab it opens at that server, elsewhere where you left it', def: IS_MAC ? 'Cmd+N' : 'Ctrl+N' },
+  { id: 'pasteCode', label: 'Paste as a code block', note: 'In a terminal: pastes the clipboard wrapped in ``` lines', def: IS_MAC ? 'Shift+Cmd+V' : 'Ctrl+Alt+V' },
   { id: 'killLine', label: 'Delete the current line', note: 'In a terminal: clears what is typed at the prompt', def: IS_MAC ? 'Cmd+Backspace' : 'Ctrl+Backspace' },
 ];
 const scSaved = () => { try { return JSON.parse(localStorage.getItem('shortcuts')) || {}; } catch { return {}; } };
@@ -205,12 +207,17 @@ document.addEventListener('keydown', e => {
   const num = /^\d$/.test(c.slice(-1)) && c.slice(-1) !== '0' ? scCombo('goTab') === c.slice(0, -1) + '#' : false;
   if (hit('find')) {
     const v = views.get(shownId);
-    if (!v?.focusSearch || v.root.querySelector('.panel.term')?.hidden !== false) return;
+    if (!v?.focusSearch || (v.panel !== 'term' && !document.activeElement?.closest('.panel.term'))) return; // Logs + split terminal: only when the terminal has focus
     v.focusSearch();
   } else if (hit('nextTab')) goTab(1);
   else if (hit('prevTab')) goTab(-1);
   else if (num) goTab(0, Number(c.slice(-1)));
   else if (hit('openTree')) toggleTreePop();
+  else if (hit('pasteCode')) {
+    const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
+    if (!term) return;
+    pasteAsScript(term);
+  }
   else if (hit('killLine')) {
     const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
     if (!term) return;
@@ -462,6 +469,7 @@ function renderNav() {
   $('#navFav').classList.toggle('active', homeMode === 'fav');
   $('#navUsers').classList.toggle('active', homeMode === 'users');
   $('#navDeploy').classList.toggle('active', homeMode === 'deploy');
+  $('#navApps').classList.toggle('active', homeMode === 'apps');
   $('#navScripts').classList.toggle('active', homeMode === 'scripts');
   $('#navBcast').classList.toggle('active', homeMode === 'bcast');
   $('#navGroups').replaceChildren(...groupNames().map(name => tintGroup(el('button', {
@@ -475,15 +483,17 @@ function renderNav() {
   $('#envCount').textContent = envs.list.length || '';
   $('#envsView').hidden = homeMode !== 'envs';
   if (homeMode === 'envs') renderEnvPage();
-  $('#serversView').hidden = ['users', 'deploy', 'scripts', 'bcast', 'envs'].includes(homeMode);
+  $('#serversView').hidden = ['users', 'deploy', 'apps', 'scripts', 'bcast', 'envs'].includes(homeMode);
   $('#usersView').hidden = homeMode !== 'users';
   paintSrvPanel(); // the details panel belongs to the All Servers / Favorites / group pages only
   $('#deployView').hidden = homeMode !== 'deploy';
+  $('#appsView').hidden = homeMode !== 'apps';
   $('#scriptsView').hidden = homeMode !== 'scripts';
   $('#bcastView').hidden = homeMode !== 'bcast';
   $('#home .content').classList.toggle('flush', homeMode === 'deploy');
   $('#home .content').classList.toggle('fill', homeMode === 'scripts' || homeMode === 'bcast');
   if (homeMode === 'deploy') deploys ||= initDeployments($('#deployView .panel'));
+  if (homeMode === 'apps') apps ||= initApplications($('#appsView .panel'));
   if (homeMode === 'scripts') homeScripts().load();
   if (homeMode === 'bcast') bcastOptions();
   // suggestions for the server form
@@ -688,7 +698,9 @@ let clickTimer = 0;
 function serverRow(s, popup = false) {
   const tr = el('tr', { className: 'srow' + (alertState.get(s.id)?.size ? ' alerting' : '') + (selSrv === s.id ? ' sel' : '') },
     el('td', { className: 'state' }, avMark(s.id, 'server')),
-    el('td', { className: 'sname' }, el('span', { className: 'sico' }, tiSvg('server')), el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s), el('small', { className: 'ip mono', textContent: s.host })),
+    el('td', { className: 'sname' }, el('span', { className: 'sico' }, tiSvg('server')), el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s), featureOn('apps') && (s.notifications || []).some(n => !n.read)
+      ? el('span', { className: 'appinfo-bell', title: 'Unread application notifications (server details → Notifications)', textContent: '🔔 ' + s.notifications.filter(n => !n.read).length }) : null,
+      el('small', { className: 'ip mono', textContent: s.host })),
     el('td', {}, el('span', { className: 'proto ' + typeOf(s), textContent: typeOf(s).toUpperCase() })),
     el('td', { className: 'mono', title: s.userLabel ? `Login: saved user "${s.userLabel}"` : '' },
       `${s.username ? s.username + '@' : ''}${s.host}` + (s.port !== defaultPort(s) ? `:${s.port}` : ''),
@@ -735,6 +747,20 @@ const availOk = s => {
   const st = avail[s.id]?.server;
   return f === 'up' ? st === 'up' : f === 'down' ? st && st !== 'up' : !st;
 };
+// OS filter: the OSes of the existing servers, plus Unknown when a server's OS isn't known yet.
+const osKey = s => s.os || (typeOf(s) === 'rdp' ? 'windows' : '') || 'unknown';
+const osOk = s => { const f = $('#osFilter').value; return !f || f === 'all' || osKey(s) === f; };
+const setOsOpts = coloredFilter($('#osFilter'), [['all', 'All OS', '']], 'Filter by operating system');
+let osOptsKey = '';
+function paintOsFilter() {
+  const keys = [...new Set(servers.map(osKey))].sort((a, b) => (a === 'unknown') - (b === 'unknown') || a.localeCompare(b));
+  if (keys.join() === osOptsKey) return;
+  osOptsKey = keys.join();
+  $('#osFilter').dataset.v = $('#osFilter').value; // keep the pick while the list changes
+  setOsOpts([['all', 'All OS', ''], ...keys.map(k => [k, k === 'unknown' ? 'Unknown' : OS_TAG[k] || k, ''])]);
+  delete $('#osFilter').dataset.v;
+}
+$('#osFilter').onchange = renderServers;
 // Tabler icon from the sprite in index.html (#t-<name>).
 const tiSvg = n => { const e = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); e.setAttribute('class', 'ti'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#t-' + n); e.append(u); return e; };
 const tiBtn = (n, title, fn, cls = 'icon') => { const b = iconBtn('', title, fn, cls); b.append(tiSvg(n)); return b; };
@@ -774,7 +800,7 @@ function dropZone(row, envId, group) {
 // All Servers tree rows (environment → group → server), shared by the All Servers page and the + popover.
 // shut(key) / fold(key): fold state ('env:<id>' or group name). popup(tr, s): the popover adapts each server row (no drag and drop).
 function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fold, popup = null }) {
-  const fav = !popup && homeMode === 'fav', filtered = !popup && $('#availFilter').value !== 'all'; // the page's filters, not the popover's
+  const fav = !popup && homeMode === 'fav', filtered = !popup && ($('#availFilter').value !== 'all' || $('#osFilter').value !== 'all'); // the page's filters, not the popover's
   const groupRow = (name, members, envId) => {
     const shut = !q && isShut(name); // searching always shows matches
     const tr = el('tr', {
@@ -832,6 +858,7 @@ function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fo
   return rows;
 }
 function renderServers() {
+  paintOsFilter();
   const q = $('#filter').value.toLowerCase();
   const g = modeGroup();
   const list = servers
@@ -839,6 +866,7 @@ function renderServers() {
     .filter(inEnv)
     .filter(s => !g || groupOf(s) === g)
     .filter(s => availOk(s))
+    .filter(osOk)
     .filter(s => !q || [s.name, s.host, s.username, s.group || '', s.details || '', ...tagsOf(s)].some(x => x.toLowerCase().includes(q)))
     .sort((a, b) => b.starred - a.starred || a.name.localeCompare(b.name));
   $('#countBadge').textContent = `${list.length} server${list.length === 1 ? '' : 's'}`;
@@ -1470,19 +1498,27 @@ $('#filter').oninput = renderServers;
 $('#availFilter').onchange = renderServers;
 // Colored filter (a native <select> popup ignores option colors on macOS): the hidden select keeps the value.
 function coloredFilter(sel, OPTS, title) {
-  const label = v => OPTS.find(o => o[0] === v);
+  const label = v => OPTS.find(o => o[0] === v) || OPTS[0];
   const btn = el('button', { type: 'button', className: 'afbtn', title });
   const menu = el('div', { className: 'afmenu', hidden: true });
   const wrap = el('div', { className: 'afilter' }, btn, menu);
   const item = (o, cls) => [el('span', { className: 'afdot ' + o[2] }), el('span', { className: 'aft ' + o[2], textContent: o[1] }), ...(cls ? [el('span', { className: 'afcar', textContent: '▾' })] : [])];
   const paint = () => { btn.replaceChildren(...item(label(sel.value), true)); btn.className = 'afbtn ' + label(sel.value)[2]; };
-  menu.replaceChildren(...OPTS.map(o => el('button', { type: 'button', className: 'afopt', onclick: () => {
+  const fill = () => menu.replaceChildren(...OPTS.map(o => el('button', { type: 'button', className: 'afopt', onclick: () => {
     sel.value = o[0]; menu.hidden = true; paint(); sel.dispatchEvent(new Event('change'));
   } }, ...item(o))));
+  fill();
   btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   document.addEventListener('click', () => { menu.hidden = true; });
   sel.before(wrap);
   paint();
+  // new option list (e.g. the OS filter follows the servers); a value no longer listed falls back to the first option
+  return next => {
+    OPTS = next;
+    sel.replaceChildren(...OPTS.map(o => el('option', { value: o[0], textContent: o[1] })));
+    sel.value = label(sel.dataset.v ?? sel.value)[0];
+    fill(); paint();
+  };
 }
 coloredFilter($('#availFilter'), [['all', 'All states', ''], ['up', 'Available', 'up'], ['down', 'Not available', 'down'], ['none', 'Not checked', 'none']], 'Filter by availability (State column)');
 coloredFilter($('#bcastFilter'), [['all', 'All states', ''], ['up', 'Connected', 'up'], ['down', 'Not connected', 'down']], 'Filter the terminals by connection state');
@@ -1490,6 +1526,7 @@ $('#navAll').onclick = () => setMode('all');
 $('#navFav').onclick = () => setMode('fav');
 $('#navUsers').onclick = () => setMode('users');
 $('#navDeploy').onclick = () => setMode('deploy');
+$('#navApps').onclick = () => setMode('apps');
 $('#navScripts').onclick = () => setMode('scripts');
 $('#navBcast').onclick = () => setMode('bcast');
 $('#navEnvs').onclick = () => setMode('envs');
@@ -1747,7 +1784,7 @@ async function acctAction(btn, fn, okMsg) {
   btn.disabled = true;
   try { const r = await fn(); if (r?.signedIn !== undefined) acctInfo = r; if (okMsg) toast(okMsg); }
   catch (e) { toast(cleanErr(e), true); }
-  finally { btn.disabled = false; renderAccount(); paintAcct(); }
+  finally { btn.disabled = false; renderAccount(); paintAcct(); devFlags(); }
 }
 function renderAccount() {
   const a = acctInfo;
@@ -1763,7 +1800,7 @@ function renderAccount() {
         backupOptions(a),
         el('span', { className: 'modelrow' },
           btn('Backup now', b => acctAction(b, () => api.account.backupNow(), 'Backed up')),
-          btn('Restore from backup', b => { if (confirm('Restore from backup? This replaces the servers, users, scripts, deployments and settings on this computer with the copy saved in your Google Drive. Passwords and keys stay as they are.')) acctAction(b, () => api.account.restore(), 'Restored from backup'); }),
+          btn('Restore from backup', b => { if (confirm('Restore from backup? This replaces the servers, users, scripts, deployments, applications and settings on this computer with the copy saved in your Google Drive. Passwords and keys stay as they are.')) acctAction(b, () => api.account.restore(), 'Restored from backup'); }),
           btn('Sign out', b => { if (confirm('Sign out? Your servers and settings stay on this computer; team items are hidden until you sign in again.')) acctAction(b, () => api.account.signOut(), 'Signed out'); }))]));
   renderTeam();
 }
@@ -2279,7 +2316,7 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
 // ================= scripts panel (server Terminal, home Scripts module, Broadcast) =================
 // box: a clone of #scriptsTpl. run(keys): types a script into a terminal; without it there is no Run button.
 let globalVars = {}; // shared by all scripts; a script's own (local) variable of the same name wins
-function makeScriptsPanel(box, { run, runTitle = 'Run' } = {}) {
+function makeScriptsPanel(box, { run } = {}) {
   const q = sel => box.querySelector(sel);
   let scripts = [], dragId = null;
   const activeTags = new Set();
@@ -2309,7 +2346,7 @@ function makeScriptsPanel(box, { run, runTitle = 'Run' } = {}) {
     q('.sc-tagmode').hidden = activeTags.size < 2; // AND/OR only matters with two or more tags picked
     q('.sc-tags').replaceChildren(
       ...[...counts.keys()].sort().map(t => el('button', {
-        className: 'tchip' + (activeTags.has(t) ? ' on' : ''), title: `Show scripts tagged "${t}"`, onclick: () => toggleTag(t),
+        className: 'tchip' + (activeTags.has(t) ? ' on' : ''), onclick: () => toggleTag(t),
       }, t, el('small', { textContent: counts.get(t) }))),
       ...(activeTags.size ? [el('button', { className: 'tchip clear', textContent: '✕ Clear', onclick: () => { activeTags.clear(); render(); } })] : []));
   }
@@ -2327,23 +2364,23 @@ function makeScriptsPanel(box, { run, runTitle = 'Run' } = {}) {
     q('.sc-list').replaceChildren(...list.map(x => {
       const nVars = Object.keys(x.vars || {}).length;
       const isBuiltin = (x.tags || []).includes('built-in');
-      const li = el('li', { title: x.command, draggable: canDrag, className: isBuiltin ? 'builtin' : '' },
+      const li = el('li', { draggable: canDrag, className: isBuiltin ? 'builtin' : '' },
         el('div', { className: 'sc-head' },
-          canDrag ? el('span', { className: 'grip', textContent: '⋮⋮', title: 'Drag to reorder' }) : null,
-          isBuiltin ? el('span', { className: 'bi-badge', textContent: '🧰', title: 'Built-in script' }) : null,
+          canDrag ? el('span', { className: 'grip', textContent: '⋮⋮' }) : null,
+          isBuiltin ? el('span', { className: 'bi-badge', textContent: '🧰' }) : null,
           el('b', { textContent: x.name }), teamBadge(x),
-          x.root ? el('span', { textContent: '🔒', title: 'Runs as root (sudo)' }) : null,
-          x.confirm ? el('span', { textContent: '⏎', title: 'Waits for Enter before executing' }) : null,
-          nVars ? el('span', { className: 'muted', textContent: `{{${nVars}}}`, title: `Local variables: ${Object.keys(x.vars).join(', ')}` }) : null,
+          x.root ? el('span', { textContent: '🔒' }) : null,
+          x.confirm ? el('span', { textContent: '⏎' }) : null,
+          nVars ? el('span', { className: 'muted', textContent: `{{${nVars}}}` }) : null,
           el('span', { className: 'grow' }),
-          canEdit(x) ? iconBtn('✎', 'Edit', () => editScript(x)) : null,
+          canEdit(x) ? iconBtn('✎', '', () => editScript(x)) : null,
           ...teamBtns('script', x, load),
-          canEdit(x) ? iconBtn('🗑', 'Delete', () => deleteScript(x), 'icon danger') : null,
-          run ? iconBtn('▶ Run', runTitle, () => runScript(x), 'primary sm') : null),
+          canEdit(x) ? iconBtn('🗑', '', () => deleteScript(x), 'icon danger') : null,
+          run ? iconBtn('▶ Run', '', () => runScript(x), 'primary sm') : null),
         x.description ? el('small', { textContent: x.description }) : null,
         el('code', { className: 'mono', textContent: x.command.split('\n')[0] + (x.command.includes('\n') ? ' …' : '') }),
         x.tags?.length ? el('div', { className: 'sc-tagrow' }, ...x.tags.map(t => el('span', {
-          className: 'tag' + (activeTags.has(t) ? ' on' : ''), textContent: t, title: `Filter by "${t}"`,
+          className: 'tag' + (activeTags.has(t) ? ' on' : ''), textContent: t,
           onclick: e => { e.stopPropagation(); toggleTag(t); },
         }))) : null);
       if (canDrag) {
@@ -2708,7 +2745,7 @@ $('#bcastScripts').onclick = () => {
     const box = $('#scriptsTpl').content.firstElementChild.cloneNode(true);
     $('#bcastView .bcbody').append(box);
     box.querySelector('.sc-close').onclick = () => { box.hidden = true; $('#bcastScripts').classList.remove('on'); };
-    bcast.scripts = { box, panel: makeScriptsPanel(box, { runTitle: 'Run on every checked terminal', run: keys => {
+    bcast.scripts = { box, panel: makeScriptsPanel(box, { run: keys => {
       const list = bcastTargets();
       if (!list.length) return toast('No checked terminal is connected.', true);
       for (const p of list) api.ssh.write(p.t.id, keys(p.s?.id));
@@ -2754,6 +2791,34 @@ async function closeServer(serverId) {
 }
 
 // Right-click on a server tab.
+// ---- application status and notifications of one server (info panel and the server's Applications module) ----
+const APP_OS_NAME = { linux: 'Linux', macos: 'macOS', windows: 'Windows', unix: 'Unix' };
+const agoShort = at => { const d = Math.round((Date.now() - at) / 1000); return d < 60 ? 'now' : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : `${Math.floor(d / 86400)}d`; };
+const appMeta = i => [i.version && 'v' + i.version, i.port === true && 'port open', i.port === false && 'port closed', i.httpCode != null && 'HTTP ' + i.httpCode,
+  i.processes && Object.entries(i.processes).map(([n, c]) => `${n} (${c})`).join(' '),
+  i.services && Object.entries(i.services).map(([n, st]) => `${n} ${st}`).join(' '),
+  i.installed === null ? 'not installed' : i.installed && `${i.installed.name} ${i.installed.version}`].filter(Boolean).join(' · ');
+// One line per app: status pill, name, what was found, age; optional Check now.
+function appStatusRows(s, names, onCheck) {
+  return Object.entries(s.appInfo || {}).map(([id, i]) => el('div', { className: 'arow', title: [i.path && `Path: ${i.path}`, i.at && `Checked ${new Date(i.at).toLocaleString()}`].filter(Boolean).join('\n') },
+    el('span', { className: 'apill ' + (i.status || 'none'), textContent: i.status || 'unknown' }),
+    el('span', { className: 'amain' }, el('b', { textContent: names[id] || id }), el('small', { textContent: appMeta(i) })),
+    el('small', { className: 'aago', textContent: i.at ? agoShort(i.at) : '' }),
+    onCheck ? iconBtn('⟳', 'Check now', () => onCheck(id), 'icon') : null));
+}
+// Newest first: unread dot (colored by level), title, body, age. Full time and text in the tooltip.
+// after(): repaint once a single notification was marked read / cleared (hover buttons; none = read-only list).
+const noteRows = (s, names, max = 100, after) => (s.notifications || []).slice(0, max).map(n => el('div', { className: `nrow ${n.level || 'info'}${n.read ? '' : ' unread'}`,
+  title: [new Date(n.at).toLocaleString(), names[n.appId], n.title, n.body].filter(Boolean).join('\n') },
+  el('span', { className: 'ndot' }), el('span', { className: 'ntext' }, el('b', { textContent: n.title || '' }), n.body ? el('small', { textContent: n.body }) : null),
+  el('small', { className: 'nago', textContent: agoShort(n.at) }),
+  after ? el('span', { className: 'nacts' },
+    n.read ? null : iconBtn('✓', 'Mark as read', async () => { await api.servers.markRead(s.id, 'read', n.id); after(); }, 'icon'),
+    iconBtn('✕', 'Clear this notification', async () => { await api.servers.markRead(s.id, 'clear', n.id); after(); }, 'icon')) : null));
+const noteActions = (s, after) => [iconBtn('Mark read', 'Mark all as read', async () => { await api.servers.markRead(s.id, 'read'); after(); }, 'linkbtn'),
+  iconBtn('Clear', 'Delete all notifications', async () => { await api.servers.markRead(s.id, 'clear'); after(); }, 'linkbtn')];
+const appNames = async () => Object.fromEntries(((await api.apps.list().catch(() => null))?.apps || []).map(x => [x.id, x.name]));
+
 // Key/value table of one server (tab right-click "Get server details" and the All Servers side panel).
 async function detailsTable(s) {
   // OS info lands in the background after connecting, so read the saved entry fresh.
@@ -2780,13 +2845,27 @@ async function detailsTable(s) {
       el('span', { className: 'dv' + (v ? ' mono' : ' unk') }, v ? el('span', { textContent: v }) : el('i', { textContent: 'Unknown' })), note);
   };
   const sec = (title, ...items) => el('section', { className: 'dsec' }, el('h6', { textContent: title }), ...items);
+  const secA = (title, acts, ...items) => el('section', { className: 'dsec' }, el('h6', {}, el('span', { textContent: title }), el('span', { className: 'h6acts' }, ...acts)), ...items);
+  // Applications / Notifications (feature 'apps'): one compact line each; the server's Applications module has the full view.
+  let appsSecs = [];
+  if (featureOn('apps') && api.apps && !s.local) {
+    const names = await appNames(), rows = appStatusRows(s, names), unread = (s.notifications || []).filter(n => !n.read).length;
+    const notes = noteRows(s, names, 6, () => after()), more = (s.notifications || []).length - notes.length;
+    const after = () => { refreshServers(); paintSrvPanel(); views.get(s.id)?.paintMute?.(); views.get(s.id)?.paintApps?.(); };
+    appsSecs = [
+      rows.length ? sec('Applications', el('div', { className: 'alist' }, ...rows)) : null,
+      notes.length ? secA(`Notifications${unread ? ` · ${unread} new` : ''}`, noteActions(s, after), el('div', { className: 'nlist' }, ...notes),
+        more > 0 ? el('small', { className: 'nmore', textContent: `+${more} more in the server's Applications module` }) : null) : null,
+    ];
+  }
   const state = !a ? ['none', 'Not checked yet'] : a.server === 'up' ? ['up', 'Reachable'] : ['down', 'Not reachable'];
   const table = el('div', { className: 'dpanel' },
     el('div', { className: 'dstate ' + state[0], title: a ? `Checked ${new Date(a.at).toLocaleString()}` : '' }, el('span', { className: 'av ' + state[0] }), state[1],
       s.local ? null : el('span', { className: 'proto ' + typeOf(s), textContent: typeOf(s).toUpperCase() })),
     sec('Connection', field('Host', s.host), field('User', s.username), field('Port', s.port), field('Notifications', isMuted(s.id) ? '🔇 Muted' : '🔔 On')),
     sec('Organization', field('Group', s.group), field('Environment', e && `${envIcon(e)} ${e.name}`), field('Tags', tagsOf(s).join(', '))),
-    s.local ? null : sec('System', learned('OS', s.osInfo || s.os), learned('Kernel', s.kernel), detected(s.osAt && new Date(s.osAt).toLocaleString())),
+    s.local ? null : sec('System', learned('OS', s.osInfo || s.os), featureOn('apps') && s.osFlavor ? field('Detected OS', [s.os, s.osFlavor + (s.osLike ? ` (like ${s.osLike})` : ''), s.osVersion].filter(Boolean).join(' · ')) : null, learned('Kernel', s.kernel), detected(s.osAt && new Date(s.osAt).toLocaleString())),
+    ...appsSecs,
     s.details ? sec('Notes', el('p', { className: 'dnotes', textContent: s.details })) : null);
   return { s, table };
 }
@@ -2892,10 +2971,14 @@ async function openServer(s) {
   v.pickPanel = name => pickPanel(name); // used by "Open Metrics" from the home Alerts column
   function pickPanel(name) {
     v.panel = name;
-    root.querySelectorAll('.panel').forEach(p => (p.hidden = !p.classList.contains(name)));
+    const split = name === 'logs' && v.lsplit; // Logs with a terminal beside / under it
+    root.querySelectorAll('.panel').forEach(p => (p.hidden = !p.classList.contains(name) && !(split && p.classList.contains('term'))));
+    q('.srvbody').classList.toggle('lsplit-right', split === 'right');
+    q('.srvbody').classList.toggle('lsplit-bottom', split === 'bottom');
+    root.querySelectorAll('.lsplit').forEach(b => b.classList.toggle('active', b.dataset.split === split));
     root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => b.classList.toggle('active', b.dataset.panel === name));
     if (!v.connId) return;
-    if (name === 'term') {
+    if (name === 'term' || split) {
       if (!sessions.length && !v.termOpened) newSession();
       v.termOpened = true;
       requestAnimationFrame(() => active?.t.term.focus());
@@ -2903,8 +2986,10 @@ async function openServer(s) {
     if (name === 'files' && !fm.loaded) loadDir('');
     if (name === 'stats') loadStats(); // measure every time the tab is opened
     if (name === 'inv') v.invOpen?.(); // loads the current section the first time
+    if (name === 'sapps') v.paintApps?.();
   }
   root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => (b.onclick = () => pickPanel(b.dataset.panel)));
+  root.querySelectorAll('.lsplit').forEach(b => (b.onclick = () => { v.lsplit = v.lsplit === b.dataset.split ? null : b.dataset.split; pickPanel('logs'); }));
 
   // ---- terminal sessions (tabs) ----
   const sessions = [];
@@ -3058,7 +3143,7 @@ async function openServer(s) {
   const scBox = $('#scriptsTpl').content.firstElementChild.cloneNode(true);
   scBox.hidden = true;
   q('.panel.term').append(scBox);
-  const scPanel = makeScriptsPanel(scBox, { run: keys => runInTerminal(keys(s.id)), runTitle: 'Run in the active terminal session' });
+  const scPanel = makeScriptsPanel(scBox, { run: keys => runInTerminal(keys(s.id)) });
   q('.tscripts').onclick = () => {
     scBox.hidden = !scBox.hidden;
     q('.tscripts').classList.toggle('on', !scBox.hidden);
@@ -3277,14 +3362,18 @@ async function openServer(s) {
 
   // ---- logs ----
   const lg = { paths: [...(s.logPaths || [])], cur: null, live: false, tailId: null, loading: false, less: false, dir: 1, m: null };
+  lg.app = new Map(); // ponytail: app logs by key "app:<appId>:<logId>" -> {name, path, mode, tailId, appName}
+  const curFile = () => lg.app.get(lg.cur)?.path || lg.cur; // the file of the selected source (app logs are keyed)
   const lbody = q('.lbody');
   const store = new LogStore(); // the lines (logview.js); only the rows on screen are ever in the DOM
   const view = new LogView(lbody, store, () => updateLessBar());
 
   function renderSources() {
     const f = q('.lfilter').value.toLowerCase();
-    q('.lcount').textContent = lg.paths.length;
-    q('.llist').replaceChildren(...lg.paths.filter(p => !f || p.toLowerCase().includes(f)).map(p =>
+    q('.lcount').textContent = lg.paths.length + lg.app.size;
+    q('.llist').replaceChildren(...[...lg.app].filter(([k, a]) => !f || a.name.toLowerCase().includes(f)).map(([k, a]) =>
+      el('li', { className: k === lg.cur ? 'active' : '', title: `Application: ${a.appName}\n${a.path}`, onclick: () => selectLog(k) },
+        el('span', { textContent: `${{ tail: '● ', record: '⏺ ' }[a.mode] || ''}${a.name}` }))), ...lg.paths.filter(p => !f || p.toLowerCase().includes(f)).map(p =>
       el('li', { className: p === lg.cur ? 'active' : '', title: p, onclick: () => selectLog(p) },
         el('span', { textContent: (isEventLogSrc(p) ? '⚑ ' : '▫ ') + srcName(p) }),
         iconBtn('×', 'Remove source', () => removeSource(p)))));
@@ -3348,18 +3437,104 @@ async function openServer(s) {
   q('.ladd input').onfocus = fillSuggest;
   fillSuggest();
 
-  function selectLog(p) {
-    lg.cur = p;
-    q('.lname').textContent = srcName(p);
-    q('.lpath').textContent = isEventLogSrc(p) ? 'Windows Event Log' : p;
-    q('.lcopy').hidden = isEventLogSrc(p);
-    q('.ldl').hidden = isEventLogSrc(p); // an event log isn't a file
+  // Replaces the app logs (on connect, and again after Applications are saved). The open app log follows:
+  // gone -> cleared; its background tail restarted (path / mode changed) -> re-attached; otherwise untouched.
+  v.addAppLogs = list => {
+    const was = lg.app.get(lg.cur);
+    lg.app.clear();
+    for (const a of list || []) lg.app.set(`app:${a.appId}:${a.logId}`, a);
+    const now = lg.app.get(lg.cur);
+    if (was && !now) { stopTail(); lg.cur = null; store.reset(); view.reset(); q('.lname').textContent = ''; q('.lpath').textContent = ''; updateLogStat(); }
+    else if (was && now && (now.tailId !== was.tailId || now.path !== was.path)) selectLog(lg.cur);
     renderSources();
+    v.paintApps?.();
+  };
+
+  // ---- Applications module (feature 'apps'): a card per app bound to this server, then its notifications ----
+  q('.navitem[data-panel="sapps"]').hidden = !featureOn('apps') || !!s.local;
+  async function checkApps(appIds) {
+    const cur = servers.find(x => x.id === s.id) || s;
+    for (const id of appIds) {
+      try { for (const r of await api.apps.check(id, s.id)) if (r.info) (cur.appInfo ||= {})[id] = r.info; else if (r.error) toast(`${s.name}: ${r.error}`, true); } catch (e) { toast(cleanErr(e), true); }
+    }
+    v.paintApps();
+  }
+  v.paintApps = async () => {
+    if (!featureOn('apps') || s.local || q('.panel.sapps').hidden) return; // painted when shown
+    const doc = await api.apps.list().catch(() => null) || { apps: [], types: [], lists: [] };
+    const cur = servers.find(x => x.id === s.id) || s;
+    const ids = a => [...((a.listId ? (doc.lists || []).find(l => l.id === a.listId)?.serverIds : a.serverIds) || []), ...(a.matched || [])]; // + rule matches
+    const mine = doc.apps.filter(a => ids(a).includes(s.id)).sort((x, y) => x.name.localeCompare(y.name));
+    const names = Object.fromEntries(doc.apps.map(a => [a.id, a.name]));
+    q('.sacount').textContent = mine.length ? `${mine.length} on this server` : '';
+    q('.sacheck').hidden = !mine.length;
+    q('.sacheck').onclick = () => checkApps(mine.map(a => a.id));
+    // Card: status header, metric tiles (colored by health), details, log chips.
+    const tile = (k, val, tone = '') => el('div', { className: 'satile ' + tone }, el('span', { textContent: k }), el('b', { textContent: val ?? '—' }));
+    const row = (k, val) => (val ? el('div', { className: 'sadet' }, el('span', { textContent: k }), el('span', { className: 'mono', textContent: String(val), title: String(val) })) : null);
+    q('.sacards').replaceChildren(...(mine.length ? mine.map(a => {
+      const i = cur.appInfo?.[a.id] || {}, logs = [...lg.app.values()].filter(l => l.appId === a.id), type = doc.types.find(t => t.id === a.typeId);
+      const c = { ...(type || {}), ...(a.overrides || {}) }, svcs = Object.entries(i.services || {});
+      const has = { version: !!(c.version?.command?.some(r => String(r.value).trim()) || c.version?.regex), osName: !!c.osName?.some(r => String(r.value).trim()),
+        port: !!c.port, http: !!c.http?.url, processes: !!c.processes?.length, services: !!c.services?.length };
+      const procs = Object.entries(i.processes || {}), lowProc = (type?.processes || []).some(p => i.processes?.[p.name] != null && i.processes[p.name] < (p.min ?? 1));
+      const http = i.httpCode == null ? null : i.httpCode, httpOk = http != null && http === +(type?.http?.expectCode || 200);
+      return el('section', { className: 'sacard ' + (i.status || 'none') },
+        el('header', {},
+          el('span', { className: 'sadot' }),
+          el('div', { className: 'satitle' }, el('b', { textContent: a.name }), el('small', { textContent: [(doc.families || []).find(f => f.id === a.familyId)?.name, i.os && (APP_OS_NAME[i.os] || i.os)].filter(Boolean).join(' · ') })),
+          el('span', { className: 'apill ' + (i.status || 'none'), textContent: i.status || 'not checked' }),
+          iconBtn('⟳', 'Check now', () => checkApps([a.id]), 'icon saref')),
+        // Tiles only for what this application has configured (its type + this app's overrides).
+        i.at ? el('div', { className: 'satiles' },
+          has.version || has.osName ? tile('Version', i.version || (i.installed?.version) || null) : null,
+          has.port ? tile('Port', i.port === true ? 'Open' : i.port === false ? 'Closed' : null, i.port === true ? 'ok' : i.port === false ? 'bad' : '') : null,
+          has.http ? tile('HTTP', http, http == null ? '' : httpOk ? 'ok' : 'warn') : null,
+          has.processes ? tile('Processes', procs.length ? procs.map(([, c]) => c).reduce((x, y) => x + y, 0) : null, procs.length ? (lowProc ? 'bad' : 'ok') : '') : null,
+          has.services ? tile('Services', `${svcs.filter(([, st]) => st === 'running').length}/${svcs.length}`, svcs.every(([, st]) => st === 'running') ? 'ok' : 'bad') : null) : null,
+        i.at ? el('div', { className: 'sadets' },
+          row('Path', i.path),
+          row('Installed', i.installed === null ? 'not found' : i.installed && `${i.installed.name} ${i.installed.version} · ${i.installed.source}`),
+          procs.length ? el('div', { className: 'sadet' }, el('span', { textContent: 'Processes' }), el('span', { className: 'saprocs' }, ...procs.map(([n, c]) => {
+            const ok = c >= ((type?.processes || []).find(p => p.name === n)?.min ?? 1);
+            return el('span', { className: 'saproc ' + (ok ? 'ok' : 'bad'), title: ok ? `${c} running` : `${c} running — fewer than needed` }, el('b', { textContent: n }), ` (${c})`);
+          }))) : null,
+          row('Services', Object.entries(i.services || {}).map(([n, st]) => `${st === 'running' ? '●' : '○'} ${n}: ${st}`).join(', '))) : el('p', { className: 'saempty', textContent: 'Not checked yet — press ⟳ to check it now.' }),
+        logs.length ? el('div', { className: 'salogs' }, ...logs.map(l => el('button', { className: 'salog ' + l.mode, title: l.path,
+          onclick: () => { pickPanel('logs'); selectLog(`app:${l.appId}:${l.logId}`); } }, el('i', { textContent: { tail: '●', record: '⏺' }[l.mode] || '≡' }), l.name))) : null,
+        el('footer', { title: i.at ? new Date(i.at).toLocaleString() : '' , textContent: !i.at ? '' : agoShort(i.at) === 'now' ? 'Checked just now' : `Checked ${agoShort(i.at)} ago` }));
+    }) : [el('p', { className: 'muted', textContent: 'No application is bound to this server. Bind it in Applications → Application - Servers.' })]));
+    const notes = noteRows(cur, names, 100, () => after()), unread = (cur.notifications || []).filter(n => !n.read).length;
+    const after = async () => { await refreshServers(); paintSrvPanel(); v.paintMute?.(); v.paintApps(); };
+    q('.sanotes').replaceChildren(el('div', { className: 'sahead' }, el('b', { textContent: 'Notifications' }), unread ? el('small', { className: 'sanew', textContent: `${unread} new` }) : null,
+      el('span', { className: 'grow' }), ...(notes.length ? noteActions(cur, after) : [])),
+    notes.length ? el('div', { className: 'nlist' }, ...notes) : el('p', { className: 'muted', textContent: 'No notifications.' }));
+  };
+  // ponytail: attach to the background tail of an app log; stopTail only detaches (see stopTail).
+  function attachAppLog(a) {
+    stopTail(); syncLessUi(); store.reset(); view.reset(); store.max = Number(q('.llines').value) || LOG_MAX_LINES; filterAll();
+    const id = crypto.randomUUID();
+    lg.tailId = id; lg.live = true; lg.loading = false;
+    tailHandlers.set(id, { data: feed, end: () => { if (lg.tailId === id) { lg.tailId = null; lg.live = false; updateLogStat(); } } });
+    updateLogStat();
+    api.logs.attach(a.tailId, id).catch(err => toast(cleanErr(err), true));
+  }
+  function selectLog(p) {
+    const a = lg.app.get(p);
+    lg.cur = p;
+    q('.lname').textContent = a ? a.name : srcName(p);
+    q('.lname').title = a ? `Application: ${a.appName}` : '';
+    q('.lpath').textContent = a ? a.path : isEventLogSrc(p) ? 'Windows Event Log' : p;
+    q('.lcopy').hidden = !a && isEventLogSrc(p);
+    q('.ldl').hidden = !a && isEventLogSrc(p); // an event log isn't a file
+    renderSources();
+    if (a?.tailId) return attachAppLog(a);
+    stopTail();
     reloadLog();
   }
 
   function stopTail() {
-    if (lg.tailId) { api.logs.stop(lg.tailId); tailHandlers.delete(lg.tailId); lg.tailId = null; }
+    if (lg.tailId) { api.logs.stop(lg.tailId); tailHandlers.delete(lg.tailId); lg.tailId = null; } // app logs: stop = detach only
     lg.loading = false;
   }
 
@@ -3374,7 +3549,7 @@ async function openServer(s) {
   function updateLessBar() {
     if (!lg.less) return;
     const n = store.length, b = view.bottom() + 1;
-    q('.llpos').textContent = `${lg.cur ? basename(lg.cur) : ''}  lines ${n ? view.top() + 1 : 0}-${b} of ${n.toLocaleString()} (${n ? Math.min(100, Math.round(b * 100 / n)) : 0}%)`
+    q('.llpos').textContent = `${lg.cur ? basename(curFile()) : ''}  lines ${n ? view.top() + 1 : 0}-${b} of ${n.toLocaleString()} (${n ? Math.min(100, Math.round(b * 100 / n)) : 0}%)`
       + (lg.loading ? '  · loading…' : b >= n ? '  (END)' : '');
   }
 
@@ -3436,8 +3611,7 @@ async function openServer(s) {
     e.preventDefault();
     keys[k]();
   };
-  q('.lcopy').onclick = () => lg.cur && navigator.clipboard.writeText(lg.cur)
-    .then(() => toast(`Copied ${lg.cur}`), err => toast(cleanErr(err), true));
+  q('.lcopy').onclick = () => lg.cur && copyText(curFile()); // app logs: their file, not the internal key
 
   // New text from the server (a load or the live tail): parse it into the store; the view follows the end (except in less mode).
   function feed(chunk) {
@@ -3466,12 +3640,12 @@ async function openServer(s) {
     filterAll(); // the reset cleared the filters: apply the controls again
     if (!lg.cur || !v.connId) return;
     const n = lg.less ? 'all' : mode;
-    const file = lg.cur;
+    const file = curFile();
     let id = null;
     try {
       if (lg.live) {
         id = await api.logs.tail(v.connId, file, n);
-        if (!lg.live || lg.cur !== file) return api.logs.stop(id); // user changed something meanwhile
+        if (!lg.live || curFile() !== file) return api.logs.stop(id); // user changed something meanwhile
         lg.tailId = id;
         tailHandlers.set(id, {
           data: feed,
@@ -3516,7 +3690,7 @@ async function openServer(s) {
   q('.lclear').onclick = () => { view.update(() => store.clear(), false); view.setMatcher(lg.m && !lg.m.error ? lg.m : null); showHits(); updateLogStat(); }; // screen only, tail keeps running
   // SFTP on Windows wants /C:/dir/file, people type C:\dir\file
   const sftpPath = p => (/^[A-Za-z]:[\\/]/.test(p) ? '/' + p.replace(/\\/g, '/') : p);
-  q('.ldl').onclick = () => lg.cur && !isEventLogSrc(lg.cur) && download({ name: srcName(lg.cur), path: sftpPath(lg.cur), type: 'file' });
+  q('.ldl').onclick = () => lg.cur && !isEventLogSrc(lg.cur) && download({ name: srcName(curFile()), path: sftpPath(curFile()), type: 'file' });
 
   // Ask AI about the log: sends the lines currently shown (filters applied), newest last.
   const AI_LINES = 3000; // the newest shown lines; the server side trims further to the model's limit
@@ -3527,7 +3701,7 @@ async function openServer(s) {
     if (!box.hidden) {
       const n = Math.min(store.length, AI_LINES);
       q('.laiNote').textContent = lg.cur
-        ? `Sends the ${store.length > AI_LINES ? 'newest ' : ''}${n} line${n === 1 ? '' : 's'} shown now (after filters) from ${lg.cur}. Narrow with the filters first for a focused answer.`
+        ? `Sends the ${store.length > AI_LINES ? 'newest ' : ''}${n} line${n === 1 ? '' : 's'} shown now (after filters) from ${curFile()}. Narrow with the filters first for a focused answer.`
         : 'Select a log source first.';
       q('.laiQ').focus();
     }
@@ -3541,7 +3715,7 @@ async function openServer(s) {
     const btn = q('.laiForm button.primary');
     btn.disabled = true; btn.textContent = 'Analyzing…';
     try {
-      const answer = await api.ai.analyze(v.connId, { kind: 'logs', question: q('.laiQ').value.trim(), text, source: lg.cur });
+      const answer = await api.ai.analyze(v.connId, { kind: 'logs', question: q('.laiQ').value.trim(), text, source: curFile() });
       showAiAnswer(q('.lai .aiOut'), answer);
     } catch (err) {
       showAiError(q('.laiNote'), err);
@@ -3856,7 +4030,7 @@ async function openServer(s) {
     ['processes', 'Processes', 'cpu', -1, { cat: 'RUNNING', icon: 'M3 12h4l3-8 4 16 3-8h4', cls: 'g-cpu',
       peek: d => {
         const top = d.rows.reduce((a, r) => ((r.cpu ?? -1) > (a?.cpu ?? -1) ? r : a), null);
-        const name = top ? String(top.cmd).split(/\s/)[0].split(/[\\/]/).pop() : '';
+        const name = top?.name || '';
         return [[d.rows.length, 'processes'], top && [`${top.cpu}%`, `top CPU: ${name}`]];
       } }],
     ['services', 'Services', 'name', 1, { cat: 'BACKGROUND', cls: 'g-svc', peek: sumPeek,
@@ -4157,6 +4331,7 @@ async function openServer(s) {
   if (!views.has(s.id)) return api.ssh.disconnect(v.connId); // tab closed while connecting
   setStatus('● CONNECTED', 'on');
   if (!s.local) runOnConnect();
+  if (!s.local && featureOn('apps') && api.apps) api.apps.connectLogs(v.connId, s.id).then(v.addAppLogs || (() => {})).catch(() => {}); // ponytail: auto-tailed app logs
   if (!s.local) for (const ms of [3000, 10000]) setTimeout(() => { if (views.has(s.id)) paintSys(); }, ms); // OS detection finishes in the background
   pickPanel(v.panel);
   if (!s.local && invStart() === 'connect') loadAllInv(); // Settings → Inventory → Start sampling: when connecting
@@ -4385,12 +4560,25 @@ paintAcct();
 // Add a feature: put it here and tag its element data-feature="<id>"; off = hidden. Default is `on`.
 const FEATURES = [
   { id: 'envs', label: 'Environments page', desc: 'Side menu → Environments: manage environments, groups and servers.', on: true },
+  { id: 'apps', label: 'Applications', desc: 'Define applications, bind to servers, health checks, app logs & alerts', on: false },
 ];
 const flagState = () => { try { return JSON.parse(localStorage.getItem('featureFlags')) || {}; } catch { return {}; } };
-const featureOn = id => flagState()[id] ?? FEATURES.find(f => f.id === id)?.on ?? false;
+// The EranTerm dev account sees the Feature Flags tab and gets every feature on by default (its own ticks still win).
+const DEV_ACCOUNT = 'eranterm@gmail.com';
+const isDevAcct = () => acctInfo.signedIn && (acctInfo.email || '').toLowerCase() === DEV_ACCOUNT;
+const featureOn = id => flagState()[id] ?? (isDevAcct() || (FEATURES.find(f => f.id === id)?.on ?? false));
+function devFlags() { // after every account change: signing out of the dev account hides the tab again (unless unlocked)
+  let revealed = false;
+  try { revealed = localStorage.getItem('flagsRevealed') === '1'; } catch { /* not unlocked */ }
+  $('#flagsTab').hidden = !isDevAcct() && !revealed;
+  applyFeatures();
+}
 function applyFeatures() {
   for (const e of document.querySelectorAll('[data-feature]')) e.hidden = !featureOn(e.dataset.feature);
   if (!featureOn('envs') && homeMode === 'envs') setMode('all');
+  if (!featureOn('apps') && homeMode === 'apps') setMode('all');
+  api.apps?.setEnabled(featureOn('apps'));
+  for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="sapps"]'); if (b) b.hidden = !featureOn('apps') || !!v.server.local; }
 }
 function renderFlags() {
   $('#flagsList').replaceChildren(...FEATURES.map(f => {
@@ -4438,3 +4626,29 @@ function renderFlags() {
   document.addEventListener('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
   document.addEventListener('mousedown', hide);
 }
+
+// ponytail: application alerts (feature 'apps'): toast + OS notification, then repaint the open server panel / info tab.
+api.apps?.onEvent?.(ev => {
+  if (!featureOn('apps')) return;
+  const body = `${ev.serverName}: ${ev.title || ''}${ev.body ? ' — ' + ev.body : ''}`;
+  toast('🔔 ' + body, true);
+  if (notifyOn()) notify('EranTerm: ' + ev.appName, body);
+  refreshServers().then(() => { paintSrvPanel(); views.get(ev.serverId)?.paintMute?.(); views.get(ev.serverId)?.paintApps?.(); });
+});
+// A check finished (background or Check now): repaint that server's Applications module.
+api.apps?.onStatus?.(({ serverId, appId, info }) => {
+  const s = servers.find(x => x.id === serverId);
+  if (s) (s.appInfo ||= {})[appId] = info;
+  views.get(serverId)?.paintApps?.();
+});
+// Applications saved: every open server page re-reads its app logs (main restarts / stops the tails that changed)
+// and the server lists pick up the pruned status.
+api.apps?.onChanged?.(async () => {
+  if (!featureOn('apps')) return;
+  for (const [id, v] of views) {
+    if (v.server?.local || !v.connId || !v.addAppLogs) continue;
+    try { v.addAppLogs(await api.apps.connectLogs(v.connId, id)); } catch { /* the next connect resyncs */ }
+  }
+  await refreshServers();
+  paintSrvPanel();
+});
