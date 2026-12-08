@@ -515,6 +515,7 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 @media (max-width: 1100px) { .gauges { grid-template-columns: 1fr 1fr; } }
 
 /* ---------- Ask AI (terminal + logs) ---------- */
+body.noTermAi .ttabs ~ section.ai, body:not(.noTermAi) .tAiShow { display: none; }
 .aibox { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
 .laiForm { display: flex; gap: 6px; }
 .laiForm .laiQ { flex: 1; min-width: 0; }

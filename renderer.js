@@ -2093,6 +2093,12 @@ function pushHist(serverId, cmd) {
   try { localStorage.setItem('hist:' + serverId, JSON.stringify(h)); } catch { /* ignore */ }
 }
 
+// Terminal Ask AI bar: hidden/shown for all servers at once, remembered (localStorage termAi).
+const setTermAi = on => { document.body.classList.toggle('noTermAi', !on); try { localStorage.setItem('termAi', on ? 'on' : 'off'); } catch { /* not remembered */ } };
+try { document.body.classList.toggle('noTermAi', localStorage.getItem('termAi') === 'off'); } catch { /* shown */ }
+document.addEventListener('click', e => { if (e.target.closest('.tAiHide')) setTermAi(false); else if (e.target.closest('.tAiShow')) setTermAi(true); });
+const pasteAsScript = term => navigator.clipboard.readText().then(t => t && term.paste('```\n' + t.replace(/\n+$/, '') + '\n```')); // paste() goes through onData: Broadcast gets it too
+
 // opts.input(data): where typed keys go (Broadcast sends them to many shells); default: this shell.
 function makeTerm(host, connId, cwd, serverId, opts = {}) {
   const term = new Terminal({
@@ -2188,6 +2194,10 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
     if (e.key === 'Escape') { hide(); return false; }
     return true;
   });
+  // With no scrollback (alternate screen) xterm turns the wheel into ↑/↓ keys. Only key-reading apps want that
+  // (vim/less/tmux/htop turn on app-cursor keys or mouse reporting); a busy program just echoes them as ^[[A^[[B.
+  term.attachCustomWheelEventHandler(() =>
+    term.modes.mouseTrackingMode !== 'none' || term.modes.applicationCursorKeysMode || term.buffer.active.length > term.rows);
   term.onWriteParsed(() => { if (sug.line) refresh(); }); // re-check after the shell echoes
   term.onScroll(hide);
 
@@ -2243,6 +2253,19 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
     paint();
     return at + 1;
   };
+  host.addEventListener('contextmenu', async e => {
+    e.preventDefault();
+    const sel = term.getSelection();
+    const pick = await api.menu([
+      { id: 'copy', label: 'Copy', enabled: !!sel },
+      { id: 'paste', label: 'Paste' },
+      { id: 'script', label: 'Paste as a script' },
+    ]);
+    if (pick === 'copy') navigator.clipboard.writeText(sel);
+    else if (pick === 'paste') navigator.clipboard.readText().then(x => x && term.paste(x));
+    else if (pick === 'script') pasteAsScript(term);
+    term.focus();
+  });
   t.refit = refit;
   t.dispose = () => {
     ro.disconnect();
