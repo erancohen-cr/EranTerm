@@ -99,16 +99,23 @@ function parseCapWin(out) {
 
 // ---------- Processes (all of them; Metrics keeps its top-15 with kill) ----------
 const PROC_COLS = [
-  { k: 'pid', label: 'PID', t: 'id' }, { k: 'user', label: 'User' }, { k: 'cpu', label: 'CPU %', t: 'pct' },
+  { k: 'pid', label: 'PID', t: 'id' }, { k: 'name', label: 'Name' }, { k: 'user', label: 'User' }, { k: 'cpu', label: 'CPU %', t: 'pct' },
   { k: 'mem', label: 'Mem %', t: 'pct' }, { k: 'rss', label: 'Memory', t: 'bytes' }, { k: 'age', label: 'Running for', t: 'dur' },
   { k: 'cmd', label: 'Command' },
 ];
 // "=" drops the header. procps cuts user names to 8 chars unless given a width; BSD ps (macOS) has no width syntax.
 const PROC_UNIX = `if [ "$(uname -s)" = Darwin ]; then u=user; else u=user:32; fi
 ps -eo pid=,$u=,pcpu=,pmem=,rss=,etime=,args= | grep -v ' ps -eo pid=,'`;
+// Name from the command line: "[kworker/0:1]" kernel threads, macOS bundles ("…/Google Chrome.app/Contents/MacOS/Google Chrome --x"), else first word's basename.
+// ponytail: heuristic, a path with spaces outside an .app bundle shows its first word
+function procName(cmd) {
+  if (/^\[.*\]$/.test(cmd)) return cmd.slice(1, -1);
+  const app = cmd.match(/\.app\/Contents\/MacOS\/(.+?)(?= -|$)/);
+  return app ? app[1].split('/').pop() : (cmd.split(/\s/)[0] || '').split(/[\\/]/).pop().replace(/:$/, '');
+}
 function parseProcUnix(out) {
   const rows = lines(out).map(l => l.trim().match(/^(\d+)\s+(\S+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\S+)\s+(.*)$/)).filter(Boolean)
-    .map(([, pid, user, cpu, mem, rss, et, cmd]) => ({ pid: +pid, user, cpu: +cpu, mem: +mem, rss: +rss * 1024, age: etimeSec(et), cmd }));
+    .map(([, pid, user, cpu, mem, rss, et, cmd]) => ({ pid: +pid, user, cpu: +cpu, mem: +mem, rss: +rss * 1024, age: etimeSec(et), cmd, name: procName(cmd) }));
   return { summary: [{ label: 'Processes', v: rows.length, t: 'num', all: true }], cols: PROC_COLS, rows };
 }
 
@@ -121,11 +128,11 @@ $now = Get-Date
 @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object {
   $p = [int]$_.ProcessId
   [pscustomobject]@{ pid = $p; user = $own[$p]; cpu = [math]::Round($perf[$p] / $cores, 1); mem = [math]::Round($_.WorkingSetSize / $memT * 100, 1)
-    rss = [int64]$_.WorkingSetSize; age = $(if ($_.CreationDate) { [int64]($now - $_.CreationDate).TotalSeconds }); cmd = $(if ($_.CommandLine) { $_.CommandLine } else { $_.Name }) }
+    rss = [int64]$_.WorkingSetSize; age = $(if ($_.CreationDate) { [int64]($now - $_.CreationDate).TotalSeconds }); name = $_.Name; cmd = $(if ($_.CommandLine) { $_.CommandLine } else { $_.Name }) }
 }) | ConvertTo-Json -Compress`;
 function parseProcWin(out) {
   // pid 0 = System Idle Process: its "CPU" is idle time
-  const rows = arr(psJson(out)).filter(p => p.pid !== 0).map(p => ({ pid: +p.pid, user: p.user || '', cpu: num(p.cpu), mem: num(p.mem), rss: num(p.rss), age: num(p.age), cmd: p.cmd || '' }));
+  const rows = arr(psJson(out)).filter(p => p.pid !== 0).map(p => ({ pid: +p.pid, user: p.user || '', cpu: num(p.cpu), mem: num(p.mem), rss: num(p.rss), age: num(p.age), cmd: p.cmd || '', name: p.name || procName(p.cmd || '') }));
   return { summary: [{ label: 'Processes', v: rows.length, t: 'num', all: true }], cols: PROC_COLS, rows };
 }
 

@@ -48,11 +48,14 @@ test('capacity: Windows JSON (one disk = bare object)', () => {
 
 test('processes: ps and Windows JSON', () => {
   const u = parseInv('processes', false, '    1 root       0.0  0.1  11264 3-01:02:03 /sbin/init splash\n 4242 www-data  12.5  2.0 204800    05:00 nginx: worker process\n');
-  assert.deepStrictEqual(u.rows[1], { pid: 4242, user: 'www-data', cpu: 12.5, mem: 2, rss: 204800 * 1024, age: 300, cmd: 'nginx: worker process' });
+  assert.deepStrictEqual(u.rows[1], { pid: 4242, user: 'www-data', cpu: 12.5, mem: 2, rss: 204800 * 1024, age: 300, cmd: 'nginx: worker process', name: 'nginx' });
+  assert.strictEqual(u.rows[0].name, 'init');
+  const m = parseInv('processes', false, '  9 me 1.0 1.0 100 01:00 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=gpu\n 2 root 0 0 0 01:00 [kworker/0:1]\n');
+  assert.deepStrictEqual(m.rows.map(r => r.name), ['Google Chrome', 'kworker/0:1']);
   assert.strictEqual(u.summary[0].v, 2);
   const w = parseInv('processes', true, '\uFEFF[{"pid":0,"cpu":99,"cmd":"System Idle Process"},{"pid":4,"user":null,"cpu":0.5,"mem":0,"rss":4096,"age":3600,"cmd":"System"}]');
   assert.strictEqual(w.rows.length, 1); // idle process dropped
-  assert.deepStrictEqual(w.rows[0], { pid: 4, user: '', cpu: 0.5, mem: 0, rss: 4096, age: 3600, cmd: 'System' });
+  assert.deepStrictEqual(w.rows[0], { pid: 4, user: '', cpu: 0.5, mem: 0, rss: 4096, age: 3600, cmd: 'System', name: 'System' });
   assert.match(invCmd('processes', true), /^powershell .* -EncodedCommand [A-Za-z0-9+/=]+$/);
   assert.throws(() => invCmd('nope', false), /Unknown inventory section/);
 });
