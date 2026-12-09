@@ -2204,6 +2204,7 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   function track(d) {
     if (d === '\r') {
       const cmd = sug.line.trim();
+      if (!scr.on) scr.armed = sug.lost ? screenCmd(cursorLine(), true) : screenCmd(cmd); // a screen that never starts is disarmed by the next Enter
       if (cmd && !sug.lost) {
         if (sug.echoed) pushHist(serverId, cmd);
         else { // Enter beat the echo (paste + Enter, slow link): look at that screen row once it's drawn
@@ -2234,6 +2235,21 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   // With no scrollback (alternate screen) xterm turns the wheel into ↑/↓ keys. Under tmux/screen those reach the pane's
   // busy program, which echoes ^[[A^[[B (tmux/screen always set app-cursor mode, so that can't tell them from vim).
   // So the wheel only scrolls our own scrollback or goes to apps that asked for mouse reporting (tmux "mouse on", vim mouse=a).
+  // GNU screen keeps its scrollback to itself on the alternate screen, so neither the wheel nor the scrollbar can reach it.
+  // Started from this terminal, we ignore its switch to the alternate screen (what "termcapinfo xterm* ti@:te@" in
+  // ~/.screenrc does): screen then draws on the normal screen, and lines it scrolls off land in our scrollback.
+  const scr = { armed: false, on: false }; // armed: Enter ran a screen command; on: screen is drawing (until it exits/detaches)
+  const altOnly = ps => ps.length > 0 && ps.every(p => p === 47 || p === 1047 || p === 1049);
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, ps => {
+    if (!scr.armed || !altOnly(ps)) return false;
+    scr.armed = false; scr.on = true;
+    return true; // swallowed: stay on the normal screen
+  });
+  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, ps => {
+    if (!scr.on || !altOnly(ps)) return false;
+    scr.on = false;
+    return true;
+  });
   term.attachCustomWheelEventHandler(() => term.modes.mouseTrackingMode !== 'none' || term.buffer.active.type === 'normal');
   term.onWriteParsed(() => { if (sug.line) refresh(); }); // re-check after the shell echoes
   term.onScroll(hide);

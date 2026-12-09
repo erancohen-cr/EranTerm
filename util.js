@@ -226,8 +226,16 @@ function scriptKeys(body, { root = false, confirm = false } = {}) {
   return `${root ? 'sudo ' : ''}${interp} -s <<'ERATERM_SCRIPT'\r${body.replace(/\n/g, '\r')}\rERATERM_SCRIPT${end}`;
 }
 
+// GNU screen: does this command start (or reattach to) a screen session? cmd is what was typed, or the screen row
+// at Enter (prompt included: the command is what follows the first "$ ", "# ", "% " or "> ").
+function screenCmd(text, withPrompt = false) {
+  let cmd = String(text);
+  if (withPrompt) { const m = cmd.match(/^[^$#%>]*[$#%>]\s+(.*)$/); if (!m) return false; cmd = m[1]; }
+  return /^(?:sudo\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*)?(?:\S*\/)?screen(?:\s|$)/.test(cmd.trim());
+}
+
 if (typeof module !== 'undefined') module.exports = {
-  parseVars, varsText, fillVars, scriptKeys, fmtSize,
+  screenCmd, parseVars, varsText, fillVars, scriptKeys, fmtSize,
   shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

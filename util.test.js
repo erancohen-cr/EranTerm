@@ -2,7 +2,17 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const { shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
-  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision } = require('./util');
+  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd } = require('./util');
+
+test('screen commands: typed, recalled from the prompt line, and look-alikes', () => {
+  for (const c of ['screen', 'screen -S eitan-screen', ' screen -dr x', 'sudo screen -r', 'sudo -u bob screen', '/usr/bin/screen -x'])
+    assert.ok(screenCmd(c), c);
+  for (const c of ['man screen', 'screenfetch', 'echo screen', 'tmux', '']) assert.ok(!screenCmd(c), c);
+  assert.ok(screenCmd('[eitan@web1 ~]$ screen -S eitan-screen', true));
+  assert.ok(screenCmd('root@db:/var/log# sudo screen -r', true));
+  assert.ok(!screenCmd('[eitan@web1 ~]$ man screen', true));
+  assert.ok(!screenCmd('screen -r', true)); // no prompt on the row: not a command line we can read
+});
 
 test('host keys: first use, same key, moved entry, changed key, legacy record', () => {
   assert.deepStrictEqual(hostKeyDecision(undefined, 'h:22', 'A'), { store: { addr: 'h:22', fp: 'A' }, replaced: false, moved: false, first: true });
