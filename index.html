@@ -191,6 +191,7 @@
           <button class="navitem" data-panel="logs" title="Logs"><i>≡</i><span class="lbl">Logs</span></button>
           <button class="navitem" data-panel="stats" title="Metrics"><i>◔</i><span class="lbl">Metrics</span></button>
           <button class="navitem" data-panel="inv" title="Inventory"><i>▦</i><span class="lbl">Inventory</span></button>
+          <button class="navitem" data-panel="docker" title="Docker: containers on this server"><i>🐳</i><span class="lbl">Docker</span></button>
           <button class="navitem" data-panel="sapps" title="Applications: status, checks and notifications" hidden><i>🧩</i><span class="lbl">Applications</span></button>
           <button class="navitem histnav" title="History: actions and log lines for this server (docked at the bottom)"><i>🕘</i><span class="lbl">History</span></button>
         </aside>
@@ -374,6 +375,32 @@
 
         <!-- Logs -->
         <!-- Applications on this server (feature 'apps'): status cards + notifications -->
+        <!-- Docker (listed when the tab opens; ⟳ lists again) -->
+        <div class="panel docker" hidden>
+          <div class="stwrap">
+            <div class="sthead">
+              <h2>Docker</h2>
+              <span class="dkTime muted mono"></span>
+              <span class="grow"></span>
+              <input class="dkFilter" type="search" placeholder="Filter containers…" spellcheck="false">
+              <label class="row dkAllLbl" title="Also list stopped and created containers"><input class="dkAll" type="checkbox"> Show stopped</label>
+              <select class="dkAuto" title="Refresh automatically while this tab is open">
+                <option value="0">Auto-refresh off</option><option value="5000">Every 5 s</option>
+                <option value="10000">Every 10 s</option><option value="30000">Every 30 s</option>
+              </select>
+              <button class="dkReload" title="List the containers again">⟳ Refresh</button>
+            </div>
+            <div class="dksum muted"></div>
+            <div class="dkmsg muted"></div>
+            <table class="grid sttable dktable">
+              <thead><tr>
+                <th>Container</th><th>Status</th><th>Ports</th><th>CPU %</th><th>Memory</th><th></th>
+              </tr></thead>
+              <tbody class="dkRows"></tbody>
+            </table>
+          </div>
+        </div>
+
         <div class="panel sapps" hidden>
           <div class="sahead"><b>Applications</b><small class="sacount muted"></small><span class="grow"></span><button class="sacheck sm" title="Check every application on this server now">⟳ Check all</button></div>
           <div class="sacards"></div>
@@ -862,6 +889,7 @@
   <script src="node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="util.js"></script>
+  <script src="docker.js"></script>
   <script src="logview.js"></script>
   <script src="renderer.js"></script>
   <script src="deployments.js"></script>

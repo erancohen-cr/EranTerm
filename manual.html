@@ -63,6 +63,7 @@
     <a href="#broadcast">Broadcast (many terminals)</a>
     <a href="#logs">Logs</a>
     <a href="#metrics">Metrics &amp; alerts</a>
+    <a href="#docker">Docker</a>
     <a href="#deploy">Deployments</a>
     <a href="#ai">AI assistant</a>
     <a href="#settings">Settings &amp; updates</a>
@@ -212,6 +213,15 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li>Shows CPU, memory, and disk usage, plus top processes sorted by CPU or memory.</li>
     <li>Set an alert limit on any gauge, and EranTerm notifies you when the server goes over it.</li>
     <li>Maintenance actions: <b>Clear cache / buffers</b>, <b>Clean disk</b> (temp files and old logs), and ending a process. These need root, so the user needs passwordless sudo or a saved password.</li>
+  </ul>
+
+  <h2 id="docker">Docker</h2>
+  <ul>
+    <li><b>🐳 Docker</b> in a server's side menu lists its containers each time you open it: name and image, status (with <i>healthy</i> / <i>unhealthy</i> when the container has a health check), published ports, CPU and memory. CPU and memory appear a moment after the list.</li>
+    <li>Running containers are listed first. Tick <b>Show stopped</b> to also see stopped ones, type in <b>Filter containers…</b> to narrow the list, and pick an <b>Auto-refresh</b> rate to keep it current while the tab is open. Hover a row for its ID, command and creation time.</li>
+    <li><b>≡ Logs</b> follows the container's log (last 200 lines, then new ones) and <b>›_ Shell</b> opens <code>bash</code> (or <code>sh</code>) inside it, each in a new terminal session named after the container. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop following, or <code>exit</code> to leave the shell.</li>
+    <li><b>⟳ Restart</b> asks first, then runs <code>docker restart</code> and lists the containers again. On a stopped container it starts it.</li>
+    <li>If the login user may not use Docker (not in the <code>docker</code> group), EranTerm uses <code>sudo</code>: passwordless sudo or the user's saved password. Logs and Shell then type <code>sudo</code> too.</li>
   </ul>
 
   <h2 id="deploy">Deployments</h2>

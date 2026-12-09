@@ -3027,6 +3027,7 @@ async function openServer(s) {
     if (name === 'stats') loadStats(); // measure every time the tab is opened
     if (name === 'inv') v.invOpen?.(); // loads the current section the first time
     if (name === 'sapps') v.paintApps?.();
+    if (name === 'docker') loadDocker(); // list every time the tab is opened
   }
   root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => (b.onclick = () => pickPanel(b.dataset.panel)));
   root.querySelectorAll('.lsplit').forEach(b => (b.onclick = () => { v.lsplit = v.lsplit === b.dataset.split ? null : b.dataset.split; pickPanel('logs'); }));
@@ -4249,6 +4250,96 @@ async function openServer(s) {
   };
 
   // ---- lifecycle ----
+  // ---- Docker tab (feature 'docker'): containers, running first; CPU / memory from docker stats; Logs / Shell open a terminal ----
+  q('.navitem[data-panel="docker"]').hidden = !featureOn('docker') || !!s.local;
+  const dk = { list: [], stats: {}, sudo: false, busy: false, statsBusy: false, err: '', timer: null, restarting: new Set() };
+  async function loadDocker() {
+    if (!v.connId || dk.busy) return;
+    dk.busy = true;
+    q('.dkReload').disabled = true;
+    q('.dkTime').textContent = 'listing…';
+    try {
+      const r = await api.docker.list(v.connId);
+      Object.assign(dk, { list: r.containers, sudo: r.sudo, err: '', statsBusy: r.containers.some(c => c.state === 'running') });
+      paintDocker();
+      q('.dkTime').textContent = 'listed ' + new Date().toLocaleTimeString();
+      if (dk.statsBusy) { // docker stats takes ~2 s: the list shows first, the numbers follow
+        dk.stats = await api.docker.stats(v.connId, dk.sudo).catch(() => dk.stats);
+        dk.statsBusy = false;
+        paintDocker();
+      }
+    } catch (err) {
+      Object.assign(dk, { list: [], stats: {}, err: cleanErr(err), statsBusy: false });
+      q('.dkTime').textContent = '';
+      paintDocker();
+    } finally {
+      dk.busy = false;
+      q('.dkReload').disabled = false;
+    }
+  }
+  function paintDocker() {
+    const f = q('.dkFilter').value.trim().toLowerCase(), all = q('.dkAll').checked;
+    const running = dk.list.filter(c => c.state === 'running').length;
+    const rows = dk.list.filter(c => (all || c.state === 'running') && (!f || [c.name, c.image, c.status, c.ports].some(x => x.toLowerCase().includes(f))));
+    q('.dksum').textContent = dk.err || !dk.list.length ? '' : `${running} running · ${dk.list.length - running} stopped${dk.sudo ? ' · listed with sudo' : ''}`;
+    q('.dkmsg').textContent = dk.err || (!dk.list.length ? (dk.busy ? '' : 'No containers on this server.')
+      : !rows.length ? (f ? 'No container matches the filter.' : 'No running containers. Tick Show stopped to see the others.') : '');
+    q('.dkmsg').classList.toggle('dkerr', !!dk.err);
+    q('.dktable').hidden = !rows.length;
+    const num = (v, txt) => [el('span', { className: 'mono pv' + (v >= 80 ? ' hotv' : ''), textContent: txt }), bar(v)];
+    q('.dkRows').replaceChildren(...rows.map(c => {
+      const st = dk.stats[c.name], run = c.state === 'running';
+      const none = el('span', { className: 'muted', textContent: run && dk.statsBusy ? '…' : '—' });
+      return el('tr', { className: run ? '' : 'dkoff', title: [`ID ${c.id}`, `Image ${c.image}`, c.command && `Command ${c.command}`, c.created && `Created ${c.created}`, c.portsFull && `Ports ${c.portsFull}`].filter(Boolean).join('\n') },
+        el('td', { className: 'pname' }, el('span', { className: 'dkdot ' + c.state, title: c.state }), el('b', { textContent: c.name }), el('span', { className: 'muted puser', textContent: c.image })),
+        el('td', {}, c.status.replace(/\s*\((?:healthy|unhealthy|health: starting)\)/, ''), c.health ? el('span', { className: 'badge dkh ' + c.health, textContent: c.health }) : null),
+        el('td', { className: 'mono dkports', textContent: c.ports || '—' }),
+        el('td', { className: 'pcell' }, ...(run && st?.cpu != null ? num(st.cpu, st.cpu.toFixed(1) + '%') : [none])),
+        el('td', { className: 'pcell mem', title: st?.usage || '' }, ...(run && st?.mem != null ? num(st.mem, `${st.usage.split(' / ')[0]} · ${st.mem.toFixed(1)}%`) : [none.cloneNode(true)])),
+        el('td', { className: 'r dkact' },
+          iconBtn('≡ Logs', `Follow ${c.name}'s logs in a new terminal session`, () => dockTerm('logs', c), 'sm'),
+          run ? iconBtn('›_ Shell', `Open a shell inside ${c.name} in a new terminal session`, () => dockTerm('shell', c), 'sm') : null,
+          Object.assign(iconBtn(dk.restarting.has(c.name) ? 'Restarting…' : '⟳ Restart', run ? `Restart ${c.name}` : `Start ${c.name} (docker restart)`, () => dockRestart(c), 'sm'), { disabled: dk.restarting.has(c.name) })));
+    }));
+  }
+  async function dockRestart(c) {
+    const run = c.state === 'running';
+    const okd = await ask({
+      title: `Are you sure you want to ${run ? 'restart' : 'start'} ${c.name}?`, ok: run ? 'Yes, restart' : 'Yes, start', danger: run,
+      body: [el('p', { className: 'hint', textContent: run
+        ? `Stops ${c.name} (${c.image}) and starts it again. Whatever it serves is down for a few seconds.`
+        : `${c.name} is ${c.state}: restarting starts it.` })],
+    });
+    if (!okd) return;
+    dk.restarting.add(c.name);
+    paintDocker();
+    try {
+      await api.docker.action(v.connId, 'restart', c.name, dk.sudo);
+      toast(`Restarted ${c.name}`);
+    } catch (err) { toast(`Restart ${c.name}: ${cleanErr(err)}`, true); }
+    finally { dk.restarting.delete(c.name); }
+    loadDocker();
+  }
+  async function dockTerm(kind, c) {
+    let cmd;
+    try { cmd = termCmd(kind, c.name, dk.sudo); } catch (e) { return toast(cleanErr(e), true); }
+    const sess = newSession(); // before pickPanel, so it doesn't open an empty session of its own
+    if (!sess) return;
+    sess.title = `🐳 ${c.name}${kind === 'logs' ? ' · logs' : ''}`;
+    sess.tabEl.querySelector('.ttitle').textContent = sess.title;
+    pickPanel('term');
+    await sess.t.run(cmd + '\r');
+    sess.t.term.focus();
+  }
+  q('.dkReload').onclick = loadDocker;
+  q('.dkFilter').oninput = paintDocker;
+  q('.dkAll').onchange = paintDocker;
+  q('.dkAuto').onchange = () => {
+    clearInterval(dk.timer);
+    const ms = Number(q('.dkAuto').value);
+    dk.timer = ms ? setInterval(() => { if (v.panel === 'docker' && !root.hidden) loadDocker(); }, ms) : null;
+  };
+
   v.onShow = () => { requestAnimationFrame(syncHist); if (v.panel === 'term') active?.t.term.focus(); };
   v.disconnected = msg => {
     v.connId = null;
@@ -4263,6 +4354,7 @@ async function openServer(s) {
     alertState.delete(s.id);
     clearInterval(statsTimer);
     clearInterval(invTimer);
+    clearInterval(dk.timer);
     stopTail();
     sideTerm?.dispose();
     for (const x of [...sessions]) closeSession(x);
@@ -4600,6 +4692,7 @@ paintAcct();
 // Add a feature: put it here and tag its element data-feature="<id>"; off = hidden. Default is `on`.
 const FEATURES = [
   { id: 'envs', label: 'Environments page', desc: 'Side menu → Environments: manage environments, groups and servers.', on: true },
+  { id: 'docker', label: 'Docker', desc: 'Server page → Docker: the server\'s containers, their CPU / memory, logs and a shell.', on: true },
   { id: 'apps', label: 'Applications', desc: 'Define applications, bind to servers, health checks, app logs & alerts', on: false },
 ];
 const flagState = () => { try { return JSON.parse(localStorage.getItem('featureFlags')) || {}; } catch { return {}; } };
@@ -4619,6 +4712,7 @@ function applyFeatures() {
   if (!featureOn('apps') && homeMode === 'apps') setMode('all');
   api.apps?.setEnabled(featureOn('apps'));
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="sapps"]'); if (b) b.hidden = !featureOn('apps') || !!v.server.local; }
+  for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="docker"]'); if (b) b.hidden = !featureOn('docker') || !!v.server.local; }
 }
 function renderFlags() {
   $('#flagsList').replaceChildren(...FEATURES.map(f => {

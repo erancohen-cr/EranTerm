@@ -13,6 +13,7 @@ const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd } = require('./maint');
 const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
+const docker = require('./docker');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -1109,6 +1110,24 @@ ipcMain.handle('ssh:kill', async (_e, connId, pid, force) => {
     await sudoExec(connId, cmd);
   }
 });
+// Docker tab: containers and their CPU / memory. A user outside the "docker" group can't reach the socket: retry with
+// sudo (sudoExec: passwordless or the saved password). sudo: true tells the renderer to type sudo in Logs / Shell too.
+async function dockerRun(connId, cmd, sudo) {
+  const win = await isWin(connId), full = docker.dockerCmd(cmd, win);
+  const fail = e => { const d = docker.dockerErr(e.message); throw Object.assign(new Error(d.text), d); };
+  if (sudo && !win) return { out: await sudoExec(connId, full).catch(fail), sudo: true };
+  try { return { out: await exec(getConn(connId).conn, full, true), sudo: false }; }
+  catch (e) {
+    if (win || !docker.dockerErr(e.message).needsRoot) fail(e);
+    return { out: await sudoExec(connId, full).catch(fail), sudo: true };
+  }
+}
+ipcMain.handle('docker:list', async (_e, connId) => {
+  const r = await dockerRun(connId, docker.PS_CMD);
+  return { containers: docker.parsePs(r.out), sudo: r.sudo };
+});
+ipcMain.handle('docker:action', async (_e, connId, action, name, sudo) => { await dockerRun(connId, docker.actionCmd(action, String(name)), !!sudo); });
+ipcMain.handle('docker:stats', async (_e, connId, sudo) => docker.parseStats((await dockerRun(connId, docker.STATS_CMD, !!sudo)).out));
 ipcMain.handle('maint:dropCaches', (_e, connId) => sudoExec(connId, DROP_CACHES_CMD));
 // Scan with root if possible (sizes under /var/log need it); fall back to what the user can see.
 ipcMain.handle('maint:scanDisk', async (_e, connId) =>
