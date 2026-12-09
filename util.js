@@ -226,6 +226,25 @@ function scriptKeys(body, { root = false, confirm = false } = {}) {
   return `${root ? 'sudo ' : ''}${interp} -s <<'ERATERM_SCRIPT'\r${body.replace(/\n/g, '\r')}\rERATERM_SCRIPT${end}`;
 }
 
+// Option+←/→ on a command line: how many columns to move to reach the previous word start / the next word end
+// (as in macOS text fields: punctuation like "/" or "-" separates words). cells: one string per column of the
+// logical line ('' for the second half of a wide character), pos: the cursor column.
+function wordSteps(cells, pos, dir) {
+  const isWord = c => /[\p{L}\p{N}_]/u.test(c);
+  let end = cells.length; while (end > 0 && !(cells[end - 1] || '').trim()) end--; // past the text: empty cells
+  const at = i => cells[i] || '';
+  let x = Math.min(pos, Math.max(end, pos)), n = 0;
+  const step = () => { x += dir; if (at(dir < 0 ? x : x - 1) !== '') n++; }; // a wide character's empty half costs no keypress
+  if (dir < 0) {
+    while (x > 0 && !isWord(at(x - 1))) step();
+    while (x > 0 && (isWord(at(x - 1)) || at(x - 1) === '')) step();
+  } else {
+    while (x < end && !isWord(at(x))) step();
+    while (x < end && (isWord(at(x)) || at(x) === '')) step();
+  }
+  return n;
+}
+
 // GNU screen: does this command start (or reattach to) a screen session? cmd is what was typed, or the screen row
 // at Enter (prompt included: the command is what follows the first "$ ", "# ", "% " or "> ").
 function screenCmd(text, withPrompt = false) {
@@ -235,7 +254,7 @@ function screenCmd(text, withPrompt = false) {
 }
 
 if (typeof module !== 'undefined') module.exports = {
-  screenCmd, parseVars, varsText, fillVars, scriptKeys, fmtSize,
+  screenCmd, wordSteps, parseVars, varsText, fillVars, scriptKeys, fmtSize,
   shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

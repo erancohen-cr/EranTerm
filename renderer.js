@@ -2221,7 +2221,31 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
     else { sug.lost = true; return hide(); }                                  // arrows, Tab, other control keys
     setTimeout(refresh); // in case the echo was already drawn before we updated the line
   }
+  // Option (Alt) word editing, as in macOS text fields. xterm.js 6 sends Option+←/→ as ESC[1;3D/C, which shells don't bind
+  // (and ESC b/f fails in vi mode, e.g. zsh with EDITOR=vim), and Option+Backspace as ESC DEL, which plain sh ignores.
+  // So Option+Backspace sends Ctrl-W (every shell and the tty itself), and Option+←/→ count the columns to the word
+  // boundary on the screen and send that many plain ←/→, which work wherever arrows do.
+  function wordKeys(key) {
+    if (key === 'Backspace') return '\x17';
+    const b = term.buffer.active, dir = key === 'ArrowLeft' ? -1 : 1;
+    let top = b.baseY + b.cursorY, bottom = top;
+    while (top > 0 && b.getLine(top)?.isWrapped) top--;               // a long command wraps over several rows
+    while (b.getLine(bottom + 1)?.isWrapped) bottom++;
+    const cells = [];
+    for (let y = top; y <= bottom; y++) {
+      const line = b.getLine(y);
+      for (let x = 0; x < term.cols; x++) { const c = line?.getCell(x); cells.push(!c ? ' ' : c.getWidth() === 0 ? '' : c.getChars() || ' '); }
+    }
+    const n = wordSteps(cells, (b.baseY + b.cursorY - top) * term.cols + b.cursorX, dir);
+    const arrow = '\x1b' + (term.modes.applicationCursorKeysMode ? 'O' : '[') + (dir < 0 ? 'D' : 'C');
+    return arrow.repeat(n);
+  }
   term.attachCustomKeyEventHandler(e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ['Backspace', 'ArrowLeft', 'ArrowRight'].includes(e.key)
+        && (e.key === 'Backspace' || term.buffer.active.type === 'normal')) { // full-screen apps (vim, less) keep xterm's own keys
+      if (e.type === 'keydown') { e.preventDefault(); const d = wordKeys(e.key); if (d) term.input(d); } // via onData: tracking and Broadcast see it
+      return false;
+    }
     if (sug.box.hidden || e.type !== 'keydown') return true;
     if (e.key === 'Tab') { e.preventDefault(); accept(); return false; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
