@@ -118,6 +118,11 @@ contextBridge.exposeInMainWorld('api', {
     onConnClosed: on('ssh:connClosed'),
     onHostKeyReplaced: on('ssh:hostKeyReplaced'),
   },
+  docker: {
+    list: connId => ipcRenderer.invoke('docker:list', connId),
+    stats: (connId, sudo) => ipcRenderer.invoke('docker:stats', connId, sudo),
+    action: (connId, action, name, sudo) => ipcRenderer.invoke('docker:action', connId, action, name, sudo),
+  },
   maint: {
     dropCaches: connId => ipcRenderer.invoke('maint:dropCaches', connId),
     scanDisk: connId => ipcRenderer.invoke('maint:scanDisk', connId),

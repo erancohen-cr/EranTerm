@@ -416,6 +416,23 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 
 /* ---------- inventory tab ---------- */
 .panel.inv { overflow: auto; }
+.panel.docker { overflow: auto; }
+.dkFilter { width: 200px; }
+.dkAllLbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; }
+.dksum:empty, .dkmsg:empty { display: none; }
+.dkmsg.dkerr { color: var(--error); }
+.dkdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--dimmer); vertical-align: middle; }
+.dkdot.running { background: var(--accent); }
+.dkdot.paused, .dkdot.restarting { background: var(--warn); }
+.dkdot.dead { background: var(--error); }
+.dktable tr.dkoff td { color: var(--muted); }
+.dkports { font-size: 11px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dkh { margin-left: 8px; }
+.dkh.healthy { color: var(--accent); border-color: var(--accent); }
+.dkh.unhealthy { color: var(--error); border-color: var(--error); }
+.dkh.starting { color: var(--warn); border-color: var(--warn); }
+.dkact { white-space: nowrap; }
+.dkact button + button { margin-left: 6px; }
 .invFilter { width: 220px; }
 .invtabs { margin-bottom: 0; }
 .invtabs[hidden], .invcards[hidden], .invbody[hidden] { display: none; }
