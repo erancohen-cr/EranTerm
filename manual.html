@@ -226,7 +226,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li>Running containers are listed first. Tick <b>Show stopped</b> to also see stopped ones, type in <b>Filter containers…</b> to narrow the list, and pick an <b>Auto-refresh</b> rate to keep it current while the tab is open. Hover a row for its ID, command and creation time.</li>
     <li><b>≡ Logs</b> follows the container's log (last 200 lines, then new ones) and <b>›_ Shell</b> opens <code>bash</code> (or <code>sh</code>) inside it, each in a new terminal session named after the container. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop following, or <code>exit</code> to leave the shell.</li>
     <li><b>⟳ Restart</b> asks first, then runs <code>docker restart</code> and lists the containers again. On a stopped container it starts it.</li>
-    <li>If the login user may not use Docker (not in the <code>docker</code> group), EranTerm uses <code>sudo</code>: passwordless sudo or the user's saved password. Logs and Shell then type <code>sudo</code> too.</li>
+    <li>If listing fails for the login user (not in the <code>docker</code> group, or <code>docker</code> only on root's path), EranTerm tries again with <code>sudo</code>: passwordless sudo or the user's saved password, also on servers where sudo requires a terminal (<code>requiretty</code>). The summary then says <i>listed with sudo</i>, and Logs and Shell type <code>sudo</code> too. If sudo needs a password and none is saved, the tab says so: save the password in the server's (or its saved user's) settings.</li>
   </ul>
 
   <h2 id="deploy">Deployments</h2>

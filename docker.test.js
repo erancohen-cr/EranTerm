@@ -62,3 +62,17 @@ test('commands: PATH added on Unix only', () => {
   assert.ok(dockerCmd(PS_CMD, false).startsWith('PATH='));
   assert.strictEqual(dockerCmd(PS_CMD, true), PS_CMD);
 });
+
+test('sudo retry: which error is shown when sudo fails too', () => {
+  const { sudoFailure } = require('./docker');
+  const denied = 'permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock';
+  const noRoot = "This needs root. Allow passwordless sudo for this user, or save the user's password on the server so EranTerm can enter it.";
+  assert.strictEqual(sudoFailure(denied, noRoot), noRoot); // permissions: say how to get root
+  assert.strictEqual(sudoFailure('sh: 1: docker: not found', noRoot), 'sh: 1: docker: not found'); // not installed: say so
+  assert.strictEqual(sudoFailure('sh: 1: docker: not found', 'u is not in the sudoers file.  This incident will be reported.'), 'sh: 1: docker: not found');
+  assert.strictEqual(sudoFailure('sh: 1: docker: not found', 'sh: 1: docker: not found'), 'sh: 1: docker: not found');
+  assert.strictEqual(sudoFailure('weird', 'Error response from daemon: x'), 'Error response from daemon: x'); // sudo ran docker: its answer
+  assert.ok(dockerErr('sh: 1: /usr/bin/docker: Permission denied').needsRoot); // a docker binary only root may run
+  assert.ok(dockerErr('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?').daemonDown);
+  assert.match(dockerCmd(PS_CMD, false), /\/snap\/bin/);
+});

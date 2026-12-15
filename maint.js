@@ -54,4 +54,29 @@ function cleanCmd(ids) {
   return picked.map(i => i.run).join('\n');
 }
 
-module.exports = { killCmd, DROP_CACHES_CMD, CLEAN_ITEMS, SCAN_CMD, parseScan, cleanCmd };
+// sudo on a server with "Defaults requiretty" (older RHEL / CentOS) refuses to run without a terminal, so this runs
+// cmd (a sudo -p MARK … command) on a pseudo-terminal: the password is typed when the MARK prompt shows (sudo turns
+// echo off), and the output is what follows the prompt. A second prompt means sudo refused it: we stop there.
+// conn: an ssh2 Client. password: null = none saved (the prompt then ends it with needsPassword).
+const SUDO_MARK = 'ERANTERM_SUDO_PW:';
+const execPty = (conn, cmd, password) => new Promise((resolve, reject) => {
+  conn.exec(cmd, { pty: { term: 'dumb', cols: 1000, rows: 50 } }, (err, stream) => {
+    if (err) return reject(err);
+    let out = '', prompts = 0, why = null;
+    stream.on('data', d => {
+      out += d;
+      const at = out.indexOf(SUDO_MARK);
+      if (at < 0) return;
+      out = out.slice(at + SUDO_MARK.length); // drop the prompt and anything before it
+      if (++prompts > 1 || password == null) { why = password == null ? 'needsPassword' : 'rejected'; stream.close(); return; }
+      stream.write(password + '\n');
+    });
+    stream.on('close', code => {
+      const text = out.replace(/\r/g, '').replace(/^\n/, '');
+      if (why) return reject(Object.assign(new Error(why === 'rejected' ? 'sudo rejected the saved password.' : 'sudo asks for a password, and none is saved.'), { [why]: true }));
+      code ? reject(new Error(text.trim() || `exit ${code}`)) : resolve(text);
+    });
+  });
+});
+
+module.exports = { killCmd, DROP_CACHES_CMD, CLEAN_ITEMS, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_MARK };
