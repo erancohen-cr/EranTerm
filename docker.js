@@ -35,11 +35,18 @@ function parsePs(out) {
 }
 
 // Keyed by container name. cpu / mem are numbers (percent); usage, net, block are docker's own text.
-function parseStats(out) {
-  const res = {};
+// docker stats gives CPU like top: 100% is one full CPU, so a busy container on 8 CPUs shows up to 800%. With the
+// server's CPU count, cpu is the share of the whole server (0-100) and cpuCores the CPUs in use (1.5 = 150% raw).
+function parseStats(out, cpus) {
+  const res = {}, n = Number(cpus) > 0 ? Number(cpus) : 0;
+  const pct = v => { const x = parseFloat(String(v || '').replace('%', '')); return Number.isFinite(x) ? x : null; };
   for (const s of jsonLines(out)) {
-    const pct = v => { const n = parseFloat(String(v || '').replace('%', '')); return Number.isFinite(n) ? n : null; };
-    res[String(s.Name || s.Container || '')] = { cpu: pct(s.CPUPerc), mem: pct(s.MemPerc), usage: String(s.MemUsage || ''), net: String(s.NetIO || ''), block: String(s.BlockIO || ''), pids: String(s.PIDs || '') };
+    if (!s || typeof s !== 'object') continue;
+    const raw = pct(s.CPUPerc);
+    res[String(s.Name || s.Container || '')] = {
+      cpu: raw == null ? null : n ? Math.min(100, raw / n) : raw, cpuCores: raw == null ? null : raw / 100, cpus: n || null,
+      mem: pct(s.MemPerc), usage: String(s.MemUsage || ''), net: String(s.NetIO || ''), block: String(s.BlockIO || ''), pids: String(s.PIDs || ''),
+    };
   }
   return res;
 }

@@ -4582,7 +4582,7 @@ async function openServer(s) {
         el('td', { className: 'pname' }, el('span', { className: 'dkdot ' + c.state, title: c.state }), el('b', { textContent: c.name }), el('span', { className: 'muted puser', textContent: c.image })),
         el('td', {}, c.status.replace(/\s*\((?:healthy|unhealthy|health: starting)\)/, ''), c.health ? el('span', { className: 'badge dkh ' + c.health, textContent: c.health }) : null),
         el('td', { className: 'mono dkports', textContent: c.ports || '—' }),
-        el('td', { className: 'pcell' }, ...(run && st?.cpu != null ? num(st.cpu, st.cpu.toFixed(1) + '%') : [none])),
+        el('td', { className: 'pcell', title: run && st?.cpuCores != null ? `${st.cpuCores.toFixed(2)} CPUs in use${st.cpus ? ` of ${st.cpus}` : ''} (docker stats: ${(st.cpuCores * 100).toFixed(1)}%)` : '' }, ...(run && st?.cpu != null ? num(st.cpu, st.cpu.toFixed(1) + '%') : [none])),
         el('td', { className: 'pcell mem', title: st?.usage || '' }, ...(run && st?.mem != null ? num(st.mem, `${st.usage.split(' / ')[0]} · ${st.mem.toFixed(1)}%`) : [none.cloneNode(true)])),
         el('td', { className: 'r dkact' },
           iconBtn('≡ Logs', `Follow ${c.name}'s logs in a new terminal session`, () => dockTerm('logs', c), 'sm'),

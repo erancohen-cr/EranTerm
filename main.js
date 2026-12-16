@@ -1207,7 +1207,12 @@ ipcMain.handle('docker:list', async (_e, connId) => {
   return { containers: docker.parsePs(r.out), sudo: r.sudo };
 });
 ipcMain.handle('docker:action', async (_e, connId, action, name, sudo) => { await dockerRun(connId, docker.actionCmd(action, String(name)), !!sudo); });
-ipcMain.handle('docker:stats', async (_e, connId, sudo) => docker.parseStats((await dockerRun(connId, docker.STATS_CMD, !!sudo)).out));
+// The CPUs docker stats counts in: side by side, it turns docker's per-CPU percent into a share of the server (without it, raw percent).
+const DOCKER_CPUS_CMD = 'docker info --format "{{.NCPU}}"';
+ipcMain.handle('docker:stats', async (_e, connId, sudo) => {
+  const [st, cpus] = await Promise.all([dockerRun(connId, docker.STATS_CMD, !!sudo), dockerRun(connId, DOCKER_CPUS_CMD, !!sudo).catch(() => null)]);
+  return docker.parseStats(st.out, parseInt(cpus?.out, 10));
+});
 ipcMain.handle('maint:dropCaches', (_e, connId) => sudoExec(connId, DROP_CACHES_CMD));
 // Scan with root if possible (sizes under /var/log need it); fall back to what the user can see.
 ipcMain.handle('maint:scanDisk', async (_e, connId) =>

@@ -36,6 +36,17 @@ test('docker stats: by name, numbers for percentages', () => {
   assert.strictEqual(s.x.cpu, null);
 });
 
+test('docker stats: CPU as a share of the server when the CPU count is known', () => {
+  const out = '{"Name":"busy","CPUPerc":"350.00%","MemPerc":"1%"}\n{"Name":"idle","CPUPerc":"0.40%","MemPerc":"1%"}';
+  const s = parseStats(out, 8);
+  assert.strictEqual(s.busy.cpu, 43.75);
+  assert.strictEqual(s.busy.cpuCores, 3.5);
+  assert.strictEqual(s.busy.cpus, 8);
+  assert.strictEqual(s.idle.cpu, 0.05);
+  assert.strictEqual(parseStats('{"Name":"r","CPUPerc":"801%"}', 8).r.cpu, 100); // rounding never passes 100
+  assert.strictEqual(parseStats(out, NaN).busy.cpu, 350); // count unknown: docker's own number
+});
+
 test('errors: not installed, no permission, daemon down', () => {
   assert.ok(dockerErr('sh: 1: docker: not found').notInstalled);
   assert.ok(dockerErr("'docker' is not recognized as an internal or external command").notInstalled);

@@ -222,7 +222,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
 
   <h2 id="docker">Docker</h2>
   <ul>
-    <li><b>🐳 Docker</b> in a server's side menu lists its containers each time you open it: name and image, status (with <i>healthy</i> / <i>unhealthy</i> when the container has a health check), published ports, CPU and memory. CPU and memory appear a moment after the list.</li>
+    <li><b>🐳 Docker</b> in a server's side menu lists its containers each time you open it: name and image, status (with <i>healthy</i> / <i>unhealthy</i> when the container has a health check), published ports, CPU and memory. CPU and memory appear a moment after the list. CPU is the share of the whole server (0–100%); <code>docker stats</code> itself counts each CPU as 100%, so hover the CPU cell for that figure and the number of CPUs in use.</li>
     <li>Running containers are listed first. Tick <b>Show stopped</b> to also see stopped ones, type in <b>Filter containers…</b> to narrow the list, and pick an <b>Auto-refresh</b> rate to keep it current while the tab is open. Hover a row for its ID, command and creation time.</li>
     <li><b>≡ Logs</b> follows the container's log (last 200 lines, then new ones) and <b>›_ Shell</b> opens <code>bash</code> (or <code>sh</code>) inside it, each in a new terminal session named after the container. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop following, or <code>exit</code> to leave the shell.</li>
     <li><b>⟳ Restart</b> asks first, then runs <code>docker restart</code> and lists the containers again. On a stopped container it starts it.</li>
