@@ -14,6 +14,7 @@ const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd } = require('./m
 const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
+const screens = require('./screens');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -1213,6 +1214,13 @@ ipcMain.handle('maint:dropCaches', (_e, connId) => sudoExec(connId, DROP_CACHES_
 ipcMain.handle('maint:scanDisk', async (_e, connId) =>
   parseScan(await sudoExec(connId, SCAN_CMD).catch(() => exec(getConn(connId).conn, SCAN_CMD))));
 ipcMain.handle('maint:cleanDisk', (_e, connId, ids) => sudoExec(connId, cleanCmd(Array.isArray(ids) ? ids.map(String) : [])));
+// Screens tab: the login user's GNU screen sessions. Creating and entering one happens in a terminal (renderer).
+async function screenRun(connId, cmd) {
+  if (await isWin(connId)) throw new Error('GNU screen is not available on Windows servers.');
+  return exec(getConn(connId).conn, cmd, true);
+}
+ipcMain.handle('screens:list', async (_e, connId) => screens.parseScreens(await screenRun(connId, screens.SCREEN_LS_CMD)));
+ipcMain.handle('screens:action', async (_e, connId, action, id, name) => { await screenRun(connId, screens.screenActionCmd(action, String(id), name)); });
 // Muted servers: no OS notifications (availability changes, metric alerts). Kept apart from servers.json so team servers can be muted per person.
 ipcMain.handle('mute:list', () => readJson('muted.json', []));
 ipcMain.handle('mute:set', (_e, ids, on) => {

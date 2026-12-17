@@ -2529,16 +2529,16 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   // GNU screen keeps its scrollback to itself on the alternate screen, so neither the wheel nor the scrollbar can reach it.
   // Started from this terminal, we ignore its switch to the alternate screen (what "termcapinfo xterm* ti@:te@" in
   // ~/.screenrc does): screen then draws on the normal screen, and lines it scrolls off land in our scrollback.
-  const scr = { armed: false, on: false }; // armed: Enter ran a screen command; on: screen is drawing (until it exits/detaches)
+  const scr = { armed: false, on: false, left: false, unused: false }; // armed: Enter ran a screen command; on: screen is drawing (until it exits/detaches, then left); unused: nothing typed since it was left
   const altOnly = ps => ps.length > 0 && ps.every(p => p === 47 || p === 1047 || p === 1049);
   term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, ps => {
     if (!scr.armed || !altOnly(ps)) return false;
-    scr.armed = false; scr.on = true;
+    scr.armed = false; scr.on = true; scr.left = false;
     return true; // swallowed: stay on the normal screen
   });
   term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, ps => {
     if (!scr.on || !altOnly(ps)) return false;
-    scr.on = false;
+    scr.on = false; scr.left = scr.unused = true;
     return true;
   });
   term.attachCustomWheelEventHandler(() => term.modes.mouseTrackingMode !== 'none' || term.buffer.active.type === 'normal');
@@ -2548,11 +2548,18 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   t.ready = api.ssh.shell(connId, term.cols, term.rows, cwd).then(id => {
     t.id = id;
     shellsById.set(id, t);
-    term.onData(d => { track(d); send(d); }); // track first: Enter must see the line before the echo
+    term.onData(d => { scr.unused = false; track(d); send(d); }); // track first: Enter must see the line before the echo
     term.onResize(({ cols, rows }) => api.ssh.resize(id, cols, rows));
     api.ssh.resize(id, term.cols, term.rows); // size may have changed while the shell was opening
   }, e => term.writeln(`\x1b[31m${cleanErr(e)}\x1b[0m`));
-  t.run = async cmd => { await t.ready; if (t.id) api.ssh.write(t.id, cmd); };
+  t.run = async cmd => {
+    await t.ready;
+    if (!t.id) return;
+    if (!scr.on && cmd.endsWith('\r') && screenCmd(cmd.slice(0, -1))) { scr.armed = true; scr.left = false; } // not typed, so track() doesn't see it
+    api.ssh.write(t.id, cmd);
+  };
+  t.backFromScreen = () => scr.left && scr.unused; // still at the prompt it returned to
+  t.leftScreen = () => scr.left; // detached from the screen it was in, or that screen ended
   // ---- search: highlight every hit and put a red line on its row in the scrollbar ----
   let hits = [], needleLen = 0, at = -1;
   const rule = el('div', { className: 'srule' }); // red ticks over the scrollbar, one per hit row
@@ -3316,6 +3323,7 @@ async function openServer(s) {
     if (name === 'inv') v.invOpen?.(); // loads the current section the first time
     if (name === 'sapps') v.paintApps?.();
     if (name === 'docker') loadDocker(); // list every time the tab is opened
+    if (name === 'screens') loadScreens();
   }
   root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => (b.onclick = () => pickPanel(b.dataset.panel)));
   root.querySelectorAll('.lsplit').forEach(b => (b.onclick = () => { v.lsplit = v.lsplit === b.dataset.split ? null : b.dataset.split; pickPanel('logs'); }));
@@ -4628,6 +4636,132 @@ async function openServer(s) {
     dk.timer = ms ? setInterval(() => { if (v.panel === 'docker' && !root.hidden) loadDocker(); }, ms) : null;
   };
 
+  // ---- Screens tab (feature 'screens'): the server's GNU screen sessions. Each one is entered in its own terminal session ----
+  const snOff = () => !featureOn('screens') || !!s.local;
+  v.paintScreensNav = () => { q('.navitem[data-panel="screens"]').hidden = q('.tscreens').hidden = snOff(); };
+  v.paintScreensNav();
+  const sn = { list: [], busy: false, err: '' };
+  // The terminal session that is inside this screen, if it is still there (not detached, shell still open).
+  // A screen just created here is known by name until a list gives its pid.
+  const snTab = c => sessions.find(x => x.screen && shellsById.has(x.t.id) && !x.t.leftScreen()
+    && (x.screen.pid ? x.screen.pid === c.pid : x.screen.name === c.name));
+  async function listScreens() {
+    const list = await api.screens.list(v.connId);
+    for (const c of list) { const x = snTab(c); if (x) x.screen = { pid: c.pid, name: c.name }; }
+    return (sn.list = list);
+  }
+  async function loadScreens() {
+    if (!v.connId || sn.busy) return;
+    sn.busy = true;
+    q('.snReload').disabled = true;
+    q('.snTime').textContent = 'listing…';
+    try {
+      await listScreens();
+      sn.err = '';
+      q('.snTime').textContent = 'listed ' + new Date().toLocaleTimeString();
+    } catch (err) {
+      sn.list = []; sn.err = cleanErr(err);
+      q('.snTime').textContent = '';
+    } finally {
+      sn.busy = false;
+      q('.snReload').disabled = false;
+    }
+    paintScreens();
+  }
+  function paintScreens() {
+    const n = sn.list.filter(c => c.state === 'attached').length;
+    q('.snsum').textContent = sn.list.length ? `${sn.list.length} screen${sn.list.length > 1 ? 's' : ''} · ${n} attached` : '';
+    q('.snmsg').textContent = sn.err || (sn.list.length ? '' : 'No screens on this server. A screen keeps its programs running after you disconnect: create one with ＋ New screen.');
+    q('.snmsg').classList.toggle('dkerr', !!sn.err);
+    q('.sntable').hidden = !sn.list.length;
+    q('.snRows').replaceChildren(...sn.list.map(c => {
+      const here = c.state === 'attached' && snTab(c), dead = c.state === 'dead';
+      return el('tr', { className: dead ? 'dkoff' : '', title: `screen -r ${c.id}` },
+        el('td', { className: 'pname' }, el('span', { className: 'dkdot ' + c.state }), el('b', { textContent: c.name }), el('span', { className: 'muted puser', textContent: `pid ${c.pid}` })),
+        el('td', {}, { attached: 'Attached', detached: 'Detached', dead: 'Dead' }[c.state], here ? el('span', { className: 'badge snhere', textContent: 'open here', title: here.title }) : null),
+        el('td', { className: 'mono', textContent: c.created || '—' }),
+        el('td', { className: 'r dkact' }, ...(dead
+          ? [iconBtn('Remove', `${c.name} ended unexpectedly: remove what is left of it (screen -wipe)`, () => snAction('wipe', c), 'sm')]
+          : [iconBtn(here ? '›_ Go to' : '›_ Enter', here ? `Show the terminal session that is in ${c.name}` : `Enter ${c.name} in a new terminal session${c.state === 'attached' ? ' (whoever is in it stays connected)' : ''}`, () => enterScreen(c), 'sm'),
+            c.state === 'attached' ? iconBtn('⏏ Detach', `Disconnect every terminal from ${c.name}. Its programs keep running.`, () => snAction('detach', c), 'sm') : null,
+            iconBtn('✎ Rename', `Rename ${c.name}`, () => renameScreen(c), 'sm'),
+            iconBtn('✕ End', `End ${c.name} and the programs in it`, () => endScreen(c), 'sm')].filter(Boolean))));
+    }));
+  }
+  async function snAction(action, c, name) {
+    try { await api.screens.action(v.connId, action, c.id, name); return true; }
+    catch (err) { toast(`${c.name}: ${cleanErr(err)}`, true); return false; }
+    finally { loadScreens(); }
+  }
+  // Type a screen command into a terminal session of its own, named after the screen.
+  async function screenTerm(cmd, screen) {
+    // Entering it again: use the session it was left from, if nothing was typed there since.
+    const old = sessions.find(x => x.screen?.pid && x.screen.pid === screen.pid && shellsById.has(x.t.id) && x.t.backFromScreen());
+    if (old) activateSession(old);
+    const sess = old || newSession(); // before pickPanel, so it doesn't open an empty session of its own
+    if (!sess) return;
+    sess.screen = screen;
+    setSessTitle(sess, `❐ ${screen.name}`);
+    pickPanel('term');
+    await sess.t.run(cmd + '\r');
+    sess.t.term.focus();
+  }
+  const setSessTitle = (sess, title) => { sess.title = title; const e = sess.tabEl.querySelector('.ttitle'); if (e) e.textContent = title; };
+  function enterScreen(c) {
+    const sess = c.state === 'attached' && snTab(c);
+    if (sess) { pickPanel('term'); return activateSession(sess); }
+    let cmd;
+    try { cmd = screenAttachCmd(c); } catch (e) { return toast(cleanErr(e), true); }
+    return screenTerm(cmd, { pid: c.pid, name: c.name });
+  }
+  // Asks for a screen name; says what is wrong with it while typing. '' = cancelled.
+  async function askScreenName({ title, ok, hint, value = '', taken }) {
+    const okBtn = $('#actDlg .actOk'), msg = el('p', { className: 'hint snerr' });
+    const inp = el('input', { value, placeholder: 'Screen name, e.g. backup', maxLength: 60, spellcheck: false,
+      onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); } } }); // Enter would press Cancel, the form's first button
+    const check = () => { const e = screenNameError(inp.value.trim(), taken); okBtn.disabled = !!e || inp.value.trim() === value; msg.textContent = inp.value.trim() ? e : ''; };
+    inp.oninput = check;
+    const done = ask({ title, ok, body: [el('p', { className: 'hint', textContent: hint }), inp, msg] });
+    check();
+    inp.focus(); inp.select();
+    return (await done) ? inp.value.trim() : '';
+  }
+  async function newScreen() {
+    if (!v.connId) return;
+    let list;
+    try { list = await listScreens(); } catch (err) { return toast(`${s.name}: ${cleanErr(err)}`, true); } // not installed, Windows…
+    const name = await askScreenName({ title: 'New screen', ok: 'Create and enter', taken: list.map(c => c.name),
+      hint: `Creates a screen on ${s.name} and enters it. Its programs keep running when you detach (Ctrl+A, then D), close the tab or disconnect.` });
+    if (name) screenTerm(screenNewCmd(name), { name });
+  }
+  async function renameScreen(c) {
+    const name = await askScreenName({ title: `Rename ${c.name}`, ok: 'Rename', value: c.name, hint: 'The programs in it are not affected.', taken: sn.list.filter(x => x !== c).map(x => x.name) });
+    if (!name) return;
+    const sess = snTab(c);
+    if (await snAction('rename', c, name) && sess) { if (sess.title === `❐ ${c.name}`) setSessTitle(sess, `❐ ${name}`); }
+  }
+  async function endScreen(c) {
+    if (await ask({ title: `Are you sure you want to end ${c.name}?`, ok: 'Yes, end it', danger: true,
+      body: [el('p', { className: 'hint', textContent: 'Every program running in this screen is stopped. To leave it running, detach instead.' })] })) snAction('quit', c);
+  }
+  // Terminal tab → ❐ Screens ▾: switch between the screens without leaving the terminal.
+  q('.tscreens').onclick = async () => {
+    if (!v.connId) return;
+    let list;
+    try { list = (await listScreens()).filter(c => c.state !== 'dead'); } catch (err) { return toast(`${s.name}: ${cleanErr(err)}`, true); }
+    const pick = await api.menu([
+      ...list.map(c => ({ id: 's:' + c.id, label: `${c.name}  (${c.state === 'attached' ? (snTab(c) ? (snTab(c) === active ? 'current' : 'open here') : 'attached elsewhere') : 'detached'})` })),
+      ...(list.length ? [{ sep: true }] : []),
+      { id: 'new', label: 'New screen…' },
+      { id: 'manage', label: 'Manage screens…' },
+    ]);
+    if (pick === 'new') newScreen();
+    else if (pick === 'manage') pickPanel('screens');
+    else if (pick) enterScreen(list.find(c => 's:' + c.id === pick));
+  };
+  q('.snNew').onclick = newScreen;
+  q('.snReload').onclick = loadScreens;
+
   v.onShow = () => { requestAnimationFrame(syncHist); if (v.panel === 'term') active?.t.term.focus(); };
   v.disconnected = msg => {
     v.connId = null;
@@ -5054,6 +5188,7 @@ paintAcct();
 const FEATURES = [
   { id: 'envs', label: 'Environments page', desc: 'Side menu → Environments: manage environments, groups and servers.', on: true },
   { id: 'docker', label: 'Docker', desc: 'Server page → Docker: the server\'s containers, their CPU / memory, logs and a shell.', on: true },
+  { id: 'screens', label: 'Screens', desc: 'Server page → Screens: list, create, enter, rename and end GNU screen sessions.', on: true },
   { id: 'apps', label: 'Applications', desc: 'Define applications, bind to servers, health checks, app logs & alerts', on: false },
 ];
 const flagState = () => { try { return JSON.parse(localStorage.getItem('featureFlags')) || {}; } catch { return {}; } };
@@ -5074,6 +5209,7 @@ function applyFeatures() {
   api.apps?.setEnabled(featureOn('apps'));
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="sapps"]'); if (b) b.hidden = !featureOn('apps') || !!v.server.local; }
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="docker"]'); if (b) b.hidden = !featureOn('docker') || !!v.server.local; }
+  for (const v of views.values()) v.paintScreensNav?.();
 }
 function renderFlags() {
   $('#flagsList').replaceChildren(...FEATURES.map(f => {

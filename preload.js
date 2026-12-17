@@ -126,6 +126,10 @@ contextBridge.exposeInMainWorld('api', {
     stats: (connId, sudo) => ipcRenderer.invoke('docker:stats', connId, sudo),
     action: (connId, action, name, sudo) => ipcRenderer.invoke('docker:action', connId, action, name, sudo),
   },
+  screens: {
+    list: connId => ipcRenderer.invoke('screens:list', connId),
+    action: (connId, action, id, name) => ipcRenderer.invoke('screens:action', connId, action, id, name),
+  },
   maint: {
     dropCaches: connId => ipcRenderer.invoke('maint:dropCaches', connId),
     scanDisk: connId => ipcRenderer.invoke('maint:scanDisk', connId),

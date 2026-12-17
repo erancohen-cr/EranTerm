@@ -193,6 +193,7 @@
           <button class="navitem" data-panel="stats" title="Metrics"><i>◔</i><span class="lbl">Metrics</span></button>
           <button class="navitem" data-panel="inv" title="Inventory"><i>▦</i><span class="lbl">Inventory</span></button>
           <button class="navitem" data-panel="docker" title="Docker: containers on this server"><i>🐳</i><span class="lbl">Docker</span></button>
+          <button class="navitem" data-panel="screens" title="Screens: GNU screen sessions on this server"><i>❐</i><span class="lbl">Screens</span></button>
           <button class="navitem" data-panel="sapps" title="Applications: status, checks and notifications" hidden><i>🧩</i><span class="lbl">Applications</span></button>
           <button class="navitem histnav" title="History: actions and log lines for this server (docked at the bottom)"><i>🕘</i><span class="lbl">History</span></button>
         </aside>
@@ -343,6 +344,7 @@
           <div class="ttabs">
             <span class="ttablist"></span>
             <button class="tnew icon" title="New session to this server">＋</button>
+            <button class="tscreens" title="Screens on this server: switch to one or create a new one">❐ Screens ▾</button>
             <span class="grow"></span>
             <span class="tcount muted"></span>
             <span class="tstep"><button class="tprev" title="Previous match (Shift+Enter, ↑)" disabled>▲</button><button class="tnext" title="Next match (Enter, ↓)" disabled>▼</button></span>
@@ -376,6 +378,25 @@
 
         <!-- Logs -->
         <!-- Applications on this server (feature 'apps'): status cards + notifications -->
+        <!-- Screens (GNU screen; listed when the tab opens; ⟳ lists again) -->
+        <div class="panel screens" hidden>
+          <div class="stwrap">
+            <div class="sthead">
+              <h2>Screens</h2>
+              <span class="snTime muted mono"></span>
+              <span class="grow"></span>
+              <button class="snNew primary" title="Create a screen and enter it in a new terminal session">＋ New screen</button>
+              <button class="snReload" title="List the screens again">⟳ Refresh</button>
+            </div>
+            <div class="snsum muted"></div>
+            <div class="snmsg muted"></div>
+            <table class="grid sttable sntable" hidden>
+              <thead><tr><th>Screen</th><th>Status</th><th>Created</th><th></th></tr></thead>
+              <tbody class="snRows"></tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- Docker (listed when the tab opens; ⟳ lists again) -->
         <div class="panel docker" hidden>
           <div class="stwrap">
@@ -891,6 +912,7 @@
   <script src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="util.js"></script>
   <script src="docker.js"></script>
+  <script src="screens.js"></script>
   <script src="logview.js"></script>
   <script src="renderer.js"></script>
   <script src="deployments.js"></script>

@@ -64,6 +64,7 @@
     <a href="#logs">Logs</a>
     <a href="#metrics">Metrics &amp; alerts</a>
     <a href="#docker">Docker</a>
+    <a href="#screens">Screens</a>
     <a href="#deploy">Deployments</a>
     <a href="#ai">AI assistant</a>
     <a href="#settings">Settings &amp; updates</a>
@@ -227,6 +228,17 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li><b>≡ Logs</b> follows the container's log (last 200 lines, then new ones) and <b>›_ Shell</b> opens <code>bash</code> (or <code>sh</code>) inside it, each in a new terminal session named after the container. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop following, or <code>exit</code> to leave the shell.</li>
     <li><b>⟳ Restart</b> asks first, then runs <code>docker restart</code> and lists the containers again. On a stopped container it starts it.</li>
     <li>If the login user may not use Docker (not in the <code>docker</code> group), EranTerm uses <code>sudo</code>: passwordless sudo or the user's saved password. Logs and Shell then type <code>sudo</code> too.</li>
+  </ul>
+
+  <h2 id="screens">Screens</h2>
+  <p>GNU <code>screen</code> keeps programs running on the server after you disconnect. The <code>screen</code> package must be installed there; Windows servers don't have it.</p>
+  <ul>
+    <li><b>❐ Screens</b> in a server's side menu lists the login user's screens each time you open it: name, whether someone is in it (<i>Attached</i>) or not (<i>Detached</i>), and when it was created if the server's version says so. Screens started with <code>sudo</code> or by another user are not listed.</li>
+    <li><b>＋ New screen</b> asks for a name (letters, digits, <code>-</code> and <code>_</code>), creates the screen and enters it.</li>
+    <li><b>›_ Enter</b> opens the screen in a terminal session of its own, named after it. If it is already open in this server's tab, the button says <b>›_ Go to</b> and shows that session. Entering a screen that is attached elsewhere shares it: nobody is disconnected.</li>
+    <li><b>❐ Screens ▾</b> next to the terminal session tabs switches between screens, or creates one, without leaving the terminal.</li>
+    <li>To leave a screen running, press <kbd>Ctrl</kbd>+<kbd>A</kbd> then <kbd>D</kbd>, or just close the session. <b>⏏ Detach</b> disconnects every terminal from a screen, for example one left open on another computer.</li>
+    <li><b>✎ Rename</b> changes the name only. <b>✕ End</b> asks first, then stops the screen and every program in it. A screen marked <i>Dead</i> crashed or was killed: <b>Remove</b> clears what is left of it.</li>
   </ul>
 
   <h2 id="deploy">Deployments</h2>
