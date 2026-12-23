@@ -9,7 +9,7 @@ const { spawn, execFile } = require('node:child_process');
 const zlib = require('node:zlib');
 const { StringDecoder } = require('node:string_decoder');
 const util = require('node:util');
-const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop } = require('./metrics');
+const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop, IO_CMD, parseIo, PING_CMD, PING_TARGET, parsePing } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_MARK } = require('./maint');
 const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
@@ -1180,6 +1180,34 @@ ipcMain.on('ssh:closeShell', (_e, id) => shells.get(id)?.close());
 ipcMain.handle('ssh:metrics', async (_e, connId) => {
   try { return parseMetrics(await exec(getConn(connId).conn, METRICS_CMD)); }
   catch { return parseMetrics(''); }
+});
+// Network + disk I/O rates for the Metrics tab (about 1 s: two samples). No data = empty lists, as for metrics.
+ipcMain.handle('ssh:io', async (_e, connId) => {
+  try { return parseIo(await exec(getConn(connId).conn, IO_CMD)); }
+  catch { return parseIo(''); }
+});
+// Network quality (Metrics tab, about 2 s): ping from the server to target ('' = its default gateway), and the latency
+// from this computer to the server: the median of 3 TCP connects to its SSH port (null when it can't be reached directly).
+const connectMs = (host, port) => new Promise(resolve => {
+  const t0 = process.hrtime.bigint(), sock = require('node:net').connect({ host, port: Number(port) });
+  const done = ms => { sock.destroy(); resolve(ms); };
+  sock.setTimeout(2000, () => done(null));
+  sock.once('connect', () => done(Number(process.hrtime.bigint() - t0) / 1e6));
+  sock.once('error', () => done(null));
+});
+ipcMain.handle('ssh:netq', async (_e, connId, target) => {
+  const c = getConn(connId), s = servers().find(x => x.id === c.serverId);
+  const t = String(target || '').trim();
+  if (t && !PING_TARGET.test(t)) throw new Error('Enter a host name or IP address');
+  const fromApp = async () => {
+    if (!s) return null;
+    const ms = [];
+    for (let i = 0; i < 3; i++) ms.push(await connectMs(s.host, sshTarget(s).port || 22));
+    const ok = ms.filter(x => x != null).sort((a, b) => a - b);
+    return ok.length ? ok[Math.floor(ok.length / 2)] : null;
+  };
+  const [ping, appMs] = await Promise.all([exec(c.conn, PING_CMD(t)).then(parsePing, e => ({ ...parsePing(''), error: e.message })), fromApp()]);
+  return { ping, appMs };
 });
 ipcMain.handle('ssh:top', async (_e, connId, sortBy) =>
   parseTop(await exec(getConn(connId).conn, TOP_CMD(sortBy === 'mem' ? 'mem' : 'cpu'))));

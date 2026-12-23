@@ -4592,6 +4592,9 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     q('.stReload').disabled = true;
     q('.stTime').textContent = 'measuring…';
     try {
+      const open = ioOpen(); // a collapsed section isn't measured
+      const io = (open.net || open.disk) && api.ssh.io(v.connId).catch(() => null); // about 1 s: shown when it arrives, after the rest
+      const nq = open.net && api.ssh.netq(v.connId, pingTarget()).catch(err => ({ error: cleanErr(err) })); // about 2 s
       const [m, t] = await Promise.all([api.ssh.metrics(v.connId), api.ssh.top(v.connId, v.stSort)]);
       last = { m, t };
       const memPct = pctOf(m.memUsed, m.memTotal), diskPct = pctOf(m.diskUsed, m.diskTotal);
@@ -4607,6 +4610,9 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
       q('.stinfo').textContent = t.procs.length ? `top ${t.procs.length} by ${v.stSort === 'mem' ? 'memory' : 'CPU'}` : '';
       renderProcs(t.procs);
       checkAlerts({ cpu: m.cpu, mem: memPct, disk: diskPct });
+      for (const [draw, data] of [[renderIo, io && await io], [renderNetq, nq && await nq]]) if (data !== false) {
+        try { draw(data); } catch (err) { console.error('Metrics:', err); } // one card failing leaves the rest measured
+      }
       q('.stTime').textContent = 'measured ' + new Date().toLocaleTimeString();
     } catch (err) {
       q('.stTime').textContent = '';
@@ -4617,6 +4623,107 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     }
   }
   const bar = pct => el('span', { className: 'pbar' }, el('i', { style: `width:${Math.min(100, Math.max(0, pct))}%` }));
+  // Network + disk I/O. Linux: per disk as iostat -x (reads / writes per second, throughput, await, %util); macOS iostat has no read / write split.
+  const fmtRate = b => (!Number.isFinite(b) ? '—' : b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB/s' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB/s'
+    : b >= 1024 ? (b / 1024).toFixed(1) + ' KB/s' : Math.round(b) + ' B/s');
+  const fmtGb = b => { const g = b / 1e9; return `${g < 10 ? g.toFixed(1) : Math.round(g).toLocaleString('en-US')} GB`; }; // disk size, as sold (1 GB = 10^9 bytes)
+  const n1 = x => (!Number.isFinite(x) ? '—' : x >= 1e6 ? (x / 1e6).toFixed(2) + 'M' : x >= 1e4 ? (x / 1e3).toFixed(1) + 'k' : x >= 100 ? Math.round(x) : x.toFixed(1));
+  const td = (text, title) => el('td', { className: 'r mono', textContent: text, title: title || '' });
+  const total = (label, value, title) => el('div', { title: title || '' }, el('small', { textContent: label }), el('b', { textContent: value }));
+  const noRows = (cols, text) => [el('tr', {}, el('td', { colSpan: cols, className: 'muted', textContent: text }))];
+  // Foldable sections, the same on every server (localStorage ioOpen: { procs, net, disk }). Top Processes starts open,
+  // Network and Disk I/O collapsed. A collapsed Network / Disk I/O isn't measured (the 1 s sample, the 2 s ping);
+  // the process list still is: the same command gives the uptime, load, cores and swap of the gauges.
+  const IO_DEFAULT = { procs: true, net: false, disk: false };
+  const ioOpen = () => { try { return { ...IO_DEFAULT, ...JSON.parse(localStorage.getItem('ioOpen')) }; } catch { return { ...IO_DEFAULT }; } };
+  const paintIoFold = () => {
+    const open = ioOpen();
+    for (const h of root.querySelectorAll('.iofold')) {
+      const on = !!open[h.dataset.k];
+      q(`.iosec[data-k="${h.dataset.k}"]`).hidden = !on;
+      h.querySelector('.iocaret').textContent = on ? '▾' : '▸';
+      h.setAttribute('aria-expanded', String(on));
+      h.querySelector('.iofoldnote').textContent = on ? '' : h.dataset.k === 'procs' ? 'collapsed' : 'collapsed: not measured';
+      const info = h.querySelector('.stinfo'); if (info) info.hidden = !on; // "top 15 by CPU" only with the list
+    }
+    q('.nTarget').hidden = !open.net;
+  };
+  const toggleIo = k => {
+    const open = ioOpen();
+    open[k] = !open[k];
+    try { localStorage.setItem('ioOpen', JSON.stringify(open)); } catch { /* not remembered */ }
+    for (const x of views.values()) x.paintIoFold?.(); // the same on every open server page
+    if (open[k] && k !== 'procs') loadStats(); // opened: measure it now (the process list is always measured)
+  };
+  for (const h of root.querySelectorAll('.iofold')) {
+    h.onclick = e => { if (!e.target.closest('button')) toggleIo(h.dataset.k); }; // the Ping target button keeps its own click
+    h.onkeydown = e => { if (e.target === h && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleIo(h.dataset.k); } };
+  }
+  v.paintIoFold = paintIoFold;
+  paintIoFold();
+  // Ping target per server (localStorage pingTargets: { server id: host }); none = the server's default gateway.
+  const pingTargets = () => { try { return JSON.parse(localStorage.getItem('pingTargets')) || {}; } catch { return {}; } };
+  const pingTarget = () => pingTargets()[s.id] || '';
+  q('.nTarget').onclick = async () => {
+    const input = el('input', { value: pingTarget(), placeholder: 'Default gateway', spellcheck: false });
+    const okd = ask({ title: `Ping target — ${s.name}`, ok: 'Save', body: [
+      el('label', { className: 'row' }, 'Host or IP the server pings: ', input),
+      el('p', { className: 'hint', textContent: 'Latency, jitter and packet loss are measured from the server to this host: 10 pings, 0.2 s apart, each time the tab measures. Leave it empty for the server\'s default gateway (its first hop). Use a far host (e.g. 8.8.8.8, another data center) to measure the whole path.' })] });
+    input.focus();
+    if (!(await okd)) return;
+    const t = input.value.trim();
+    if (t && !/^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$/.test(t)) return toast('Enter a host name or IP address', true);
+    const all = pingTargets();
+    if (t) all[s.id] = t; else delete all[s.id];
+    try { localStorage.setItem('pingTargets', JSON.stringify(all)); } catch { /* not remembered */ }
+    loadStats();
+  };
+  const ms = x => (!Number.isFinite(x) ? '—' : (x < 10 ? x.toFixed(2) : x < 100 ? x.toFixed(1) : Math.round(x)) + ' ms');
+  function renderNetq(nq) {
+    const p = nq?.ping, ok = p && !p.error && p.sent;
+    const tile = (label, value, sub, cls = '', title = '') => el('div', { className: 'qtile', title },
+      el('small', { textContent: label }), el('b', { className: cls, textContent: value }), el('small', { className: 'qsub muted', textContent: sub || '' }));
+    const lvl = (x, warn, bad) => (x == null ? '' : x >= bad ? 'bad' : x >= warn ? 'warn' : '');
+    q('.nqual').replaceChildren(
+      tile('Latency', ok && p.avg != null ? ms(p.avg) : '—', ok && p.min != null ? `min ${ms(p.min)} · max ${ms(p.max)}` : '', ok ? lvl(p.avg, 100, 300) : '', 'Average round trip of the pings from the server'),
+      tile('Jitter', ok && p.jitter != null ? ms(p.jitter) : '—', 'change between pings', ok ? lvl(p.jitter, 20, 50) : '', 'Average change in round trip from one ping to the next'),
+      tile('Packet loss', ok && Number.isFinite(p.loss) ? `${+p.loss.toFixed(1)}%` : '—', ok ? `${p.received} of ${p.sent} answered` : '', ok ? lvl(p.loss, 0.1, 5) : '', 'Pings that got no answer'),
+      tile('From this computer', ms(nq?.appMs), 'to the SSH port', lvl(nq?.appMs, 150, 400), 'Time to open a TCP connection from EranTerm to the server (median of 3). — = the server is not reachable directly (e.g. through a jump host).'));
+    q('.nTarget').textContent = `⌖ ${p?.target ? `Ping: ${p.target}${p.auto ? ' (gateway)' : ''}` : 'Ping target'}`;
+    q('.nNote').textContent = !nq ? '' : nq.error ? `Network quality: ${nq.error}` : p?.error ? `Ping from the server${p.target ? ` to ${p.target}` : ''}: ${p.error}`
+      : `Latency, jitter and loss: ${p.sent} pings from the server to ${p.target}${p.auto ? ' (its default gateway)' : ''}. Bandwidth = link speed per interface; throughput = ↓ / ↑ now.`;
+  }
+  function renderIo(io) {
+    const none = !io?.interval;
+    const nt = io?.netTotal, lvl = (x, warn, bad) => (x >= bad ? 'bad' : x >= warn ? 'warn' : '');
+    const big = (label, value, title, cls = '') => { const d = total(label, value, title); d.querySelector('b').className = cls; return d; };
+    q('.nTotals').replaceChildren(
+      big('↓ Received', none ? '—' : fmtRate(nt.rx)), big('↑ Sent', none ? '—' : fmtRate(nt.tx)),
+      big('Packets', none || !Number.isFinite(nt.pps) ? '—' : `${n1(nt.pps)}/s`, 'Received and sent together'),
+      big('TCP retransmits', none || nt.retrans == null ? '—' : nt.retrans.toFixed(2) + '%', 'TCP segments sent again because the first copy was lost or late: packet loss on the server\'s real traffic (Linux only)', none || nt.retrans == null ? '' : lvl(nt.retrans, 1, 5)),
+      big('Errors / Drops', none || !Number.isFinite(nt.errs) ? '—' : `${n1(nt.errs)} / ${n1(nt.drops)} per s`, 'Packets with errors, and packets dropped, per second', none ? '' : lvl(nt.errs + nt.drops, 0.01, 10)));
+    const link = mb => (mb == null ? '—' : mb >= 1000 ? `${+(mb / 1000).toFixed(1)} Gb/s` : `${mb} Mb/s`);
+    q('.nRows').replaceChildren(...(none || !io.net.length ? noRows(8, none ? 'Not available on this server.' : 'No network interfaces in use.')
+      : io.net.map(x => el('tr', { className: x.virtual || x.master ? 'virt' : '', title: x.master ? `Part of ${x.master}: its traffic is counted on ${x.master}, so it is not in the totals again`
+        : x.virtual ? 'Virtual / tunnel interface: its traffic is already counted on a real one, so it is not in the totals' : '' },
+        el('td', { className: 'mono', textContent: x.name + (x.master ? ` (in ${x.master})` : x.virtual ? ' (virtual)' : '') }),
+        td(link(x.speed), x.speed == null ? 'Link speed unknown (virtual interface, or not reported by this OS)' : ''), td(fmtRate(x.rx)), td(fmtRate(x.tx)),
+        x.util == null ? td('—') : el('td', { className: 'r pcell' }, el('span', { className: 'mono pv' + (x.util >= 80 ? ' hotv' : ''), textContent: (x.util < 10 ? x.util.toFixed(1) : Math.round(x.util)) + '%' }), bar(x.util)),
+        td(n1(x.pps)), td(n1(x.errs)), td(n1(x.drops))))));
+    const mac = !none && io.disks.some(d => d.tps != null);
+    q('.dHead').replaceChildren(el('tr', {}, ...(mac ? ['Disk', 'Transfers/s', 'KB / transfer', 'Throughput'] : ['Disk', 'r/s', 'w/s', 'Read', 'Write', 'await', '%util'])
+      .map((h, i) => el('th', { className: i ? 'r' : '', textContent: h, title: { 'r/s': 'Reads per second', 'w/s': 'Writes per second', await: 'Average time per request (queue + service), in ms', '%util': 'Share of the time the disk was busy' }[h] || '' }))));
+    const dt = io?.diskTotal;
+    q('.dTotals').replaceChildren(...(none ? [total('Read', '—'), total('Write', '—')] : mac
+      ? [total('Throughput', fmtRate(dt.bs), 'Read and write together (macOS iostat does not split them)'), total('Transfers', `${n1(dt.tps)}/s`)]
+      : [total('Read', fmtRate(dt.rbs), `${n1(dt.rps)} reads/s`), total('Write', fmtRate(dt.wbs), `${n1(dt.wps)} writes/s`), total('Busiest disk', `${Math.round(dt.util)}%`, 'The highest %util of the disks')]));
+    q('.dRows').replaceChildren(...(none || !io.disks.length ? noRows(mac ? 4 : 7, none ? 'Not available on this server.' : 'No disks found.')
+      : io.disks.map(d => el('tr', {}, el('td', { className: 'mono', title: d.size ? `${d.name}: ${fmtGb(d.size)} (${(d.size / 1073741824).toFixed(1)} GiB)` : '' },
+        d.name, d.size ? el('span', { className: 'dsize muted', textContent: fmtGb(d.size) }) : null), ...(mac
+        ? [td(n1(d.tps)), td(n1(d.kbt)), td(fmtRate(d.bs))]
+        : [td(n1(d.rps)), td(n1(d.wps)), td(fmtRate(d.rbs)), td(fmtRate(d.wbs)), td(ms(d.await)),
+          el('td', { className: 'r pcell' }, el('span', { className: 'mono pv' + (d.util >= 90 ? ' hotv' : ''), textContent: Math.round(d.util) + '%' }), bar(d.util))])))));
+  }
   function renderProcs(procs) {
     for (const th of root.querySelectorAll('.sttable th.sortable')) {
       th.classList.toggle('on', th.dataset.sort === v.stSort);
@@ -4632,7 +4739,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
         el('td', { className: 'r mono', textContent: p.pid }),
         el('td', { className: 'pname', title: `${p.command}\nuser: ${p.user} · RSS ${fmtMem(p.rss)}` },
           el('b', { textContent: name }), span('muted puser', p.user)),
-        el('td', { className: 'pcell' }, span('mono pv' + (p.cpu >= 50 ? ' hotv' : ''), p.cpu.toFixed(1) + '%'), bar(p.cpu)),
+        el('td', { className: 'pcell', title: `${p.cpuCores.toFixed(2)} CPU cores in use` }, span('mono pv' + (p.cpu >= 50 ? ' hotv' : ''), p.cpu.toFixed(1) + '%'), bar(p.cpu)),
         el('td', { className: 'pcell mem' }, span('mono pv', p.mem.toFixed(1) + '%'), bar(p.mem)),
         el('td', { className: 'r' }, iconBtn('🗑', `End process ${p.pid}`, () => killProc(p), 'icon danger pkill')));
     }));

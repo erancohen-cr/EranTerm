@@ -536,11 +536,41 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .gsplit { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .gsplit b { color: var(--fg); font-weight: 600; }
 .gsplit b.ok { color: var(--accent); }
+/* Metrics: network + disk I/O cards */
+.sth.iofold .nTarget { font-size: 12px; font-weight: 400; }
+.nqual { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; }
+.qtile { border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.qtile small { color: var(--muted); font-size: 11px; }
+.qtile b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.qtile b.warn, .iototals b.warn { color: var(--warn); }
+.qtile b.bad, .iototals b.bad { color: var(--error); }
+.qtile .qsub { font-size: 11px; }
+.nNote { font-size: 11px; }
+.g-net .gicon { stroke: #2bb5a8; }
+.g-io .gicon { stroke: var(--warn); }
+.iototals { display: flex; gap: 24px; padding: 4px 2px 6px; }
+.iototals > div { display: flex; flex-direction: column; }
+.iototals small { color: var(--muted); font-size: 11px; }
+.iototals b { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.iobox { max-height: 220px; overflow: auto; border-radius: 10px; }
+.iotable { width: 100%; font-size: 12px; }
+.iotable td, .iotable th { padding: 6px 8px; white-space: nowrap; }
+.iotable td.r { font-variant-numeric: tabular-nums; }
+.iotable tr.virt td { color: var(--muted); }
+.iotable .dsize { margin-left: 8px; font-size: 11px; }
+.iotable .pv { width: auto; min-width: 4ch; margin-right: 6px; }
+.iotable .pbar { width: 44px; }
 .sth { margin: 4px 0 0; font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .sth > span { color: var(--muted); }
 .sth .stinfo { font-weight: 400; font-size: 11px; margin-left: 6px; }
-.sttable { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; border-collapse: separate; border-spacing: 0; }
-.sttable th { position: static; background: var(--panel); }
+.sth.iofold { cursor: pointer; user-select: none; margin-bottom: -6px; }
+.sth.iofold:hover .iocaret { color: var(--fg); }
+.iocaret { display: inline-block; width: 14px; }
+.iofoldnote { font-weight: 400; font-size: 11px; margin-left: 6px; }
+.sttable { border: 1px solid var(--line); border-radius: 10px; overflow: clip; border-collapse: separate; border-spacing: 0; } /* clip, not hidden: rounded corners that still let the header stick */
+.sttable th { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 12px; font-size: 9px; } /* column titles stay at the top while the panel (or card) scrolls */
+.panel .sttable th { top: -14px; } /* the panel's padding: stick to its very edge, so no rows show above the titles */
+.panel .iobox .sttable th { top: 0; } /* a card's own scroll box has no padding */
 .sttable td { padding: 9px 12px; }
 .sttable tbody tr:last-child td { border-bottom: 0; }
 .sttable th.sortable { cursor: pointer; user-select: none; width: 190px; }

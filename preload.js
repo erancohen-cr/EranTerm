@@ -113,6 +113,8 @@ contextBridge.exposeInMainWorld('api', {
     resize: (id, c, r) => ipcRenderer.send('ssh:resize', id, c, r),
     closeShell: id => ipcRenderer.send('ssh:closeShell', id),
     metrics: connId => ipcRenderer.invoke('ssh:metrics', connId),
+    io: connId => ipcRenderer.invoke('ssh:io', connId), // network + disk I/O rates
+    netq: (connId, target) => ipcRenderer.invoke('ssh:netq', connId, target), // ping from the server + latency from here
     top: (connId, sortBy) => ipcRenderer.invoke('ssh:top', connId, sortBy),
     os: connId => ipcRenderer.invoke('ssh:os', connId),
     kill: (connId, pid, force) => ipcRenderer.invoke('ssh:kill', connId, pid, force),
