@@ -120,12 +120,13 @@ test('clone: powered off, new MAC, sysprep, then power on', async t => {
   assert.deepStrictEqual(sent['PATCH /api/vcenter/vm/vm-7/hardware/ethernet/4000'], { mac_type: 'GENERATED' });
   const spec = sent['PUT /api/vcenter/vm/vm-7/guest/customization'].spec;
   assert.strictEqual(spec.configuration_spec.windows_config.sysprep.user_data.computer_name.fixed_name, 'web1-clone-2');
+  assert.deepStrictEqual(spec.global_DNS_settings, {});
   assert.deepStrictEqual(spec.interfaces, [{ adapter: { ipv4: { type: 'DHCP' } } }]);
   assert.strictEqual(seen.at(-2), 'POST /api/vcenter/vm/vm-7/power?action=start');
 });
 
 test('clone without a Windows password is left powered off', async t => {
   const { vc, seen } = await fakeVcenter(t);
-  await assert.rejects(cloneVm(vc, 'pw', { source: 'vm-1', name: 'web1_clone_2', customize: 'auto', powerOn: true }, undefined, 1), /left powered off.*password/);
+  await assert.rejects(cloneVm(vc, 'pw', { source: 'vm-1', name: 'web1_clone_2', customize: 'auto', powerOn: true }, undefined, 1), /left powered off, but guest customization failed.*password/);
   assert.ok(!seen.some(l => l.includes('action=start')));
 });

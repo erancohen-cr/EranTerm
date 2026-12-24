@@ -1571,16 +1571,33 @@ ipcMain.handle('vc:hostname', (_e, name, windows) => vcenter.hostnameFor(name, !
 ipcMain.handle('vc:specs', (_e, id) => vcenter.customSpecs(...vcLogin(id)));
 ipcMain.handle('vc:clone', async (_e, id, opts) => {
   const rec = { action: 'vcenter.clone', target: String(opts.name), detail: `from ${opts.sourceName} · ${vcById(id).name}` };
-  try { await vcenter.cloneVm(...vcLogin(id), opts, pct => send('vc:cloneProgress', opts.name, pct)); }
+  try {
+    if (opts.customize === 'auto' && opts.userId) { // a saved user: its password is read here, never sent to the page
+      const u = users().find(x => x.id === opts.userId);
+      if (!u?.passwordEnc) throw new Error('That saved user has no password');
+      opts = { ...opts, adminPassword: dec(u.passwordEnc) };
+    }
+    await vcenter.cloneVm(...vcLogin(id), opts, pct => send('vc:cloneProgress', opts.name, pct));
+  }
   catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
   audit(rec);
 });
 
 // Power and snapshot actions on one VM or a whole folder. vms: [{ id, name }] → [{ name, error }].
 const VC_POWER_ACTIONS = ['start', 'stop', 'reset', 'suspend', 'shutdown', 'reboot'];
+ipcMain.handle('vc:createFolder', async (_e, id, parent, name) => {
+  const rec = { action: 'vcenter.createFolder', target: String(name), detail: vcById(id).name };
+  try { const made = await vsnap.createFolder(...vcLogin(id), String(parent), String(name)); audit(rec); return made; }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+});
 ipcMain.handle('vc:snapshots', (_e, id, vm) => vsnap.list(...vcLogin(id), String(vm)));
 ipcMain.handle('vc:bulk', async (_e, id, vms, opts) => {
   const list = vms.map(v => ({ id: String(v.id), name: String(v.name), newName: String(v.newName || '') }));
+  if (opts.action === 'rename' && opts.userId) { // a saved user: its password is read here, never sent to the page
+    const u = users().find(x => x.id === opts.userId);
+    if (!u?.passwordEnc) throw new Error('That saved user has no password');
+    opts = { ...opts, user: u.username, password: dec(u.passwordEnc) };
+  }
   const out = VC_POWER_ACTIONS.includes(opts.action)
     ? await vcenter.powerMany(...vcLogin(id), list, opts.action)
     : await vsnap.run(...vcLogin(id), list, opts);

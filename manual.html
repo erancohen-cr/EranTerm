@@ -137,8 +137,8 @@
 
   <h3>Actions on a VM, a folder or a selection</h3>
   <ul>
-    <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename the VM or its guest hostname, snapshots, and cloning.</li>
-    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Roll back to last snapshot, Rename hostnames and Export to CSV, for every VM under it, subfolders included.</li>
+    <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename the VM or its guest OS, snapshots, and cloning.</li>
+    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS and Export to CSV, for every VM under it, subfolders included.</li>
     <li><b>Select several VMs</b> with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>-click and <kbd>Shift</kbd>-click, then right-click one of them: the folder’s menu, for the selection only. A selection stays within one vCenter.</li>
     <li>Power and guest actions skip VMs they don’t apply to (e.g. Power on skips those already on). Anything that stops a VM or loses data asks first. Actions are written to the <a href="#logs">Action Log</a>.</li>
     <li>Guest shutdown and restart need VMware Tools. Refresh to see the state after a slow shutdown.</li>
@@ -148,23 +148,24 @@
   <ul>
     <li><b>Take snapshot…</b>: name, description, and whether to include the virtual machine’s memory.</li>
     <li><b>Snapshot list…</b> (one VM) shows the snapshot tree. Each snapshot has <b>Revert</b>, <b>Edit</b> (name, description) and <b>Delete</b>; <b>Delete all</b> merges everything into the disk.</li>
-    <li><b>Roll back to last snapshot</b> reverts each VM to its current snapshot. A VM without one is reported and left as it is.</li>
+    <li><b>Revert to Latest Snapshot</b> reverts each VM to its current snapshot. A VM without one is reported and left as it is.</li>
+    <li><b>Delete All Snapshots</b> (folder or selection) deletes every snapshot of each VM and merges the changes into its disk.</li>
   </ul>
 
   <h3>Clone and Multi clone</h3>
   <ul>
     <li><b>Clone VM</b> makes one identical copy (same folder, compute and storage) named <code>name_clone_N</code> and powers it on. It keeps the hostname, IP settings and Windows SID, so a fixed IP will clash with the original.</li>
-    <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_clone_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
-    <li><b>Folder</b>: the same folder as the source, or <b>Another folder…</b>, which opens the folder tree with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it.</li>
-    <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes an administrator password, not saved, and a time zone), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
+    <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
+    <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the tree. <b>+</b> on a folder makes a new folder under it.</li>
+    <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes a GuestOS password for the Administrator account, typed in (not saved) or taken from a user in <b>Users</b>, and a time zone. <b>Power on after creation</b> stays greyed out until a Windows clone has a password; without one, the clones are made but not customized), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
     <li><b>Hide</b> on the progress window does not stop the cloning: progress moves to a panel on the right. If you close the panel too, the <b>Cloning 1/3</b> button on the toolbar brings it back. Save the report as CSV when it is done.</li>
   </ul>
 
-  <h3>Rename hostname</h3>
+  <h3>Rename Guest OS</h3>
   <ul>
     <li>Changes the computer name <b>inside the guest</b>; the VM keeps its name in vCenter.</li>
-    <li>One VM has one field. A folder or selection has a name per powered-on VM; <b>Fill</b> numbers them from a prefix.</li>
-    <li>Needs VMware Tools running and a guest account with root (Linux, with <code>hostnamectl</code>) or administrator (Windows) rights. The guest password is not saved.</li>
+    <li>One VM has one field, filled with the VM name. A folder or selection offers <b>Same as VM</b> or <b>Auto Name</b> (OS type + the end of the VM's BIOS UUID, e.g. <code>linux-7d04e8aa</code>) for all its powered-on VMs.</li>
+    <li>Needs VMware Tools running and a guest account with root (Linux, with <code>hostnamectl</code>) or administrator (Windows) rights. Pick a saved user from <b>Users</b>, or type a username and password; a typed password is not saved.</li>
     <li>Windows names are up to 15 characters and apply after a restart: tick <b>Restart the guest afterwards</b>.</li>
   </ul>
 

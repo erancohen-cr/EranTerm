@@ -754,7 +754,7 @@
         <label class="row">Start <input name="start" type="number" min="0" value="1"></label>
         <label class="row">Parallel <input name="parallel" type="number" min="1" max="5" value="1"></label>
       </div></div>
-      <label><span>Folder</span><select name="where"><option value="">Same folder as the source</option><option value="other">Another folder…</option></select></label>
+      <div class="vcrow"><span>Folder</span><button type="button" class="vcFolderBtn" aria-haspopup="listbox" aria-expanded="false"></button></div>
       <input type="hidden" name="folder">
       <div class="vcPick" hidden>
         <div class="vcPickBar">
@@ -770,7 +770,8 @@
         <option value="none">None (identical copy)</option>
       </select></label>
       <label class="vc-spec"><span>Spec</span><select name="spec"></select></label>
-      <label class="vc-auto"><span>Admin password</span><input name="adminPassword" type="password" autocomplete="new-password" placeholder="Windows only; not saved"></label>
+      <label class="vc-auto"><span>GuestOS user</span><select name="userId"></select></label>
+      <label class="vc-auto vc-pw"><span>GuestOS password</span><input name="adminPassword" type="password" autocomplete="new-password" placeholder="Windows Administrator; not saved"></label>
       <label class="vc-auto"><span>Time zone index</span><input name="timeZone" type="number" value="135" title="Windows time zone: 135 = Israel, 85 = GMT"></label>
       <label class="row vccheck"><input name="powerOn" type="checkbox" checked> Power on after creation</label>
       <p class="vcErr hint" role="alert"></p>
@@ -793,13 +794,12 @@
     <form id="vcHostForm" class="vcform">
       <h3></h3>
       <p class="hint muted">Renames the computer inside the guest through VMware Tools. The VM keeps its name in vCenter.</p>
-      <label class="vch-one"><span>New hostname</span><input name="hostname" autocomplete="off" spellcheck="false" maxlength="63"></label>
-      <div class="vch-many">
-        <div class="vcrow"><span>Number them</span><div class="vcfill"><input name="prefix" placeholder="prefix, e.g. web-" autocomplete="off" spellcheck="false"><button type="button" class="sm vcFill">Fill</button></div></div>
-        <div class="vchosts"><table class="grid"><thead><tr><th>VM</th><th>New hostname</th></tr></thead><tbody></tbody></table></div>
-      </div>
-      <label><span>Guest user</span><input name="user" required autocomplete="off" spellcheck="false" placeholder="root or an administrator"></label>
-      <label><span>Guest password</span><input name="password" type="password" required autocomplete="new-password" placeholder="not saved"></label>
+      <label class="vch-one"><span>New Guest OS hostname</span><input name="hostname" autocomplete="off" spellcheck="false" maxlength="63"></label>
+      <label class="vch-many"><span class="lt">New Guest OS hostname<span class="qhelp" tabindex="-1" data-tip="Same as VM: the VM name, made valid as a hostname (Windows: up to 15 characters). Auto Name: OS type + a unique identifier from the VM's BIOS UUID, e.g. win-3fa9c21b or linux-7d04e8aa.">i</span></span>
+        <select name="naming"><option value="vm">Same as VM</option><option value="auto">Auto Name</option></select></label>
+      <label><span>Guest user</span><select name="userId"></select></label>
+      <label class="vch-own"><span>Username</span><input name="user" required autocomplete="off" spellcheck="false" placeholder="root or an administrator"></label>
+      <label class="vch-own"><span>Password</span><input name="password" type="password" required autocomplete="new-password" placeholder="not saved"></label>
       <label class="row vccheck"><input name="restart" type="checkbox"> Restart the guest afterwards (Windows needs it)</label>
       <p class="vcErr hint" role="alert"></p>
       <menu><span class="grow"></span><button type="button" class="vcCancel">Cancel</button><button class="primary vcGo">Rename</button></menu>

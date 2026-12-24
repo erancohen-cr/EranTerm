@@ -3,7 +3,7 @@
 // Connections are pinned to the approved certificate by vcenter.js.
 const http = require('node:http');
 const net = require('node:net');
-const { pinnedAgent } = require('./vcenter');
+const { pinnedAgent, hostnameFor } = require('./vcenter');
 
 const escape = s => String(s ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/[<>&"']/g, c => `&#${c.charCodeAt(0)};`);
 const unescape = s => s.replace(/&(#x?[0-9a-f]+|lt|gt|amp|quot|apos);/gi, (m, e) => (e[0] === '#'
@@ -148,12 +148,22 @@ async function runInGuest(api, vm, auth, program, args) {
 }
 
 async function rename(api, vm, o, item) {
-  const name = String(item.newName || '');
-  if (!HOSTNAME.test(name)) throw new Error(`“${name}” is not a valid hostname (letters, digits and “-”, up to 63)`);
   const guest = await api.property('VirtualMachine', vm, 'guest');
   if (str(guest, 'toolsRunningStatus') !== 'guestToolsRunning') throw new Error('VMware Tools is not running (the VM must be powered on, with Tools installed)');
-  const windows = str(guest, 'guestFamily') === 'windowsGuest';
+  const family = str(guest, 'guestFamily'), windows = family === 'windowsGuest';
+  let name = String(item.newName || '');
+  if (o.naming === 'vm') name = hostnameFor(item.name, windows);
+  if (o.naming === 'auto') { // OS type + the end of the BIOS UUID, which the guest sees as its hardware id
+    const uuid = (await api.property('VirtualMachine', vm, 'config.uuid'))?.text.replace(/[^0-9a-f]/gi, '').toLowerCase() || '';
+    if (uuid.length < 8) throw new Error('vCenter gives no UUID for this VM');
+    name = `${windows ? 'win' : { linuxGuest: 'linux', darwinGuestFamily: 'mac' }[family] || 'vm'}-${uuid.slice(-8)}`;
+  }
+  item.newName = name; // for the audit log
+  if (!HOSTNAME.test(name)) throw new Error(`“${name}” is not a valid hostname (letters, digits and “-”, up to 63)`);
   if (windows && (name.length > 15 || /^\d+$/.test(name))) throw new Error('A Windows name has up to 15 characters and not only digits');
+  o.taken ||= new Set(); // names computed here can collide: truncated VM names, copied VMs
+  if (o.taken.has(name.toLowerCase())) throw new Error(`Another VM already gets the name “${name}”`);
+  o.taken.add(name.toLowerCase());
   const auth = `<auth xsi:type="NamePasswordAuthentication"><interactiveSession>false</interactiveSession><username>${escape(o.user)}</username><password>${escape(o.password)}</password></auth>`;
   // name passed HOSTNAME above, so it is safe inside these command lines
   const code = windows
@@ -162,6 +172,10 @@ async function rename(api, vm, o, item) {
     : await runInGuest(api, vm, auth, '/bin/sh', `-c "hostnamectl set-hostname ${name}${o.restart ? ' && shutdown -r +1' : ''}"`);
   if (code !== 0) throw new Error(`The guest refused (exit code ${code}). The account needs ${windows ? 'administrator' : 'root'} rights.`);
 }
+
+// A new VM folder under `parent` → its id.
+const createFolder = (vc, password, parent, name) => withSession(vc, password, async api =>
+  str(await api.call('CreateFolder', 'Folder', parent, `<name>${escape(name)}</name>`), 'returnval'));
 
 // A VM's snapshots as a flat list, parents before children.
 async function readList(api, vm) {
@@ -217,4 +231,4 @@ async function run(vc, password, vms, options, pollMs) {
   }, pollMs);
 }
 
-module.exports = { parseXml, list, run, recentTasks, closeFeeds, HOSTNAME };
+module.exports = { createFolder, parseXml, list, run, recentTasks, closeFeeds, HOSTNAME };

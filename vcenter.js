@@ -63,7 +63,7 @@ function request(agent, vc, method, path, headers = {}, send) {
         try { body = text ? JSON.parse(text) : null; } catch { /* an HTML error page */ }
         if (res.statusCode >= 200 && res.statusCode < 300 && (body !== null || !text)) return resolve(body);
         const e = new Error(res.statusCode === 401 ? 'vCenter rejected the user name or password.'
-          : body?.messages?.[0]?.default_message
+          : body?.messages?.map(m => m.default_message?.slice(0, 200)).join(' ') // the first line is generic, the next ones name the bad field
             || (res.statusCode === 404 ? `${vc.host} has no vSphere REST API (vCenter 7.0U2 or later is needed).` : `vCenter error ${res.statusCode}`));
         e.type = body?.error_type || '';
         reject(e);
@@ -172,7 +172,7 @@ function autoSpec({ windows, hostname, adminPassword, timeZone, nics }) {
         },
       },
     } : { linux_config: { hostname: computer_name, domain: 'localdomain' } },
-    global_dns_settings: {},
+    global_DNS_settings: {}, // this exact case: vCenter rejects global_dns_settings, whatever its docs say
     interfaces: Array.from({ length: nics }, () => ({ adapter: { ipv4: { type: 'DHCP' } } })),
   };
 }
@@ -200,6 +200,7 @@ function cloneVm(vc, password, o, onProgress = () => {}, pollMs = 2000) {
     // a task names the VM "vm-12:<vCenter instance uuid>"; the /api/vcenter paths want "vm-12"
     const vm = String(await waitTask(call, task, onProgress, pollMs)).split(':')[0];
     const base = `/api/vcenter/vm/${id(vm)}`;
+    let step = 'setting the MAC address';
     try {
       // a manual MAC is copied as is: give the clone a generated one
       const nics = await call(`${base}/hardware/ethernet`);
@@ -207,6 +208,7 @@ function cloneVm(vc, password, o, onProgress = () => {}, pollMs = 2000) {
         const path = `${base}/hardware/ethernet/${id(nic)}`;
         if ((await call(path)).mac_type === 'MANUAL') await call(path, 'PATCH', { mac_type: 'GENERATED' });
       }
+      step = 'guest customization';
       if (o.customize === 'spec') await call(`${base}/guest/customization`, 'PUT', { name: o.spec });
       if (o.customize === 'auto') {
         const windows = /win/i.test((await call(base)).guest_OS || '');
@@ -215,8 +217,9 @@ function cloneVm(vc, password, o, onProgress = () => {}, pollMs = 2000) {
           spec: autoSpec({ windows, hostname: hostnameFor(o.name, windows), adminPassword: o.adminPassword, timeZone: Number(o.timeZone) || 135, nics: nics.length }),
         });
       }
+      step = 'power on';
       if (o.powerOn) await call(`${base}/power?action=start`, 'POST');
-    } catch (e) { throw new Error(`${o.name} was created and left powered off, but: ${e.message}`); }
+    } catch (e) { throw new Error(`${o.name} was created and left powered off, but ${step} failed: ${e.message}`); }
     return { id: vm };
   });
 }

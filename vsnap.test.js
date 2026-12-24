@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { fingerprint } = require('./vcenter');
-const { parseXml, list, run, recentTasks, closeFeeds } = require('./vsnap');
+const { createFolder, parseXml, list, run, recentTasks, closeFeeds } = require('./vsnap');
 
 const envelope = body => `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>`;
 const val = xml => envelope(`<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><obj type="x">1</obj><propSet><name>p</name><val>${xml}</val></propSet></objects></returnval></RetrievePropertiesExResponse>`);
@@ -30,6 +30,7 @@ async function fakeVcenter(t) {
       if (method === 'RetrievePropertiesEx') {
         if (body.includes('TraversalSpec')) return res.end(envelope(`<RetrievePropertiesExResponse><returnval><objects><obj type="Task">task-9</obj><propSet><name>info</name><val><name>PowerOnVM_Task</name><entityName>web1</entityName><state>running</state><progress>40</progress><reason><userName>VSPHERE\\eran</userName></reason><queueTime>2026-12-24T10:00:00Z</queueTime></val></propSet></objects></returnval></RetrievePropertiesExResponse>`));
         if (body.includes('<pathSet>guest</pathSet>')) return res.end(val(`<toolsRunningStatus>${body.includes('vm-off') ? 'guestToolsNotRunning' : 'guestToolsRunning'}</toolsRunningStatus><guestFamily>${body.includes('vm-win') ? 'windowsGuest' : 'linuxGuest'}</guestFamily>`));
+        if (body.includes('<pathSet>config.uuid</pathSet>')) return res.end(val('4225e1a3-1111-2222-3333-44ab3fa9c21b'));
         if (body.includes('GuestOperationsManager')) return res.end(val('pm-1'));
         if (body.includes('<type>Task</type>')) return res.end(val('<state>success</state>'));
         if (body.includes('vm-none')) return res.end(envelope('<RetrievePropertiesExResponse/>'));
@@ -107,8 +108,26 @@ test('renames a guest, and refuses names that do not fit', async t => {
   assert.match(started[0].body, /<password>s&#60;ecret<\/password>/);
 });
 
+test('names guests after their VM or UUID, and refuses a repeat', async t => {
+  const { vc } = await fakeVcenter(t);
+  const names = async (naming, vms) => {
+    const items = vms.map(([id, name]) => ({ id, name, newName: '' }));
+    const out = await run(vc, 'p&w', items, { action: 'rename', naming, user: 'root', password: 'x' }, 1);
+    return items.map((v, i) => (out[i].error ? 'refused' : v.newName));
+  };
+  assert.deepStrictEqual(await names('vm', [['vm-1', 'web_1'], ['vm-win', 'Indigo-Win11-003']]), ['web-1', 'Indigo-Wi11-003']);
+  assert.deepStrictEqual(await names('auto', [['vm-1', 'a'], ['vm-win', 'b']]), ['linux-3fa9c21b', 'win-3fa9c21b']);
+  assert.deepStrictEqual((await names('auto', [['vm-1', 'a'], ['vm-2', 'b']])).sort(), ['linux-3fa9c21b', 'refused']);
+});
+
 test('renames a VM, with the name escaped', async t => {
   const { vc, seen } = await fakeVcenter(t);
   assert.deepStrictEqual(await run(vc, 'p&w', [{ id: 'vm-1', name: 'a', newName: 'b <2>' }], { action: 'renameVm' }, 1), [{ name: 'a', error: '' }]);
   assert.match(seen.find(s => s.method === 'Rename_Task').body, /<_this type="VirtualMachine">vm-1<\/_this><newName>b &#60;2&#62;<\/newName>/);
+});
+
+test('creates a folder under a parent', async t => {
+  const { vc, seen } = await fakeVcenter(t);
+  assert.strictEqual(await createFolder(vc, 'p&w', 'group-v3', 'a & b'), 'task-1');
+  assert.match(seen.find(s => s.method === 'CreateFolder').body, /<_this type="Folder">group-v3<\/_this><name>a &#38; b<\/name>/);
 });
