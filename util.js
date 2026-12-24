@@ -260,14 +260,16 @@ function screenCmd(text, withPrompt = false) {
   return /^(?:sudo\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*)?(?:\S*\/)?screen(?:\s|$)/.test(cmd.trim());
 }
 
-// Localhost terminal history, newest first: [{ c: command, t: last used (ms) }]. Kept by number of commands or by days.
+// Localhost terminal history, newest first: [{ c: command, t: last used (ms) }]. Kept by number of commands or by days; pinned (p) ones always stay.
 const LOCAL_HIST_MAX = 10000; // also the ceiling when kept by days
 const clampInt = (v, max, def) => Math.min(max, Math.max(1, Math.floor(Number(v)) || def));
 const histPolicy = (p = {}) => ({ by: p?.by === 'days' ? 'days' : 'count', count: clampInt(p?.count, LOCAL_HIST_MAX, 500), days: clampInt(p?.days, 3650, 30) });
 function pruneHist(list, policy, now = Date.now()) {
   const p = histPolicy(policy);
   const l = list.map(x => (typeof x === 'string' ? { c: x, t: now } : x)); // entries saved before times were kept
-  return p.by === 'days' ? l.filter(x => x.t > now - p.days * 864e5).slice(0, LOCAL_HIST_MAX) : l.slice(0, p.count);
+  const since = p.by === 'days' ? now - p.days * 864e5 : -Infinity, max = p.by === 'days' ? LOCAL_HIST_MAX : p.count;
+  let n = 0;
+  return l.filter(x => x.p || (x.t > since && n++ < max));
 }
 
 // Nested groups. parents: { group: the group it is in }; a group without an entry is at the top.

@@ -18,6 +18,7 @@
       "!*.test.js",
       "index.html",
       "debug.html",
+      "cmdhist.html",
       "manual.html",
       "privacy.html",
       "terms.html",

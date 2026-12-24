@@ -1298,12 +1298,31 @@ body.vresizing { cursor: row-resize; user-select: none; }
 .vlog::-webkit-scrollbar { width: 11px; height: 11px; }
 .vlog::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 .vlog::-webkit-scrollbar-corner { background: transparent; }
-#actDlg:has(.lhlist) menu [value="cancel"] { display: none; } /* a list to pick from: Close is enough */
-.lhlist { max-height: 340px; overflow: auto; margin: 8px 0; }
-.lhlist button { display: flex; width: 100%; gap: 12px; align-items: baseline; justify-content: space-between; background: none; border-color: transparent; text-align: left; }
-.lhlist button:hover, .lhlist button:focus-visible { background: var(--panel2); }
-.lhlist code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lhlist small { flex: none; }
+/* localhost command history, left of the terminal */
+.lhpanel { width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px; min-height: 0; }
+.lhpanel header { display: flex; align-items: center; }
+.lhpanel header .lhclear .ti { width: 22px; height: 22px; }
+.lhpanel header .lhundock svg { width: 20px; height: 20px; display: block; }
+/* undocked: the list is in its own window (cmdhist.html) */
+.lhpanel.undocked { display: none; }
+.lhpanel input { min-width: 0; }
+.lhpanel small:empty { display: none; }
+.lhlist { flex: 1; overflow: auto; }
+.lhrow { display: flex; align-items: center; border-radius: 6px; }
+.lhrow:hover, .lhrow:focus-within { background: var(--panel2); }
+.lhrow button { background: none; border-color: transparent; }
+.lhrow .lhcmd { flex: 1; min-width: 0; text-align: left; padding: 3px 6px; }
+.lhrow .icon { flex: none; padding: 2px 4px; font-size: 11px; }
+/* actions show on hover / keyboard focus; a pinned command keeps its pin */
+.lhrow:not(:hover, :focus-within) .icon { display: none; }
+.lhrow.pinned:not(:hover, :focus-within) .lhpin { display: inline-block; }
+.lhrow code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.noLhPanel .lhpanel:not(.srv), .lhpanel[hidden] { display: none; }
+.thist.on { color: var(--accent); }
+/* "+ localhost": on the tab row and at the top of the "+" tree */
+#localTab { height: 30px; font-size: 20px; gap: 5px; padding: 0 12px; color: var(--fg); }
+#localTab small { font-size: 13px; }
+.treepop .tplocal { margin-bottom: 6px; text-align: left; }
 .vrow .ln { color: var(--dimmer); min-width: 52px; flex: none; user-select: none; }
 .vrow.info { color: var(--info); border-left-color: #3ddc5f66; }
 .vrow.warn { color: var(--warn); border-left-color: var(--warn); background: #f0a33a0d; }

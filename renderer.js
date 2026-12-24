@@ -1269,6 +1269,7 @@ function renderTreePop() {
   nb.hidden = list.length > 0;
   nb.textContent = q ? `+ New connection "${treePop.querySelector('.tpq').value.trim()}"` : '+ New connection';
 }
+treePop.querySelector('.tplocal').onclick = () => { closeTreePop(); openServer(LOCAL_SERVER); };
 treePop.querySelector('.tpnew').onclick = () => { const q = treePop.querySelector('.tpq').value.trim(); closeTreePop(); editServer({ host: q }, true); };
 function openTreePop() {
   const s = servers.find(x => x.id === shownId && !x.local);
@@ -2630,57 +2631,173 @@ const COMMON_CMDS = [
   'ss -tulpn', 'netstat -an', 'ip addr', 'ping ', 'curl -I ', 'git status', 'git log --oneline -20', 'git pull',
   'chmod +x ', 'chown -R ', 'mkdir -p ', 'rm -rf ', 'cp -r ', 'mv ', 'tar czf ', 'tar xzf ', 'history | tail -50', 'clear', 'exit',
 ];
-const HIST_MAX = 500;
 const histCache = new Map();
-// localhost: entries carry a time and follow Settings → Terminal (localStorage localHist); other servers keep the last HIST_MAX.
+// localhost: entries carry a time and follow Settings → Terminal (localStorage localHist); other servers: see srvHist.
 const localPolicy = () => { try { return histPolicy(JSON.parse(localStorage.getItem('localHist'))); } catch { return histPolicy(); } };
 let localHistList = null;
+function setLocalHist(list) {
+  localHistList = pruneHist(list, localPolicy());
+  try { localStorage.setItem('hist:' + LOCAL, JSON.stringify(localHistList)); } catch { /* no storage: session-only history */ }
+  paintHistPanels();
+}
 function localHist(add) {
   if (!localHistList) { try { localHistList = JSON.parse(localStorage.getItem('hist:' + LOCAL)) || []; } catch { localHistList = []; } }
-  const all = add ? [{ c: add, t: Date.now() }, ...localHistList.filter(x => (x.c ?? x) !== add)] : localHistList;
-  const kept = pruneHist(all, localPolicy());
-  const save = add || kept.length !== localHistList.length || typeof localHistList[0] === 'string';
-  localHistList = kept;
-  if (save) try { localStorage.setItem('hist:' + LOCAL, JSON.stringify(kept)); } catch { /* no storage: session-only history */ }
-  return kept;
+  if (add) setLocalHist([{ c: add, t: Date.now(), p: localHistList.find(x => x.c === add)?.p }, ...localHistList.filter(x => (x.c ?? x) !== add)]);
+  else {
+    const kept = pruneHist(localHistList, localPolicy());
+    if (kept.length !== localHistList.length || typeof localHistList[0] === 'string') setLocalHist(kept);
+  }
+  return localHistList;
 }
-function clearLocalHist() { localHistList = []; try { localStorage.removeItem('hist:' + LOCAL); } catch { /* ignore */ } }
+function clearLocalHist() { localHistList = []; try { localStorage.removeItem('hist:' + LOCAL); } catch { /* ignore */ } paintHistPanels(); }
 localHist(); // expired commands go at startup, not only when a terminal is used
-// History button in the localhost Terminal: click a command to put it at the prompt (not run).
-async function showLocalHist(sess) {
-  const list = localHist(), dlg = $('#actDlg');
+// History panel at the left of the localhost Terminal, filled by every localhost terminal. Double-click (or Enter) copies a
+// command and puts it at the prompt (not run). Open or closed (History in the side menu) is shared by all localhost tabs
+// and remembered (localStorage lhPanel).
+function paintHistPanels() {
+  const open = !document.body.classList.contains('noLhPanel');
+  for (const b of document.querySelectorAll('.lhnav')) { b.classList.toggle('active', open); b.ariaPressed = String(open); }
+  for (const p of document.querySelectorAll('.lhpanel')) p.paint();
+}
+const toggleHistPanel = () => {
+  const open = !document.body.classList.toggle('noLhPanel');
+  try { localStorage.setItem('lhPanel', open ? 'on' : 'off'); } catch { /* not remembered */ }
+  paintHistPanels();
+};
+try { document.body.classList.toggle('noLhPanel', localStorage.getItem('lhPanel') === 'off'); } catch { /* shown */ }
+// A History panel's list: list() newest first, set(list) saves and repaints; import() (servers only) pulls the
+// server's own shell history.
+const histWinPanels = new Map(); // key -> the panel whose undocked window is open
+api.chist.onOp((key, op, a) => histWinPanels.get(key)?.op(op, a));
+api.chist.onClosed(key => histWinPanels.get(key)?.setUndocked(false)); // window closed with its close button: dock back
+api.chist.onBounds((key, b) => histWinPanels.get(key)?.saveBounds(b));
+const localStore = { key: LOCAL, title: 'History · localhost', list: () => localHistList || localHist(), set: l => setLocalHist(l), fkey: 'lhwin',
+  empty: 'Commands you run in localhost terminals are listed here.' };
+async function editHistCmd(x, store) {
+  const inp = el('input', { value: x.c, spellcheck: false });
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#actDlg').close('ok'); } }; // else Enter presses Cancel, the first button
+  if (!await ask({ title: 'Edit command', ok: 'Save', body: inp })) return;
+  const c = inp.value.trim();
+  if (c) store.set(store.list().filter(y => y === x || y.c !== c).map(y => (y === x ? { ...y, c } : y)));
+}
+async function clearHistList(store) {
+  if (!await ask({ title: 'Clear the history list?', ok: 'Clear', danger: true, body: 'Every command that is not pinned is deleted. This cannot be undone.' })) return;
+  store.set(store.list().filter(x => x.p));
+}
+function makeHistPanel(curSess, store = localStore) {
   const inp = el('input', { type: 'search', placeholder: 'Search commands…', spellcheck: false });
   const box = el('div', { className: 'lhlist' }), note = el('small', { className: 'muted' });
-  let pick = '';
-  const paint = () => {
-    const f = inp.value.toLowerCase(), hit = list.filter(x => x.c.toLowerCase().includes(f)), top = hit.slice(0, 500);
-    box.replaceChildren(...top.map(x => el('button', { type: 'button', title: x.c, onclick: () => { pick = x.c; dlg.close(''); } },
-      el('code', { textContent: x.c }), el('small', { className: 'muted', textContent: new Date(x.t).toLocaleString() }))));
-    note.textContent = !list.length ? 'No commands yet. Commands you run in localhost terminals are listed here.'
-      : `${hit.length.toLocaleString()} command${hit.length === 1 ? '' : 's'}${hit.length > top.length ? `, the newest ${top.length} shown` : ''}. Click one to put it at the prompt.`;
+  const clear = el('button', { type: 'button', className: 'icon danger lhclear', title: 'Clear list: delete every command that is not pinned', onclick: () => clearHistList(store) }, tiSvg('trash'));
+  const undock = el('button', { type: 'button', className: 'icon lhundock', title: 'Undock: open in its own window', 'aria-label': 'Undock', onclick: () => setUndocked(true) });
+  undock.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="12" height="11" rx="2"/><path d="M9 5h10a2 2 0 0 1 2 2v9"/></svg>'; // static markup, same icon as the log History page's "Undocked"
+  const imp = store.import ? iconBtn('⟳', 'Import From Server', () => panel.importNow(), 'icon lhimport') : null;
+  const head = el('header', {}, el('b', { textContent: 'History' }), el('span', { className: 'grow' }), imp, undock, clear);
+  const panel = el('aside', { className: 'lhpanel' }, head, inp, note, box);
+  // Undocked: the list moves to its own OS window (cmdhist.html, any monitor, resizable); this panel hides and keeps the
+  // list, sends it there (sendState) and applies what the user does there (panel.op). Open/closed and bounds: localStorage store.fkey.
+  const undocked = () => panel.classList.contains('undocked');
+  const fget = () => { try { return JSON.parse(localStorage.getItem(store.fkey)) || {}; } catch { return {}; } };
+  const fset = o => { try { localStorage.setItem(store.fkey, JSON.stringify({ ...fget(), ...o })); } catch { /* not remembered */ } };
+  function setUndocked(on, save = true) {
+    panel.classList.toggle('undocked', on);
+    if (on) {
+      histWinPanels.set(store.key, panel);
+      const b = fget();
+      api.chist.open(store.key, store.title, b.w ? b : null);
+    } else if (histWinPanels.get(store.key) === panel) {
+      histWinPanels.delete(store.key);
+      api.chist.close(store.key);
+    }
+    if (save) fset({ on });
+  }
+  panel.setUndocked = setUndocked;
+  panel.isUndocked = undocked;
+  panel.saveBounds = b => fset(b);
+  const sendState = () => { if (undocked()) api.chist.state(store.key, { title: store.title, list: store.list(), empty: store.empty, canImport: !!store.import, busy }); };
+  panel.op = (op, a) => {
+    const list = () => store.list();
+    if (op === 'ready') sendState();
+    else if (op === 'use') use(a, false); // the window copied it
+    else if (op === 'pin') store.set(list().map(y => (y.c === a ? { ...y, p: !y.p } : y)));
+    else if (op === 'del') store.set(list().filter(y => y.c !== a));
+    else if (op === 'edit') { const c = String(a?.to || '').trim(); if (c) store.set(list().filter(y => y.c === a.from || y.c !== c).map(y => (y.c === a.from ? { ...y, c } : y))); }
+    else if (op === 'clear') store.set(list().filter(x => x.p)); // the window asked first
+    else if (op === 'import') panel.importNow();
+    else if (op === 'dock') setUndocked(false);
   };
-  inp.oninput = paint; paint();
-  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('button')?.click(); } };
-  const done = ask({ title: 'Localhost history', ok: 'Close', body: [inp, box, note] });
-  inp.focus();
-  await done;
-  if (pick && sess?.t.id) sess.t.term.input(pick); // through onData, as if typed
-  sess?.t.term.focus();
+  const use = (c, copy = true) => {
+    if (copy) navigator.clipboard.writeText(c).catch(() => toast('Could not copy to the clipboard'));
+    const sess = curSess();
+    if (sess?.t.id) sess.t.term.input(c); // through onData, as if typed
+    sess?.t.term.focus();
+  };
+  const row = x => el('div', { className: 'lhrow' + (x.p ? ' pinned' : '') },
+    el('button', { type: 'button', className: 'lhcmd', title: `${x.c}\n${x.t ? new Date(x.t).toLocaleString() + '\n' : ''}Double-click: copy and paste to the terminal`,
+      ondblclick: () => use(x.c), onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); use(x.c); } } }, el('code', { textContent: x.c })),
+    iconBtn('📌', x.p ? 'Unpin' : 'Pin to the top', () => store.set(store.list().map(y => (y === x ? { ...y, p: !y.p } : y))), 'icon lhpin'),
+    iconBtn('✎', 'Edit', () => editHistCmd(x, store)),
+    iconBtn('×', 'Delete', () => store.set(store.list().filter(y => y !== x))));
+  let busy = false;
+  panel.paint = () => {
+    sendState();
+    const list = store.list(), f = inp.value.toLowerCase(), hit = list.filter(x => x.c.toLowerCase().includes(f));
+    const top = [...hit.filter(x => x.p), ...hit.filter(x => !x.p)].slice(0, 500);
+    box.replaceChildren(...top.map(row));
+    clear.disabled = list.every(x => x.p);
+    note.textContent = busy ? 'Importing the shell history from the server…' : !list.length ? store.empty
+      : !hit.length ? 'No matches' : hit.length > top.length ? `${top.length} of ${hit.length.toLocaleString()} shown` : '';
+  };
+  panel.importNow = async () => {
+    if (busy) return;
+    busy = true; if (imp) imp.disabled = true; panel.paint();
+    try {
+      const n = await store.import();
+      toast(n ? `Imported ${n.toLocaleString()} command${n === 1 ? '' : 's'} from the server's shell history` : "No new commands in the server's shell history");
+    } catch (e) { toast(`History import: ${cleanErr(e)}`, true); }
+    busy = false; if (imp) imp.disabled = false; panel.paint();
+  };
+  inp.oninput = panel.paint;
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const first = box.querySelector('code'); if (first) use(first.textContent); } };
+  if (fget().on) setUndocked(true, false); // it was undocked when the app last closed
+  return panel;
 }
-function getHist(serverId) {
-  if (serverId === LOCAL) return localHist().map(x => x.c);
+// Other servers: [{ c, t?, p? }] newest first in localStorage hist:<id> (older versions kept plain strings), at most
+// SRV_HIST_MAX unpinned. Commands run here are added as you type them; Import adds the server's own shell history.
+const SRV_HIST_MAX = 1000;
+function srvHist(serverId) {
   if (!histCache.has(serverId)) {
     let h = [];
     try { h = JSON.parse(localStorage.getItem('hist:' + serverId)) || []; } catch { /* no storage: session-only history */ }
-    histCache.set(serverId, h);
+    histCache.set(serverId, h.map(x => (typeof x === 'string' ? { c: x } : x)));
   }
   return histCache.get(serverId);
 }
-function pushHist(serverId, cmd) {
-  if (serverId === LOCAL) return localHist(cmd);
-  const h = [cmd, ...getHist(serverId).filter(x => x !== cmd)].slice(0, HIST_MAX);
+function setSrvHist(serverId, list) {
+  let n = 0;
+  const h = list.filter(x => x.p || n++ < SRV_HIST_MAX);
   histCache.set(serverId, h);
   try { localStorage.setItem('hist:' + serverId, JSON.stringify(h)); } catch { /* ignore */ }
+  for (const p of document.querySelectorAll('.lhpanel.srv')) if (p.dataset.sid === serverId) p.paint();
+}
+// Imported commands go after the ones already listed (those were run here, so they are newer); returns how many were new.
+async function importSrvHist(serverId, connId) {
+  if (!connId) throw new Error('not connected to the server yet');
+  const got = await api.ssh.shellHist(connId), cur = srvHist(serverId), have = new Set(cur.map(x => x.c));
+  const add = got.filter(x => !have.has(x.c));
+  if (add.length) setSrvHist(serverId, [...cur, ...add]);
+  return add.length;
+}
+const srvStore = (serverId, conn, name) => ({ key: serverId, title: `History · ${name}`, list: () => srvHist(serverId), set: l => setSrvHist(serverId, l), fkey: 'shwin',
+  import: () => importSrvHist(serverId, conn()),
+  empty: "Commands you run on this server, and the server's own shell history (⟳ imports it), are listed here." });
+function getHist(serverId) {
+  if (serverId === LOCAL) return localHist().map(x => x.c);
+  return srvHist(serverId).map(x => x.c);
+}
+function pushHist(serverId, cmd) {
+  if (serverId === LOCAL) return localHist(cmd);
+  const old = srvHist(serverId);
+  setSrvHist(serverId, [{ c: cmd, t: Date.now(), p: old.find(x => x.c === cmd)?.p }, ...old.filter(x => x.c !== cmd)]);
 }
 
 // Terminal Ask AI bar: hidden/shown for all servers at once, remembered (localStorage termAi).
@@ -3721,8 +3838,31 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     q('.trec').disabled = !active;
     q('.trec').title = on ? 'Stop recording this session (asks to save it)' : 'Record this session: its text so far plus everything after, until you stop';
   };
-  q('.thist').hidden = !s.local;
-  q('.thist').onclick = () => showLocalHist(active);
+  if (s.local) {
+    const hp = makeHistPanel(() => active);
+    q('.panel.term').prepend(hp);
+    q('.lhnav').hidden = false;
+    q('.lhnav').onclick = toggleHistPanel;
+    paintHistPanels();
+  } else { // other servers: 🕘 on the terminal toolbar opens this server's History; the first open imports its shell history
+    const hb = q('.thist');
+    let hp = null;
+    hb.hidden = false;
+    hb.onclick = () => {
+      const first = !hp;
+      if (first) {
+        hp = makeHistPanel(() => active, srvStore(s.id, () => v.connId, s.name));
+        hp.classList.add('srv');
+        hp.dataset.sid = s.id;
+        q('.panel.term').prepend(hp);
+      } else if (hp.isUndocked()) return hp.setUndocked(true, false); // in its own window: bring that to the front
+      else hp.hidden = !hp.hidden;
+      hb.classList.toggle('on', !hp.hidden);
+      hb.ariaPressed = String(!hp.hidden);
+      if (!hp.hidden) hp.paint();
+      if (first) hp.importNow();
+    };
+  }
   q('.trec').onclick = async () => {
     if (!active) return;
     if (!recs.has(active)) { recStart(active); toast(`Recording ${s.name} / ${active.title}`); }
@@ -5255,6 +5395,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   };
   v.dispose = () => {
     api.hist.destroy(s.id);
+    if (histWinPanels.has(s.id)) { histWinPanels.delete(s.id); api.chist.close(s.id); } // its undocked History window
     alertState.delete(s.id);
     clearInterval(statsTimer);
     clearInterval(invTimer);

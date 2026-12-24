@@ -15,6 +15,7 @@ const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
 const screens = require('./screens');
+const shellhist = require('./shellhist');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -363,6 +364,32 @@ ipcMain.on('hist:destroy', (_e, sid) => {
   hists.delete(sid);
 });
 ipcMain.on('hist:request', (_e, sid, op) => send('ui:hist', sid, op)); // a History page asked to dock / undock / close
+// ---- command History panel undocked into its own OS window (cmdhist.html). The terminal page owns the list: the window
+// shows what it sends (chist:state) and sends back what the user does (chist:op). key: LOCAL or a server id ----
+const chistWins = new Map();
+ipcMain.handle('chist:open', (_e, key, title, b) => {
+  const old = chistWins.get(key);
+  if (old && !old.isDestroyed()) { old.show(); old.focus(); return; }
+  const pos = b && Number.isFinite(b.x) && Number.isFinite(b.y) ? { x: Math.round(b.x), y: Math.round(b.y) } : {};
+  const w = new BrowserWindow({ width: Math.round(b?.w || 380), height: Math.round(b?.h || 540), ...pos, minWidth: 220, minHeight: 180,
+    title: String(title || 'History'), backgroundColor: '#0b0d10', webPreferences: histPrefs });
+  w.setMenuBarVisibility(false);
+  chistWins.set(key, w);
+  let t;
+  const saveBounds = () => { clearTimeout(t); t = setTimeout(() => { if (!w.isDestroyed()) { const r = w.getBounds(); send('chist:bounds', key, { x: r.x, y: r.y, w: r.width, h: r.height }); } }, 400); };
+  w.on('resize', saveBounds);
+  w.on('move', saveBounds);
+  w.on('closed', () => { clearTimeout(t); if (chistWins.get(key) === w) { chistWins.delete(key); send('chist:closed', key); } });
+  w.loadFile('cmdhist.html', { query: { key: String(key) } });
+  win?.once('closed', () => { if (!w.isDestroyed()) w.close(); });
+});
+ipcMain.on('chist:state', (_e, key, st) => { const w = chistWins.get(key); if (w && !w.isDestroyed()) w.webContents.send('chist:state', st); });
+ipcMain.on('chist:op', (_e, key, op, arg) => { if (op === 'use') win?.focus(); send('chist:op', key, op, arg); }); // use: paste, then type in the terminal
+ipcMain.on('chist:close', (_e, key) => {
+  const w = chistWins.get(key);
+  chistWins.delete(key); // docked by the page itself: no chist:closed back
+  if (w && !w.isDestroyed()) w.close();
+});
 ipcMain.handle('log:dockMode', () => logMode);
 // Deferred: the page that asked is destroyed by the switch.
 ipcMain.handle('log:dock', (_e, mode) => {
@@ -1211,6 +1238,9 @@ ipcMain.handle('ssh:netq', async (_e, connId, target) => {
 });
 ipcMain.handle('ssh:top', async (_e, connId, sortBy) =>
   parseTop(await exec(getConn(connId).conn, TOP_CMD(sortBy === 'mem' ? 'mem' : 'cpu'))));
+// The server's own shell history (bash / zsh / fish / sh, or PowerShell on Windows) for its History panel.
+ipcMain.handle('ssh:shellHist', async (_e, connId) =>
+  shellhist.parseHist(await exec(getConn(connId).conn, shellhist.histCmd(await isWin(connId)))));
 
 // Inventory: one section per call, loaded when its tab opens (see inventory.js).
 ipcMain.handle('inv:get', async (_e, connId, section) => {

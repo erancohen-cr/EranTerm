@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>History</title>
+<style>
+  :root { --bg: #0b0d10; --panel: #111418; --panel2: #161a1f; --line: #232830; --fg: #e3e6eb; --muted: #7d8590; --accent: #3ddc5f; --error: #f05252; color-scheme: dark; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f6f7f9; --panel: #fff; --panel2: #eef0f3; --line: #d9dde3; --fg: #1d2127; --muted: #626b76; --accent: #1a9a3a; --error: #d23c3c; color-scheme: light; }
+  }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; flex-direction: column; gap: 8px; padding: 8px; box-sizing: border-box; }
+  header { display: flex; align-items: center; gap: 2px; }
+  header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button { background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; cursor: pointer; font: inherit; }
+  button.icon { background: transparent; border-color: transparent; color: var(--muted); padding: 3px 6px; }
+  button.icon:hover { color: var(--fg); background: var(--panel2); border-color: var(--line); }
+  button.icon.danger:hover { color: var(--error); }
+  button:disabled { opacity: .4; cursor: default; }
+  header svg { width: 20px; height: 20px; display: block; }
+  header #clear svg { width: 22px; height: 22px; }
+  input { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; min-width: 0; }
+  #note { color: var(--muted); }
+  #note:empty { display: none; }
+  #list { flex: 1; overflow: auto; }
+  .row { display: flex; align-items: center; border-radius: 6px; }
+  .row:hover, .row:focus-within { background: var(--panel2); }
+  .row .cmd { flex: 1; min-width: 0; text-align: left; background: none; border-color: transparent; padding: 3px 6px; }
+  .row .icon { flex: none; padding: 2px 4px; font-size: 11px; }
+  .row:not(:hover, :focus-within) .icon { display: none; }
+  .row.pinned:not(:hover, :focus-within) .pin { display: inline-block; }
+  .row code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, Menlo, Consolas, monospace; }
+  .row input { flex: 1; font: 12px ui-monospace, Menlo, Consolas, monospace; }
+</style>
+</head>
+<body>
+  <header>
+    <b id="title">History</b>
+    <button id="imp" class="icon" title="Import From Server" aria-label="Import From Server" hidden>⟳</button>
+    <button id="dock" class="icon" title="Dock back next to the terminal" aria-label="Dock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="3" y="4" width="7" height="16" rx="1" fill="currentColor" stroke="none" opacity=".4"/></svg></button>
+    <button id="clear" class="icon danger" title="Clear list: delete every command that is not pinned" aria-label="Clear list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg></button>
+  </header>
+  <input id="q" type="search" placeholder="Search commands…" spellcheck="false">
+  <small id="note"></small>
+  <div id="list"></div>
+  <script src="cmdhist.js"></script>
+</body>
+</html>

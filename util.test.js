@@ -217,6 +217,9 @@ test('localhost history is kept by number of commands or by days; old plain entr
   assert.deepStrictEqual(pruneHist(list, { by: 'count', count: 2 }, now).map(x => x.c), ['a', 'b']);
   assert.deepStrictEqual(pruneHist(list, { by: 'days', days: 7, count: 1 }, now).map(x => x.c), ['a', 'b']);
   assert.deepStrictEqual(pruneHist(['ls'], { by: 'days', days: 1 }, now), [{ c: 'ls', t: now }]);
+  const pinned = [list[0], { ...list[2], p: true }];
+  assert.deepStrictEqual(pruneHist(pinned, { by: 'days', days: 1 }, now).map(x => x.c), ['a', 'c']);
+  assert.deepStrictEqual(pruneHist([...list, pinned[1]], { by: 'count', count: 1 }, now).map(x => x.c), ['a', 'c']);
   assert.deepStrictEqual(histPolicy(null), { by: 'count', count: 500, days: 30 });
   assert.strictEqual(histPolicy({ count: 1e9 }).count, 10000);
 });
