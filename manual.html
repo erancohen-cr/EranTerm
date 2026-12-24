@@ -17,8 +17,13 @@
   h3 { margin: 18px 0 4px; font-size: 15px; }
   p, li { color: var(--fg); }
   .muted { color: var(--muted); }
-  nav { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 18px 0; columns: 2; }
-  nav a { display: block; color: var(--accent); text-decoration: none; }
+  nav { position: fixed; top: var(--top, 49px); right: 0; bottom: 0; width: 230px; box-sizing: border-box; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 14px; font-size: 13px; }
+  nav b { display: block; margin-bottom: 6px; }
+  nav a { display: block; color: var(--accent); text-decoration: none; padding: 1px 0; }
+  nav a:hover { text-decoration: underline; }
+  body:not(.notoc) main { margin-right: max(230px, calc((100% - 760px) / 2)); }
+  body.notoc nav { display: none; }
+  @media print { nav, header.top { display: none; } body:not(.notoc) main { margin-right: auto; } }
   a { color: var(--accent); }
   kbd, code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Menlo, monospace; }
   pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow: auto; }
@@ -33,27 +38,25 @@
   header.top input { width: 220px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; font: inherit; }
   header.top input:focus { outline: 0; border-color: var(--accent); }
   header.top .grow { flex: 1; }
-  h2, nav { scroll-margin-top: 56px; }
+  h2 { scroll-margin-top: 56px; }
 </style>
 </head>
 <body>
 <header class="top">
   <a class="logo" href="#" title="Top">Eran<span>Term</span> <small class="muted">Manual</small></a>
   <span class="menu">
-    <a href="#toc" title="Table of contents">☰ Contents</a>
+    <button id="tocbtn" title="Show or hide the contents" aria-controls="toc" aria-expanded="true">☰ Contents</button>
     <button id="print" title="Print or save as PDF">⎙ Print</button>
   </span>
   <span class="grow"></span>
   <input id="q" type="search" placeholder="Search the manual…  (Enter = next, Shift+Enter = previous)" autocomplete="off">
   <span class="menu"><button id="close" title="Close the manual (Esc)">✕ Close</button></span>
 </header>
-<main>
-  <h1 class="brand">Eran<span>Term</span></h1>
-  <p class="muted">User Manual. A local-first desktop manager for your servers: terminals, files, logs, metrics, deployments, and an AI assistant that only runs what you approve.</p>
-
-  <nav id="toc">
+  <nav id="toc" aria-label="Contents">
+    <b>Contents</b>
     <a href="#start">Getting started</a>
     <a href="#home">Home: servers &amp; groups</a>
+    <a href="#vcenter">vCenter (virtual machines)</a>
     <a href="#users">Users (saved logins)</a>
     <a href="#rdp">Windows &amp; RDP</a>
     <a href="#files">File Manager</a>
@@ -74,6 +77,10 @@
     <a href="privacy.html">Privacy Policy</a>
     <a href="terms.html">Terms &amp; Conditions</a>
   </nav>
+<main>
+  <h1 class="brand">Eran<span>Term</span></h1>
+  <p class="muted">User Manual. A local-first desktop manager for your servers: terminals, files, logs, metrics, deployments, and an AI assistant that only runs what you approve.</p>
+
 
   <h2 id="start">Getting started</h2>
   <ol>
@@ -89,6 +96,8 @@
   <h2 id="home">Home: servers &amp; groups</h2>
   <ul>
     <li><b>Search</b> filters by name, IP, user, or tag.</li>
+    <li><b>Select several servers</b>: <kbd>Cmd</kbd>-click (Windows: <kbd>Ctrl</kbd>-click) adds or removes one, <kbd>Shift</kbd>-click selects the range from the last one. Right-click a selected server for actions on all of them: <b>Connect all</b>, mute, <b>Refresh hosts names</b>, <b>Edit Servers (bulk)…</b> and delete. A normal click or <kbd>Esc</kbd> clears the selection; rows you filter or fold away leave it.</li>
+    <li>The search and view buttons stay at the top while you scroll. In a narrow window the space between the button groups closes up before the row wraps.</li>
     <li><b>All Servers</b>, <b>Favorites</b>, and each <b>group</b> in the side menu filter the table. Click a column header to sort.</li>
     <li><b>Servers in the side menu</b>: choose how in Settings → General → <b>All Servers menu</b>. <b>Server list</b> always shows every server under its group: click one to select it and see its details, double-click it (or press <kbd>Enter</kbd>) to connect. <b>Tree view</b> starts folded and connects on a single click. <b>Single item</b> shows no servers.</li>
     <li><b>Groups</b>: click <b>＋</b> next to <i>Groups</i> to create one, or type a new group name when you edit a server. You can rename or delete a group from its row; deleting a group keeps its servers.</li>
@@ -104,6 +113,63 @@
     <li>The <b>Alerts</b> column shows servers that are over a CPU, memory, or disk limit you set (see <a href="#metrics">Metrics</a>).</li>
     <li><b>Choose the fields</b>: on <b>All Servers</b> and on the <b>Environments</b> page, click the columns button next to the view buttons and tick what to show, e.g. address, type, tags, details, last seen. Each page and each view keeps its own choice; <b>Reset to default</b> brings back the original one.</li>
     <li><b>‹</b> folds the side menu down to icons.</li>
+  </ul>
+
+  <h2 id="vcenter">vCenter (virtual machines)</h2>
+  <p><b>vCenter</b> in the left menu lists the virtual machines of your vCenter servers, like vSphere’s <i>VMs and Templates</i>: vCenter → datacenter → folders → VMs. VM templates are not listed.</p>
+
+  <h3>Add a vCenter</h3>
+  <ul>
+    <li>Click <b>＋</b>, enter the address (<code>host</code> or <code>host:port</code>), an environment, and a username and password or one of your saved <a href="#users">Users</a>.</li>
+    <li>The first time, compare the certificate’s SHA-256 fingerprint and click <b>Trust certificate</b>. Your password is only sent to that certificate; if it changes, you are asked again.</li>
+    <li>The password is encrypted on this computer. The <a href="#account">Google backup</a> keeps the vCenter entry without it.</li>
+    <li>Hover the vCenter row to refresh, edit or remove it. Removing it changes nothing in vCenter.</li>
+  </ul>
+
+  <h3>The list</h3>
+  <ul>
+    <li>Search by VM or folder name, or filter by power state: <b>green</b> = powered on, <b>red</b> = powered off, <b>grey</b> = suspended.</li>
+    <li>Toolbar: collapse or expand all, <b>tree</b> or <b>table</b> view, export to CSV, Recent Tasks, and refresh.</li>
+    <li>Click a VM for its details on the right (guest OS, host name and IP address come from VMware Tools).</li>
+    <li><b>▶ Connect</b> (or a double-click) opens the saved server that has the VM’s address; if there is none, the New connection window opens filled in. <b>Add as server…</b> only saves it.</li>
+  </ul>
+
+  <h3>Actions on a VM, a folder or a selection</h3>
+  <ul>
+    <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename its hostname, snapshots, and cloning.</li>
+    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Roll back to last snapshot, Rename hostnames and Export to CSV, for every VM under it, subfolders included.</li>
+    <li><b>Select several VMs</b> with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>-click and <kbd>Shift</kbd>-click, then right-click one of them: the folder’s menu, for the selection only. A selection stays within one vCenter.</li>
+    <li>Power and guest actions skip VMs they don’t apply to (e.g. Power on skips those already on). Anything that stops a VM or loses data asks first. Actions are written to the <a href="#logs">Action Log</a>.</li>
+    <li>Guest shutdown and restart need VMware Tools. Refresh to see the state after a slow shutdown.</li>
+  </ul>
+
+  <h3>Snapshots</h3>
+  <ul>
+    <li><b>Take snapshot…</b>: name, description, and whether to include the virtual machine’s memory.</li>
+    <li><b>Snapshot list…</b> (one VM) shows the snapshot tree. Each snapshot has <b>Revert</b>, <b>Edit</b> (name, description) and <b>Delete</b>; <b>Delete all</b> merges everything into the disk.</li>
+    <li><b>Roll back to last snapshot</b> reverts each VM to its current snapshot. A VM without one is reported and left as it is.</li>
+  </ul>
+
+  <h3>Clone and Multi clone</h3>
+  <ul>
+    <li><b>Clone VM</b> makes one identical copy (same folder, compute and storage) named <code>name_clone_N</code> and powers it on. It keeps the hostname, IP settings and Windows SID, so a fixed IP will clash with the original.</li>
+    <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_clone_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
+    <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes an administrator password, not saved, and a time zone), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
+    <li>Closing the window does not stop the cloning: progress moves to a panel on the right. If you close the panel too, the <b>Cloning 1/3</b> button on the toolbar brings it back. Save the report as CSV when it is done.</li>
+  </ul>
+
+  <h3>Rename hostname</h3>
+  <ul>
+    <li>Changes the computer name <b>inside the guest</b>; the VM keeps its name in vCenter.</li>
+    <li>One VM has one field. A folder or selection has a name per powered-on VM; <b>Fill</b> numbers them from a prefix.</li>
+    <li>Needs VMware Tools running and a guest account with root (Linux, with <code>hostnamectl</code>) or administrator (Windows) rights. The guest password is not saved.</li>
+    <li>Windows names are up to 15 characters and apply after a restart: tick <b>Restart the guest afterwards</b>.</li>
+  </ul>
+
+  <h3>Export and Recent Tasks</h3>
+  <ul>
+    <li>The export button on the toolbar saves all VMs of the current environment to CSV (name, folder, vCenter, power, vCPUs, memory). A folder or selection exports only its own.</li>
+    <li>The clock button shows <b>Recent Tasks</b> at the bottom, as in the vSphere Client, refreshed every few seconds. <b>Export CSV</b> saves them; <b>Undock</b> moves them to their own window, and <b>Dock</b> or closing that window brings them back.</li>
   </ul>
 
   <h2 id="users">Users (saved logins)</h2>

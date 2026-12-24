@@ -782,6 +782,58 @@ td.state .av[data-tip]:hover::after {
 
 /* ---------- home Scripts module / Broadcast ---------- */
 .content.fill { display: flex; flex-direction: column; }
+#vcForm select { width: 100%; }
+#vcForm label[hidden] { display: none; }
+#actDlg p.mono { overflow-wrap: anywhere; }
+#vcTable { width: 100%; }
+/* vCenter fills the page: the list scrolls in .vcMain, Recent Tasks stays at the bottom */
+.content:has(> #vcenterView:not([hidden])) { display: flex; flex-direction: column; padding-top: 0; padding-bottom: 8px; }
+#vcenterView:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.vcMain { flex: 1; min-height: 0; overflow: auto; }
+.vcMain > .pagehead { padding-top: 28px; } /* not on .vcMain: the stuck toolbar would stop that far down */
+.vctasks { display: flex; flex-direction: column; height: 230px; flex: none; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.vctasks[hidden] { display: none; }
+.vctasks header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.vctasks header .grow { flex: 1; }
+.vctscroll { flex: 1; min-height: 0; overflow: auto; }
+.vctasks table { width: 100%; font-size: 12px; }
+.vctasks th, .vctasks td { padding: 4px 10px; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.vctasks th { position: sticky; top: 0; background: var(--panel); }
+.vctasks tr.error td:nth-child(3) { color: var(--error, #d23c3c); }
+#vcHostDlg { width: 480px; }
+.vcfill { display: flex; gap: 6px; }
+.vcfill input { flex: 1; min-width: 0; }
+.vchosts { max-height: 220px; overflow: auto; margin-bottom: 8px; }
+.vchosts table { width: 100%; font-size: 12px; }
+.vch-one[hidden], .vch-many[hidden] { display: none !important; }
+#vcCloneDlg, #vcSnapDlg { width: 460px; }
+#vcSnapsDlg { width: 620px; }
+.vcform > label:not(.vccheck), .vcform .vcrow { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.vcform > label[hidden] { display: none !important; }
+.vcform > label.vccheck { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 4px 0 0 118px; font-size: 12px; }
+.vcform > label.vccheck[hidden] { display: none; }
+.vcform > label.vccheck input { width: auto; }
+.vcform input:not([type="checkbox"]), .vcform select, .vcform textarea { width: 100%; box-sizing: border-box; font-size: 12px; padding: 4px 8px; margin: 0; }
+.vcnums { display: flex; gap: 10px; }
+.vcnums label.row { gap: 5px; margin: 0; flex: 1; min-width: 0; }
+.vcform .vcnums input[type="number"] { flex: 1; min-width: 0; }
+.vcform .vc-progress { margin-top: 8px; }
+.vcform .vc-progress td { overflow-wrap: anywhere; }
+dialog[id^="vc"] menu { align-items: center; }
+dialog[id^="vc"] menu .grow { flex: 1; }
+#vcSnapsDlg table { width: 100%; }
+#vcSnapsDlg td { font-size: 12px; vertical-align: top; }
+#vcSnapsDlg td:first-child { padding-left: calc(8px + var(--d, 0) * 18px); }
+#vcSnapsDlg td.r { white-space: nowrap; }
+/* Table view: the dot takes the folder icon's place, so a VM name starts where its folder's name does */
+#vcTable:not(.tree) :is(th.state, td.state) { display: none; }
+#vcTable .vcdot { display: none; }
+#vcTable:not(.tree) .srow .sico { display: none; }
+#vcTable:not(.tree) .vcdot { display: inline-block; width: 17px; margin-right: 6px; text-align: center; }
+#vcTable:not(.tree) .srow .sname { padding-left: calc(32px + var(--d, 0) * 20px); }
+#vcTable:not(.tree) .grprow td { padding-left: calc(12px + var(--d, 0) * 20px); }
+#vcTable.tree .srow td:nth-child(6) { display: table-cell; }
+#vcRows tr, #vcRows tr td { cursor: var(--clk, default); }
 #scriptsView, #bcastView { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #scriptsView > .muted, .bchint { margin: -6px 0 12px; }
 .scripts.full { width: auto; flex: 1; }
@@ -1528,19 +1580,23 @@ button.icon.star.on .ti { fill: currentColor; }
 
 /* All Servers: mouse shape over rows (Settings → Appearance → Mouse shape; default arrow) */
 #serverRows tr, #serverRows tr td, #serverRows tr[draggable="true"] { cursor: var(--clk, default); }
-#serversView .srvtb { flex-wrap: wrap; row-gap: 6px; }
-#serversView .srvtb .grow { flex: 1 1 0; }
-#serversView .srvtb .seg button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#serversView .srvtb .seg button + button { border-left: 1px solid var(--line); }
-#serversView .srvtb .seg button.on { background: var(--accent-dim); color: var(--accent); }
+:is(#serversView, #vcenterView) .srvtb { flex-wrap: wrap; row-gap: 6px; }
+:is(#serversView, #vcenterView) .srvtb .grow { flex: 1 1 0; }
+:is(#serversView, #vcenterView) .srvtb .seg button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+:is(#serversView, #vcenterView) .srvtb .seg button + button { border-left: 1px solid var(--line); }
+:is(#serversView, #vcenterView) .srvtb .seg button.on { background: var(--accent-dim); color: var(--accent); }
 /* toolbar button groups: joined buttons sharing one border */
 .btng { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--panel); flex: none; }
-#serversView .srvtb .btng > button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-#serversView .srvtb .btng > button + button { border-left: 1px solid var(--line); }
-#serversView .srvtb .btng > button:hover { color: var(--fg); background: var(--panel2); }
-#serversView .srvtb .btng > button.on { background: var(--accent-dim); color: var(--accent); }
-#serversView .srvtb { gap: 8px; }
-#serversView .srvtb .tbgap { flex: 0 1 2cm; min-width: 0; } /* ~2cm between groups, shrinks in a narrow window */
+:is(#serversView, #vcenterView) .srvtb .btng > button { width: 32px; height: 30px; border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+:is(#serversView, #vcenterView) .srvtb .btng > button + button { border-left: 1px solid var(--line); }
+:is(#serversView, #vcenterView) .srvtb .btng > button:hover { color: var(--fg); background: var(--panel2); }
+:is(#serversView, #vcenterView) .srvtb .btng > button.on { background: var(--accent-dim); color: var(--accent); }
+:is(#serversView, #vcenterView) .srvtb { gap: 8px; }
+:is(#serversView, #vcenterView) .srvtb .tbgap { flex: 100 1 0; max-width: 2cm; min-width: 0; } /* up to 2cm between groups, gone before anything wraps */
+/* Basis = the narrowest it gets, so the search shrinks before the row wraps */
+:is(#serversView, #vcenterView) .srvtb .tbsearch { flex: 1 1 160px; max-width: 300px; }
+/* The toolbar stays at the top while the list scrolls under it */
+:is(#serversView, #vcenterView) .srvtb { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -14px 0 4px; padding: 8px 0; }
 .envcols .it .iacts { background: var(--panel2); border-radius: 6px; }
 
 .inlchecks { display: flex; gap: 16px; flex-wrap: wrap; }
@@ -1933,3 +1989,4 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 #actDlg label.kaagain { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 #actDlg label.kaagain input { width: auto; margin: 0; }
 .kadis { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
+#vcRows .vcErr { color: var(--error); margin-left: 8px; }

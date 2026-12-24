@@ -18,6 +18,28 @@ contextBridge.exposeInMainWorld('api', {
     notifications: id => ipcRenderer.invoke('servers:notifications', id),
     markRead: (id, how, noteId) => ipcRenderer.invoke('servers:markRead', id, how, noteId), // noteId: one notification, else all
   },
+  vcenter: {
+    list: () => ipcRenderer.invoke('vc:list'),
+    probe: (address, id) => ipcRenderer.invoke('vc:probe', address, id), // certificate fingerprint at that address
+    save: v => ipcRenderer.invoke('vc:save', v),
+    delete: id => ipcRenderer.invoke('vc:delete', id),
+    tree: id => ipcRenderer.invoke('vc:tree', id), // datacenters → folders → VMs
+    cloneNames: (id, prefix, count, start) => ipcRenderer.invoke('vc:cloneNames', id, prefix, count, start), // free <prefix>N names
+    snapshots: (id, vm) => ipcRenderer.invoke('vc:snapshots', id, vm), // [{ id, name, description, created, memory, current, depth }]
+    bulk: (id, vms, opts) => ipcRenderer.invoke('vc:bulk', id, vms, opts), // opts: { action, snapshot, name, description, memory } → [{ name, error }]
+    tasks: ids => ipcRenderer.invoke('vc:tasks', ids), // → { tasks, errors }
+    tasksStop: () => ipcRenderer.send('vc:tasksStop'),
+    tasksUndock: (ids, theme) => ipcRenderer.invoke('vc:tasksUndock', ids, theme),
+    tasksDock: () => ipcRenderer.send('vc:tasksDock'),
+    tasksClose: () => ipcRenderer.send('vc:tasksClose'),
+    onTasksClosed: on('vc:tasksClosed'),
+    hostname: (name, windows) => ipcRenderer.invoke('vc:hostname', name, windows), // guest hostname a clone would get
+    specs: id => ipcRenderer.invoke('vc:specs', id), // vCenter customization spec names
+    clone: (id, opts) => ipcRenderer.invoke('vc:clone', id, opts), // { source, sourceName, name, folder, powerOn, customize, spec, adminPassword, timeZone }
+    onCloneProgress: on('vc:cloneProgress'), // (name, percent)
+    vmInfo: (id, vm) => ipcRenderer.invoke('vc:vmInfo', id, vm), // guest OS and IP
+    power: (id, vm, name, action) => ipcRenderer.invoke('vc:power', id, vm, name, action),
+  },
   groups: {
     list: () => ipcRenderer.invoke('groups:list'),
     save: (oldName, name, color, env, parent) => ipcRenderer.invoke('groups:save', oldName, name, color, env, parent),

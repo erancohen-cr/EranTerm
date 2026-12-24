@@ -19,6 +19,8 @@ const shellhist = require('./shellhist');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
+const vcenter = require('./vcenter');
+const vsnap = require('./vsnap');
 const apps = require('./apps');
 const { clusterPlan, okHost } = require('./clusteryaml');
 
@@ -1515,6 +1517,111 @@ ipcMain.handle('remote:open', async (_e, serverId) => {
   return { os, ...copyPassword(s) };
 });
 
+// ---------- vCenter (see vcenter.js) ----------
+// vcenters.json: { id, name, host, port, username, passwordEnc | userId, fingerprint (approved certificate), env }.
+const vcenters = () => readJson('vcenters.json', []);
+const vcById = id => { const v = vcenters().find(x => x.id === id); if (!v) throw new Error('vCenter not found'); return v; };
+ipcMain.handle('vc:list', () => vcenters().map(publicServer));
+// Before saving: what certificate is there now, and is it the one already approved for this address?
+ipcMain.handle('vc:probe', async (_e, address, id) => {
+  const addr = vcenter.parseAddress(address), print = await vcenter.fingerprint(addr);
+  const prev = vcenters().find(x => x.id === id && x.host === addr.host && x.port === addr.port);
+  return { ...addr, fingerprint: print, trusted: prev?.fingerprint === print, changed: !!prev && prev.fingerprint !== print };
+});
+ipcMain.handle('vc:save', (_e, v) => {
+  const list = vcenters(), prev = list.find(x => x.id === v.id);
+  const { host, port } = vcenter.parseAddress(v.address);
+  const userId = v.userId && users().some(u => u.id === v.userId) ? v.userId : '';
+  if (!userId && !String(v.username || '').trim()) throw new Error('Username is required');
+  if (!/^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/.test(v.fingerprint)) throw new Error('Approve the certificate first');
+  const same = prev && prev.host === host && prev.port === port; // a saved password never follows to a new address
+  const rec = {
+    id: prev?.id || crypto.randomUUID(), name: String(v.name || host).trim().slice(0, 100), host, port, userId,
+    username: userId ? '' : String(v.username).trim(),
+    passwordEnc: userId ? '' : v.password ? enc(v.password) : same ? prev.passwordEnc || '' : '',
+    fingerprint: v.fingerprint, env: validEnv(v.env),
+  };
+  writeJson('vcenters.json', prev ? list.map(x => (x.id === rec.id ? rec : x)) : [...list, rec]);
+  audit({ action: prev ? 'vcenter.edit' : 'vcenter.add', target: rec.name, detail: `${host}:${port} · certificate ${rec.fingerprint}` });
+  return publicServer(rec);
+});
+ipcMain.handle('vc:delete', (_e, id) => {
+  const v = vcById(id);
+  writeJson('vcenters.json', vcenters().filter(x => x.id !== id));
+  audit({ action: 'vcenter.delete', target: v.name, detail: v.host });
+});
+// The saved record with its login, for one call to vcenter.js.
+function vcLogin(id) {
+  const v = withCreds(vcById(id));
+  if (!v.passwordEnc) throw new Error('No password saved for this vCenter. Edit it to enter one.');
+  return [v, dec(v.passwordEnc)];
+}
+ipcMain.handle('vc:tree', (_e, id) => vcenter.loadTree(...vcLogin(id)));
+ipcMain.handle('vc:vmInfo', (_e, id, vm) => vcenter.vmInfo(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:power', async (_e, id, vm, vmName, action) => {
+  const rec = { action: `vcenter.${action}`, target: String(vmName), detail: vcById(id).name };
+  try { await vcenter.power(...vcLogin(id), String(vm), action); }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+  audit(rec);
+});
+
+// Cloning. The Windows password is passed through to vCenter for sysprep; it is never stored or logged.
+ipcMain.handle('vc:cloneNames', (_e, id, prefix, count, start) => vcenter.cloneNames(...vcLogin(id), String(prefix), Math.min(Math.max(Number(count) || 1, 1), 100), Math.max(Math.trunc(Number(start)) || 0, 0)));
+ipcMain.handle('vc:hostname', (_e, name, windows) => vcenter.hostnameFor(name, !!windows));
+ipcMain.handle('vc:specs', (_e, id) => vcenter.customSpecs(...vcLogin(id)));
+ipcMain.handle('vc:clone', async (_e, id, opts) => {
+  const rec = { action: 'vcenter.clone', target: String(opts.name), detail: `from ${opts.sourceName} · ${vcById(id).name}` };
+  try { await vcenter.cloneVm(...vcLogin(id), opts, pct => send('vc:cloneProgress', opts.name, pct)); }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+  audit(rec);
+});
+
+// Power and snapshot actions on one VM or a whole folder. vms: [{ id, name }] → [{ name, error }].
+const VC_POWER_ACTIONS = ['start', 'stop', 'reset', 'suspend', 'shutdown', 'reboot'];
+ipcMain.handle('vc:snapshots', (_e, id, vm) => vsnap.list(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:bulk', async (_e, id, vms, opts) => {
+  const list = vms.map(v => ({ id: String(v.id), name: String(v.name), newName: String(v.newName || '') }));
+  const out = VC_POWER_ACTIONS.includes(opts.action)
+    ? await vcenter.powerMany(...vcLogin(id), list, opts.action)
+    : await vsnap.run(...vcLogin(id), list, opts);
+  const detail = [vcById(id).name, opts.name].filter(Boolean).join(' · ');
+  const renamed = new Map(list.map(v => [v.name, v.newName])); // never log opts: a rename carries the guest password
+  for (const r of out) audit({ action: `vcenter.${opts.action}`, target: r.name, detail: [detail, renamed.get(r.name)].filter(Boolean).join(' → '), ...(r.error && { ok: false, error: r.error }) });
+  return out;
+});
+
+// Recent Tasks of the given vCenters, newest first; one that fails is reported, the others still show.
+ipcMain.handle('vc:tasks', async (_e, ids) => {
+  const tasks = [], errors = [];
+  await Promise.all(ids.map(async id => {
+    let name = id;
+    try {
+      const [vc, password] = vcLogin(id);
+      name = vc.name;
+      tasks.push(...(await vsnap.recentTasks(vc, password)).map(t => ({ ...t, vc: name })));
+    } catch (e) { errors.push(`${name}: ${e.message}`); }
+  }));
+  tasks.sort((a, b) => String(b.queued).localeCompare(String(a.queued)));
+  return { tasks, errors };
+});
+ipcMain.on('vc:tasksStop', () => vsnap.closeFeeds()); // also forgets a refused sign-in
+// Recent Tasks undocked into its own window (vctasks.html).
+let vcTaskWin = null;
+ipcMain.handle('vc:tasksUndock', (_e, ids, theme) => {
+  if (vcTaskWin) { vcTaskWin.show(); vcTaskWin.focus(); return; }
+  const w = vcTaskWin = new BrowserWindow({ width: 1100, height: 360, minWidth: 420, minHeight: 200, title: 'Recent Tasks', webPreferences: histPrefs });
+  w.setMenuBarVisibility(false);
+  w.on('closed', () => { if (vcTaskWin === w) { vcTaskWin = null; vsnap.closeFeeds(); send('vc:tasksClosed'); } }); // closed by hand: dock back
+  w.loadFile('vctasks.html', { query: { ids: ids.map(String).join(','), theme: String(theme) } });
+  win?.once('closed', () => { if (!w.isDestroyed()) w.close(); });
+});
+ipcMain.on('vc:tasksDock', () => vcTaskWin?.close()); // its Dock button
+ipcMain.on('vc:tasksClose', () => { // the page's own toggle: no vc:tasksClosed back
+  const w = vcTaskWin;
+  vcTaskWin = null;
+  w?.close();
+});
+
 // ---------- availability (background TCP probes, pushed to the window as 'avail:update') ----------
 // One TCP connect per button port: open = 'up', refused = 'down' (host answered, service off),
 // timeout/unreachable = 'unknown'. A server is 'up' if any port answered at all (open or refused).
@@ -2534,7 +2641,7 @@ async function pushNow() {
   writeJson('last-backup.json', data); // local copy of what is in Drive: a second backup, and "See current backup" opens without a download
   console.info(`Settings backed up to the Google Drive of ${a.email}`);
 }
-const hasLocalData = () => personalServers().length > 0 || deployments().length > 0 || users().length > 0;
+const hasLocalData = () => personalServers().length > 0 || deployments().length > 0 || users().length > 0 || vcenters().length > 0;
 // Returns true when the cloud copy was applied (the window then reloads its lists).
 // A restore replaces local files with the Drive copy: keep the local ones first in userData/pre-restore/<time>/.
 // ponytail: keeps the last 5 copies; never cleaned otherwise.

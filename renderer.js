@@ -143,6 +143,7 @@ document.addEventListener('drop', e => e.preventDefault());
 const views = new Map(); // serverId -> server view
 let deploys; // home Deployments panel, built on first visit
 let apps; // home Applications panel, built on first visit
+let vmPanel; // home vCenter panel, built on first visit
 
 let shownId = 'home';
 function show(id, keep = false) { // keep: going back to the page we were on, so its collapsed tab group stays collapsed
@@ -738,6 +739,7 @@ function renderNav() {
   $('#navApps').classList.toggle('active', homeMode === 'apps');
   $('#navScripts').classList.toggle('active', homeMode === 'scripts');
   $('#navBcast').classList.toggle('active', homeMode === 'bcast');
+  $('#navVcenter').classList.toggle('active', homeMode === 'vcenter');
   $('#navGroups').replaceChildren(...groupNames().map(name => tintGroup(el('button', {
     className: 'navitem' + (g === name ? ' active' : ''), title: name, onclick: () => setMode(g === name ? 'all' : 'group:' + name), // click again = back to All Servers
   }, el('i', { textContent: name === UNGROUPED ? '◌' : envIcon(envById(envOfGroup(name))), title: name === UNGROUPED ? '' : `Environment: ${envById(envOfGroup(name))?.name}` }),
@@ -749,19 +751,22 @@ function renderNav() {
   $('#envCount').textContent = envs.list.length || '';
   $('#envsView').hidden = homeMode !== 'envs';
   if (homeMode === 'envs') renderEnvPage();
-  $('#serversView').hidden = ['users', 'deploy', 'apps', 'scripts', 'bcast', 'envs'].includes(homeMode);
+  $('#serversView').hidden = ['users', 'deploy', 'apps', 'scripts', 'bcast', 'envs', 'vcenter'].includes(homeMode);
   $('#usersView').hidden = homeMode !== 'users';
   paintSrvPanel(); // the details panel belongs to the All Servers / Favorites / group pages only
   $('#deployView').hidden = homeMode !== 'deploy';
   $('#appsView').hidden = homeMode !== 'apps';
   $('#scriptsView').hidden = homeMode !== 'scripts';
   $('#bcastView').hidden = homeMode !== 'bcast';
+  $('#vcenterView').hidden = homeMode !== 'vcenter';
   $('#home .content').classList.toggle('flush', homeMode === 'deploy');
   $('#home .content').classList.toggle('fill', ['scripts', 'bcast', 'envs'].includes(homeMode));
   if (homeMode === 'deploy') deploys ||= initDeployments($('#deployView .panel'));
   if (homeMode === 'apps') apps ||= initApplications($('#appsView .panel'));
   if (homeMode === 'scripts') homeScripts().load();
   if (homeMode === 'bcast') bcastOptions();
+  $('#vcPanel').hidden = $('#vcJobs').hidden = true;
+  if (homeMode === 'vcenter') (vmPanel ||= initVcenter($('#vcenterView'))).load();
   // suggestions for the server form
   $('#groupList').replaceChildren(...groupNames().filter(x => x !== UNGROUPED).map(value => el('option', { value })));
   $('#usernameList').replaceChildren(...users.map(u => el('option', { value: userText(u) })));
@@ -926,8 +931,49 @@ const dSec = (title, ...items) => el('section', { className: 'dsec' }, el('h6', 
 
 // All Servers: click a row = select it and show its details on the right; click again = close; double click = connect.
 let selSrv = null; // id of the selected server
+// Multi-select (also the vCenter VM list): Cmd/Ctrl+click adds or removes one, Shift+click takes the range from the last
+// one picked. → the row the next range starts from
+function multiSelect(set, e, order, id, anchor) {
+  if (e.shiftKey && order.includes(anchor)) {
+    const [a, b] = [order.indexOf(anchor), order.indexOf(id)].sort((x, y) => x - y);
+    if (!(e.metaKey || e.ctrlKey)) set.clear();
+    for (const k of order.slice(a, b + 1)) set.add(k);
+    return anchor;
+  }
+  if (!set.delete(id)) set.add(id);
+  return id;
+}
+const srvSel = new Set(); // ids picked in All Servers
+let srvAnchor = null;
+// The group menu's actions, on the picked servers only.
+async function selectionMenu() {
+  const members = servers.filter(s => srvSel.has(s.id)), ids = members.map(s => s.id), gm = allMuted(ids);
+  const closed = members.filter(s => !views.has(s.id)), inherit = members.filter(s => s.autoName && canEdit(s));
+  const connectAll = async () => {
+    if (closed.length > 5 && !(await ask({ title: `Connect ${closed.length} servers?`, body: 'Opens a tab for every selected server.', ok: 'Connect all' }))) return;
+    closed.forEach(openInBackground);
+  };
+  ({
+    connectAll,
+    mute: () => setMute(ids, !gm),
+    refreshNames: () => refreshNames(inherit),
+    bulk: () => bulkEdit('selected', members),
+    delServers: () => deleteGroupServers('', members),
+  })[await api.menu([
+    { id: 'connectAll', label: `Connect all${closed.length ? ` (${closed.length})` : ''}`, enabled: !!closed.length },
+    { sep: true },
+    { id: 'mute', label: gm ? 'Unmute selected servers' : 'Mute selected servers' },
+    { id: 'refreshNames', label: `Refresh hosts names${inherit.length ? ` (${inherit.length})` : ''}`, enabled: !!inherit.length },
+    { id: 'bulk', label: `Edit ${members.length} Servers (bulk)…` },
+    { sep: true },
+    { id: 'delServers', label: `Delete ${members.length} selected servers…`, enabled: members.some(canEdit) },
+  ])]?.();
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && srvSel.size && !$('#serversView').hidden && !document.querySelector('dialog[open]')) { srvSel.clear(); paintSelection(); }
+});
 function paintSelection() {
-  for (const tr of document.querySelectorAll('#serverRows tr.srow')) tr.classList.toggle('sel', tr.dataset.sid === selSrv);
+  for (const tr of document.querySelectorAll('#serverRows tr.srow')) tr.classList.toggle('sel', tr.dataset.sid === selSrv || srvSel.has(tr.dataset.sid));
   for (const b of document.querySelectorAll('#navTree .tsrv')) b.classList.toggle('active', navMode() === 'list' && b.dataset.sid === selSrv);
 }
 async function paintSrvPanel() {
@@ -947,8 +993,7 @@ async function paintSrvPanel() {
       el('button', { type: 'button', className: 'sm', textContent: '✎ Edit', onclick: () => editServer(s) })));
 }
 // Drag the panel's left edge to resize it (width remembered).
-{
-  const box = $('#srvPanel');
+for (const box of [$('#srvPanel'), $('#vcPanel'), $('#vcJobs')]) {
   try { const w = Number(localStorage.getItem('srvPanelW')); if (w) box.style.width = `${w}px`; } catch { /* default */ }
   box.addEventListener('mousedown', e => {
     if (e.target !== box || e.clientX - box.getBoundingClientRect().left > 7) return;
@@ -965,7 +1010,7 @@ async function paintSrvPanel() {
 }
 let clickTimer = 0;
 function serverRow(s, popup = false) {
-  const tr = el('tr', { className: 'srow' + (alertState.get(s.id)?.size ? ' alerting' : '') + (selSrv === s.id ? ' sel' : '') },
+  const tr = el('tr', { className: 'srow' + (alertState.get(s.id)?.size ? ' alerting' : '') + (selSrv === s.id || (!popup && srvSel.has(s.id)) ? ' sel' : '') },
     el('td', { className: 'state' }, avMark(s.id, 'server')),
     el('td', { className: 'sname' }, el('span', { className: 'sico' }, tiSvg('server')), el('b', { textContent: s.name, title: s.osInfo || '' }), teamBadge(s), featureOn('apps') && (s.notifications || []).some(n => !n.read)
       ? el('span', { className: 'appinfo-bell', title: 'Unread application notifications (server details → Notifications)', textContent: '🔔 ' + s.notifications.filter(n => !n.read).length }) : null,
@@ -994,14 +1039,30 @@ function serverRow(s, popup = false) {
     dragSrc(tr, { srv: s });
     serverDrop(tr, s);
   }
-  tr.oncontextmenu = e => { e.preventDefault(); navServerMenu(s); };
+  const inList = () => !!tr.closest('#serverRows'); // multi-select: the page's list, not the popover or Environments
+  tr.oncontextmenu = e => {
+    e.preventDefault();
+    if (inList() && srvSel.size > 1 && srvSel.has(s.id)) return selectionMenu();
+    if (inList()) { srvSel.clear(); paintSelection(); }
+    navServerMenu(s);
+  };
+  tr.onmousedown = e => { if (e.shiftKey && inList()) e.preventDefault(); }; // no text highlight on a range
   tr.onclick = e => {
-    if (e.target.closest('button, a') || e.detail > 1) return; // action buttons keep their own meaning
+    if (e.target.closest('button, a')) return; // action buttons keep their own meaning
+    if ((e.metaKey || e.ctrlKey || e.shiftKey) && inList()) {
+      clearTimeout(clickTimer);
+      if (!srvSel.size && selSrv) { srvSel.add(selSrv); srvAnchor = selSrv; }
+      selSrv = null;
+      srvAnchor = multiSelect(srvSel, e, [...document.querySelectorAll('#serverRows tr.srow')].map(x => x.dataset.sid), s.id, srvAnchor);
+      return paintSrvPanel();
+    }
+    if (e.detail > 1) return;
+    if (inList()) { srvSel.clear(); srvAnchor = s.id; paintSelection(); }
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => { selSrv = selSrv === s.id ? null : s.id; paintSrvPanel(); }, 220); // a double click cancels this
   };
   tr.ondblclick = e => {
-    if (e.target.closest('button, a')) return;
+    if (e.target.closest('button, a') || e.metaKey || e.ctrlKey || e.shiftKey) return;
     clearTimeout(clickTimer);
     if (views.has(s.id)) show(s.id); // already open: just switch to its tab
     else openInBackground(s);
@@ -1227,6 +1288,8 @@ function renderServers() {
   $('#srvTable').dataset.f = shown.join(' ');
   $('#srvTable').classList.toggle('cols', tree && shown.some(f => !['host', 'alerts'].includes(f))); // more than the tree's own: show the titles
   const rows = serverTreeRows(list, { q, g, nested, shut: key => collapsed.has(key), fold: key => { collapsed[collapsed.has(key) ? 'delete' : 'add'](key); saveCollapsed(); renderServers(); } });
+  const shownIds = new Set(rows.map(x => x.dataset.sid)); // what is filtered or folded away is no longer picked
+  for (const id of srvSel) if (!shownIds.has(id)) srvSel.delete(id);
   $('#serverRows').replaceChildren(...rows);
   paintAvail();
   paintSrvPanel();
@@ -1444,13 +1507,13 @@ function editGroup(name = '', env = '', parent = envs.parents[name] || '') {
   }, { once: true });
 }
 // Delete every server of a group (the group itself stays).
-async function deleteGroupServers(name, members) {
+async function deleteGroupServers(name, members) { // name '': the picked servers, not a group
   const mine = members.filter(canEdit);
-  if (!mine.length || !await ask({ title: `Delete all servers in "${name}"?`, danger: true, ok: `Delete ${mine.length} server${mine.length === 1 ? '' : 's'}`,
-    body: `${mine.length} server${mine.length === 1 ? '' : 's'} will be deleted with their saved passwords and host keys${under(name).length > 1 ? ', including the ones in its subgroups' : ''}. The group stays. This cannot be undone.` })) return;
+  if (!mine.length || !await ask({ title: name ? `Delete all servers in "${name}"?` : `Delete ${mine.length} selected server${mine.length === 1 ? '' : 's'}?`, danger: true, ok: `Delete ${mine.length} server${mine.length === 1 ? '' : 's'}`,
+    body: `${mine.length} server${mine.length === 1 ? '' : 's'} will be deleted with their saved passwords and host keys${name && under(name).length > 1 ? ', including the ones in its subgroups' : ''}.${name ? ' The group stays.' : ` (${mine.map(s => s.name).slice(0, 8).join(', ')}${mine.length > 8 ? ', …' : ''})`} This cannot be undone.` })) return;
   try {
     for (const s of mine) { if (views.has(s.id)) await closeServer(s.id); await api.servers.delete(s.id); }
-    toast(`Deleted ${mine.length} server${mine.length === 1 ? '' : 's'} from ${name}`);
+    toast(`Deleted ${mine.length} server${mine.length === 1 ? '' : 's'}${name ? ` from ${name}` : ''}`);
   } catch (e) { toast(cleanErr(e), true); }
   await refreshServers();
 }
@@ -1921,6 +1984,7 @@ $('#navDeploy').onclick = () => setMode('deploy');
 $('#navApps').onclick = () => setMode('apps');
 $('#navScripts').onclick = () => setMode('scripts');
 $('#navBcast').onclick = () => setMode('bcast');
+$('#navVcenter').onclick = () => setMode('vcenter');
 $('#navEnvs').onclick = () => setMode('envs');
 
 // ---- users (saved credentials) ----
@@ -2376,6 +2440,7 @@ api.account.onChanged(async () => {
   refreshServers();
   homeScriptsPanel?.load();
   deploys?.reload();
+  if (homeMode === 'vcenter') vmPanel?.load(); // vCenters may have synced in
   if ($('#settingsDlg').open) renderAccount();
 });
 
