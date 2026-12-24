@@ -1,19 +1,22 @@
 name: Build installers
 
 # PR into main (opened / new commits): test + build installers (downloadable from the run, no release).
-# PR merged into main: build again from the merge commit and publish a GitHub Release.
-# Direct pushes (to dev or main) do nothing.
+# PR merged into main: build again from the merge commit and publish a GitHub Release. This runs on the push to main,
+# not on the PR's "closed" event: for a PR from a fork that event gets a read-only token and no secrets.
+# Direct pushes (to dev or main) do nothing. Merge with "Create a merge commit": a squash or rebase merge is not released.
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 
 permissions:
   contents: write
 
 jobs:
   build:
-    if: github.event.action != 'closed' || github.event.pull_request.merged
+    if: github.event_name == 'pull_request' || startsWith(github.event.head_commit.message, 'Merge pull request ')
     strategy:
       matrix:
         # macos-15-intel: GitHub's arm64 macOS runners often have no capacity (job cancelled after 15 min unstarted).
@@ -23,8 +26,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.merged && github.event.pull_request.merge_commit_sha || '' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -45,7 +46,7 @@ jobs:
         shell: bash
         run: |
           NEXT="$(node -p "const [a,b,c]=require('./package.json').version.split('.'); [a,b,+c+1].join('.')")"
-          ${{ github.event.pull_request.merged && 'true' || 'false' }} || NEXT="$NEXT-pr.${{ github.event.number }}"
+          ${{ github.event_name == 'push' }} || NEXT="$NEXT-pr.${{ github.event.number }}"
           npm version "$NEXT" --no-git-tag-version
       - run: npx electron-builder ${{ startsWith(matrix.os, 'macos') && '--mac' || '--win' }} --publish never
         env:
@@ -63,12 +64,11 @@ jobs:
 
   release:
     needs: build
-    if: github.event.pull_request.merged
+    if: github.event_name == 'push' # skipped with build when the push is not a PR merge
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
