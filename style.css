@@ -812,7 +812,7 @@ td.state .av[data-tip]:hover::after {
 .vctasks tr.error td:nth-child(3) { color: var(--error, #d23c3c); }
 #vcHostDlg { width: 480px; }
 .vch-one[hidden], .vch-many[hidden] { display: none !important; }
-#vcCloneDlg, #vcSnapDlg { width: 460px; }
+#vcCloneDlg, #vcSnapDlg, #vcJobDlg { width: 460px; }
 #vcSnapsDlg { width: 620px; }
 .vcform > label:not(.vccheck), .vcform .vcrow { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 10px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 .vcform > label[hidden] { display: none !important; }
@@ -823,12 +823,11 @@ td.state .av[data-tip]:hover::after {
 .vcnums { display: flex; gap: 10px; }
 .vcnums label.row { gap: 5px; margin: 0; flex: 1; min-width: 0; }
 .vcform .vcnums input[type="number"] { flex: 1; min-width: 0; }
-.vcform .vc-progress { margin-top: 8px; }
 .vcform .vcErr { color: #f87171; } /* light red */
 #vcCloneForm label.off { opacity: .45; cursor: not-allowed; }
 #vcCloneForm label.off input { pointer-events: none; } /* the click reaches the label, which says why */
 #vcCloneForm .vcErr, #vcCustForm .vcErr { margin: 4px 0 0 118px; } /* lines up with the power-on checkbox */
-.vcform .vcFolderBtn { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; font-size: 12px; padding: 4px 8px; color: var(--fg); }
+:is(.vcform, #serverForm) .vcFolderBtn { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; font-size: 12px; padding: 4px 8px; color: var(--fg); }
 .vcFolderBtn::after { content: '▾'; color: var(--muted); }
 .vcPickAdd { visibility: hidden; }
 .vcPickRow:hover .vcPickAdd, .vcPickRow.on .vcPickAdd, .vcPickAdd:focus-visible { visibility: visible; }
@@ -848,7 +847,60 @@ body.vcPickWin { display: flex; flex-direction: column; height: 100vh; margin: 0
 .vcTwist { width: 15px; flex: none; display: inline-flex; }
 .vcPickName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vcPickRow button.icon { padding: 0 2px; }
-.vcform .vc-progress td { overflow-wrap: anywhere; }
+/* Add as Servers, while the VMs are read: rings leave a server icon, the bar fills */
+#vcReadDlg { width: 320px; text-align: center; }
+#vcReadDlg h3 { margin: 6px 0 2px; }
+#vcReadDlg p { margin: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vcReadName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vcReadDlg progress { appearance: none; width: 100%; height: 6px; margin: 12px 0 6px; border-radius: 3px; overflow: hidden; }
+#vcReadDlg progress::-webkit-progress-bar { background: var(--line); }
+#vcReadDlg progress::-webkit-progress-value { background: var(--accent); transition: width .3s ease-out; }
+#vcReadDlg menu { justify-content: center; margin: 12px 0 0; padding: 0; }
+.vcRadar { position: relative; width: 72px; height: 72px; margin: 6px auto; display: grid; place-items: center; color: var(--accent); }
+.vcRadar .ti { width: 30px; height: 30px; }
+.vcRadar::before, .vcRadar::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: 50%; animation: vcRing 1.6s ease-out infinite; opacity: 0; }
+.vcRadar::after { animation-delay: .8s; }
+@keyframes vcRing { from { transform: scale(.5); opacity: .9; } to { transform: scale(1.15); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .vcRadar::before, .vcRadar::after { animation: none; } .vcRadar::before { opacity: .4; } }
+
+/* Progress of multi-VM tasks: in its window and in the side panel */
+.vcJobSide + .vcJobSide { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line2); }
+.vcJobSide[hidden] { display: none; }
+.vcBar .nopct b { width: 100% !important; opacity: .35; animation: vcPulse 1.2s ease-in-out infinite alternate; }
+@keyframes vcPulse { to { opacity: .8; } }
+.vcJob { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.vcJob header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.vcJob header div { min-width: 0; }
+.vcJob h3 { margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--accent); font-size: 16px; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
+.vcJob header p { padding-left: 13px; }
+.vcJob p { margin: 0; font-size: 12px; }
+.vcPct { font-size: 30px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.vcBar { display: flex; gap: 2px; height: 10px; flex: none; border-radius: 5px; overflow: hidden; }
+.vcBar.many { gap: 1px; }
+.vcBar i { flex: 1; min-width: 0; background: var(--line); }
+.vcBar i b { display: block; height: 100%; background: var(--blue); transition: width .4s ease-out; }
+.vcBar .done b { background: var(--accent); }
+.vcBar .failed b { background: var(--error); }
+.vcTally, .vcTally > span:first-child { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.vcTally { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.vcTally .done { color: var(--accent); }
+.vcTally .failed { color: var(--error); }
+.vcTally .busy { color: var(--blue); }
+.vcTally .wait { color: var(--muted); }
+.vcJobList { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; border-top: 1px solid var(--line); font-size: 12px; }
+.vcJobList li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 7px 2px; border-bottom: 1px solid var(--line); }
+.vcJobVm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcJobText { color: var(--muted); font-variant-numeric: tabular-nums; }
+.vcJobList .failed .vcJobText { grid-column: 2 / -1; color: var(--error); overflow-wrap: anywhere; }
+.vcMark { width: 10px; height: 10px; justify-self: center; font-weight: 700; line-height: 10px; text-align: center; }
+.wait .vcMark { border: 1px solid var(--line2); border-radius: 50%; }
+.vcJobList .busy .vcMark { border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: vcTurn .8s linear infinite; }
+.done .vcMark::before { content: '✓'; color: var(--accent); }
+.failed .vcMark::before { content: '✕'; color: var(--error); }
+@keyframes vcTurn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .vcJobList .busy .vcMark, .vcBar .nopct b { animation: none; } .vcBar i b { transition: none; } }
+#vcJobs .vcJobList { max-height: none; }
+#vcJobs .spacts, #vcJobForm menu { margin: 0 0 14px; }
 dialog[id^="vc"] menu { align-items: center; }
 dialog[id^="vc"] menu .grow { flex: 1; }
 #vcSnapsDlg table { width: 100%; }
@@ -1401,6 +1453,7 @@ body.vresizing { cursor: row-resize; user-select: none; }
 .lhpanel header { display: flex; align-items: center; }
 .lhpanel header .lhclear .ti { width: 22px; height: 22px; }
 .lhpanel header .lhundock svg { width: 20px; height: 20px; display: block; }
+.lhpanel header .lhclose { font-size: 20px; line-height: 1; }
 /* undocked: the list is in its own window (cmdhist.html) */
 .lhpanel.undocked { display: none; }
 .lhpanel input { min-width: 0; }
@@ -2037,3 +2090,10 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 #actDlg label.kaagain input { width: auto; margin: 0; }
 .kadis { margin-left: 8px; font-size: 11px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; }
 #vcRows .vcErr { color: var(--error); margin-left: 8px; }
+#serverRows tr.locsel td { background-color: var(--accent-dim); } /* the folder a new server goes into */
+
+/* Settings → vCenter: switch, Keep by and its number on one row */
+#settingsForm .vcHistRow { display: flex; align-items: center; gap: 14px; }
+#settingsForm .vcHistRow label { display: flex; align-items: center; gap: 8px; margin: 0; white-space: nowrap; }
+#settingsForm .vcHistRow select { width: auto; margin: 0; }
+#settingsForm .vcHistRow input[hidden] { display: none; }

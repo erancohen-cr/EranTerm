@@ -132,6 +132,13 @@ test('creates a folder under a parent', async t => {
   assert.match(seen.find(s => s.method === 'CreateFolder').body, /<_this type="Folder">group-v3<\/_this><name>a &#38; b<\/name>/);
 });
 
+test('reports each VM as a task goes, and moves one VM', async t => {
+  const { vc, seen } = await fakeVcenter(t), got = [];
+  await run(vc, 'p&w', [{ id: 'vm-1', name: 'a' }], { action: 'move', dest: 'group-v3' }, 1, (...step) => got.push(step));
+  assert.deepStrictEqual(got, [[0, 'busy'], [0, 'end', '']]);
+  assert.match(seen.find(s => s.method === 'MoveIntoFolder_Task').body, /group-v3<\/_this><list type="VirtualMachine">vm-1<\/list>/);
+});
+
 test('moves VMs and folders into a folder', async t => {
   const { vc, seen } = await fakeVcenter(t);
   await moveInto(vc, 'p&w', 'group-v3', [{ id: 'vm-1' }, { id: 'group-v9', folder: true }], 1);

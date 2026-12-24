@@ -86,7 +86,8 @@
   <ol>
     <li>Click <b>＋ New connection</b> on the Home page.</li>
     <li>Choose the type (<b>SSH</b> or <b>RDP</b>), then enter the host, port, and login: a username with a password or private key, or a saved <a href="#users">User</a>.</li>
-    <li>Optionally set a group, tags, details, and mark it as a favorite. Then click <b>Save</b>.</li>
+    <li><b>Location</b> is the environment or group the server goes in: it starts as what you selected in Servers (from vCenter: the last one you used). Click it to pick another in the folder tree, or make a new group with <b>+</b>.</li>
+    <li>Optionally set tags, details, and mark it as a favorite. Then click <b>Save</b>.</li>
     <li>Click <b>▶ SSH</b> on the server. Each connection opens in its own tab at the top of the window, on the module chosen in <a href="#settings">Settings</a> (File Manager by default). <b>⌂ Home</b> always takes you back. Drag tabs to reorder them. If a connection fails or drops, <b>⟳ Reconnect failed</b> appears at the right of the tab row and reconnects all of them in place. A server's group is shown above its name at the top of its page.</li>
   </ol>
   <p><b>Tab groups</b>: collect several server tabs under one colored chip, as in Chrome. Click the folder button next to <b>+</b> and choose <b>New tab group from open tabs…</b> or one of your environments; or right-click a tab (<b>New tab group…</b>) or an environment (<b>Open as a tab group…</b>). Pick the name, the color and the servers; servers that aren't open yet get connected. Click the chip to expand or collapse the group; collapsed, it shows how many tabs are inside, in red when one of them isn't connected. Drag a tab into a group or out of it, or drag the chip to move the whole group. Right-click the chip to rename it, ungroup the tabs, or close them all. A group disappears with its last tab; with <b>Reopen the open server tabs when the app starts</b> on, groups come back too.</p>
@@ -138,8 +139,9 @@
   <h3>Actions on a VM, a folder or a selection</h3>
   <ul>
     <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename the VM or its guest OS, snapshots, and cloning.</li>
-    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS, Customize Guest OS and Export to CSV, for every VM under it, subfolders included.</li>
+    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS, Customize Guest OS, Add as Servers and Export to CSV, for every VM under it, subfolders included.</li>
     <li><b>Select several VMs</b> with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>-click and <kbd>Shift</kbd>-click, then right-click one of them: the folder’s menu, for the selection only. A selection stays within one vCenter.</li>
+    <li><b>Add as Servers…</b> (folder or selection) reads the VMs’ details, then opens the server form for them, subfolders included: pick the <b>Location</b> and login, then <b>Save</b>. Type follows each VM’s OS (SSH, or RDP for Windows), names follow the VMs, and the address is the VM’s IP (else its host name, else its VM name). If some servers already exist, choose <b>Keep both</b>, <b>Replace</b> or <b>Keep original</b>.</li>
     <li>Power and guest actions skip VMs they don’t apply to (e.g. Power on skips those already on). Anything that stops a VM or loses data asks first. Actions are written to the <a href="#logs">Action Log</a>.</li>
     <li>Guest shutdown and restart need VMware Tools. Refresh to see the state after a slow shutdown.</li>
   </ul>
@@ -147,7 +149,7 @@
   <h3>Snapshots</h3>
   <ul>
     <li><b>Take snapshot…</b>: name, description, and whether to include the virtual machine’s memory.</li>
-    <li><b>Snapshot list…</b> (one VM) shows the snapshot tree. Each snapshot has <b>Revert</b>, <b>Edit</b> (name, description) and <b>Delete</b>; <b>Delete all</b> merges everything into the disk.</li>
+    <li><b>Manage Snapshots…</b> (one VM) shows the snapshot tree. Each snapshot has <b>Revert</b>, <b>Edit</b> (name, description) and <b>Delete</b>; <b>Delete all</b> merges everything into the disk.</li>
     <li><b>Revert to Latest Snapshot</b> reverts each VM to its current snapshot. A VM without one is reported and left as it is.</li>
     <li><b>Delete All Snapshots</b> (folder or selection) deletes every snapshot of each VM and merges the changes into its disk.</li>
   </ul>
@@ -160,7 +162,7 @@
     <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
     <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree in its own resizable window, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the window. <b>+</b> on a folder makes a new folder under it.</li>
     <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes a GuestOS password for the Administrator account, typed in (not saved) or taken from a user in <b>Users</b>, and a time zone. <b>Power on after creation</b> stays greyed out until a Windows clone has a password; without one, the clones are made but not customized), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
-    <li><b>Hide</b> on the progress window does not stop the cloning: progress moves to a panel on the right. If you close the panel too, the <b>Cloning 1/3</b> button on the toolbar brings it back. Save the report as CSV when it is done.</li>
+    <li>Every task on several VMs (Multi clone, power and snapshot actions, Rename and Customize Guest OS, Move to Folder) opens a progress window: a total bar with one segment per VM, then each VM’s state or error. <b>Hide</b> does not stop the task: progress moves to a panel on the right. If you close the panel too, the button on the toolbar (such as <b>Cloning 1/3</b>) brings it back. Save the report as CSV when it is done.</li>
   </ul>
 
   <h3>VM details</h3>
@@ -187,7 +189,7 @@
   <h3>Export and Recent Tasks</h3>
   <ul>
     <li>The export button on the toolbar saves all VMs of the current environment to CSV (name, folder, vCenter, power, vCPUs, memory). A folder or selection exports only its own.</li>
-    <li>The clock button shows <b>Recent Tasks</b> at the bottom, as in the vSphere Client, refreshed every few seconds. <b>Export CSV</b> saves them; <b>Undock</b> moves them to their own window, and <b>Dock</b> or closing that window brings them back.</li>
+    <li>The clock button shows <b>Recent Tasks</b> at the bottom, as in the vSphere Client, refreshed every few seconds. <b>Export CSV</b> saves them; <b>Undock</b> moves them to their own window, and <b>Dock</b> or closing that window brings them back. <b>History</b> shows the saved tasks and actions: what you run from EranTerm, and the vCenter tasks seen while Recent Tasks was open. Turn it on or off and choose how much to keep (by commands or days) in <b>Settings → vCenter</b>.</li>
   </ul>
 
   <h2 id="users">Users (saved logins)</h2>
@@ -210,7 +212,7 @@
   <h2 id="term">Terminal &amp; scripts</h2>
   <ul>
     <li>A full shell. You can open several sessions per server.</li>
-    <li><b>localhost</b> terminals keep their commands on this computer: the <b>History</b> panel at the left of the Terminal lists and searches them, from every localhost terminal. Double-click one to copy it and put it at the prompt; hover it to pin, edit or delete it. The trash can deletes all but the pinned ones; the undock button moves the list into its own window, which you can move anywhere (another monitor too) and resize; its dock button, or closing it, puts the panel back next to the terminal. <b>🕘 History</b> in the left menu shows and hides the panel. Set how many commands or days to keep in <b>Settings → Terminal</b>.</li>
+    <li><b>localhost</b> terminals keep their commands on this computer: the <b>History</b> panel at the left of the Terminal lists and searches them, from every localhost terminal. Double-click one to copy it and put it at the prompt; hover it to pin, edit or delete it. The trash can deletes all but the pinned ones; the undock button moves the list into its own window, which you can move anywhere (another monitor too) and resize; its dock button, or closing it, puts the panel back next to the terminal. The window shows the history as a table (number, date, time, command, and on servers the shell, its line number and run time when the shell records them): click a column title to sort, filter under each title, and <b>Export CSV</b> saves the rows shown. <b>🕘 History</b> in the left menu shows and hides the panel. Set how many commands or days to keep in <b>Settings → Terminal</b>.</li>
     <li><b>Other servers</b>: <b>🕘</b> on the Terminal toolbar opens that server's History panel. It lists the commands you run there plus the server's own shell history, imported when you first open it (<b>⟳</b> imports again): bash, zsh, fish and sh history on Linux and macOS, PowerShell history on Windows (cmd keeps none). Bash saves its history when a shell exits, so commands from shells still open on the server show up later.</li>
     <li>As you type, command suggestions come from this server's history and from common commands.</li>
     <li>Editing the command line: <kbd>Option</kbd>+<kbd>Delete</kbd> deletes the previous word, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd> move one word (in any shell, also in vi mode), and <kbd>Cmd</kbd>+<kbd>Delete</kbd> deletes the whole line (change that one in Settings → Keyboard).</li>
@@ -403,7 +405,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li><b>Log Console</b>: open it with the <b>›_ Log Console</b> button in the side menu, from Settings, or with <kbd>Ctrl/⌘ + Shift + L</kbd>. It has two tabs:
       <ul>
         <li><b>▤ Log</b>: a live view of the app log, with a filter and a level picker. <b>Debug level</b> also logs every internal call and extra detail; it is off by default and turns off again when the app restarts.</li>
-        <li><b>★ Action Log</b>: the audit trail. Every server, user, group, script and deployment you create, change or delete; settings changes; connections and remote desktops; file uploads, downloads, deletes and new folders; killed processes; maintenance actions; and deployment runs. Each row has the time, the action, the target, details and whether it worked (failed actions show the error in red). Filter by text or action type, show failed actions only, or <b>Copy CSV</b>. The Action Log is saved in <code>actions.jsonl</code> in the data folder and kept across restarts. Passwords, keys and file contents are never recorded.</li>
+        <li><b>★ Action Log</b>: the audit trail. Every server, user, group, script and deployment you create, change or delete; settings changes; connections and remote desktops; file uploads, downloads, deletes and new folders; killed processes; maintenance actions; and deployment runs. Each row has the time, the action, its type (Server, Folder, Environment…), the target, details and whether it worked (failed actions show the error in red). Drag a column’s right edge to resize it; the widths are remembered. <b>Reset Form</b> restores automatic widths and clears the filters. Filter by text or action type, show failed actions only, or <b>Copy CSV</b>. The Action Log is saved in <code>actions.jsonl</code> in the data folder and kept across restarts. Passwords, keys and file contents are never recorded.</li>
       </ul>
     </li>
   </ul>

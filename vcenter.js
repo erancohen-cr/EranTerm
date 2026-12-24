@@ -200,10 +200,11 @@ async function customize(call, base, o, name, nics) {
 }
 
 // Customizes existing powered-off VMs ([{ id, name }]) in one session → [{ name, error }] ('' = done).
-function customizeMany(vc, password, vms, o) {
+function customizeMany(vc, password, vms, o, onItem = () => {}) {
   return withSession(vc, password, async call => {
     const out = [], hosts = new Map(); // hostname -> the VM that has it (Windows cuts names to 15 characters)
-    for (const v of vms) {
+    for (const [i, v] of vms.entries()) {
+      onItem(i, 'busy');
       let step = 'guest customization';
       try {
         const base = `/api/vcenter/vm/${id(v.id)}`;
@@ -217,6 +218,7 @@ function customizeMany(vc, password, vms, o) {
         if (o.powerOn) await call(`${base}/power?action=start`, 'POST');
         out.push({ name: v.name, error: '' });
       } catch (e) { out.push({ name: v.name, error: `${step} failed: ${e.message}` }); }
+      onItem(i, 'end', out.at(-1).error);
     }
     return out;
   });
@@ -252,13 +254,15 @@ function cloneVm(vc, password, o, onProgress = () => {}, pollMs = 2000) {
 }
 
 // One power action on several VMs ([{ id, name }]) in one session → [{ name, error }] ('' = done).
-async function powerMany(vc, password, vms, action) {
+async function powerMany(vc, password, vms, action, onItem = () => {}) {
   if (!Object.hasOwn(POWER, action)) throw new Error('Unknown power action');
   return withSession(vc, password, async call => {
     const out = [];
-    for (const v of vms) {
+    for (const [i, v] of vms.entries()) {
+      onItem(i, 'busy');
       try { await call(`/api/vcenter/vm/${id(v.id)}/${POWER[action]}?action=${action}`, 'POST'); out.push({ name: v.name, error: '' }); }
       catch (e) { out.push({ name: v.name, error: e.message }); }
+      onItem(i, 'end', out.at(-1).error);
     }
     return out;
   });

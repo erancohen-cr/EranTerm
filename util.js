@@ -7,6 +7,19 @@ const fmtSize = n => {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i ? n.toFixed(1) : n) + ' ' + u[i];
 };
+// Action Log "Type" column: what kind of thing an action is about. Derived from the action name, so old entries get it
+// too; a record carries its own `type` where the name can't tell (vCenter move: VM or Folder).
+const ENTITY_TYPES = { server: 'Server', user: 'User', group: 'Group', env: 'Environment', script: 'Script', deployment: 'Deployment',
+  settings: 'Settings', account: 'Account', team: 'Team', connect: 'Server', desktop: 'Server', maintenance: 'Server', file: 'File',
+  process: 'Process', log: 'Log', actions: 'Action Log', feedback: 'Feedback', vcenter: 'VM' };
+function entityType({ action = '', type }) {
+  const [cat, verb, sub] = action.split('.');
+  if (type) return type;
+  if (action === 'file.mkdir' || action === 'vcenter.createFolder') return 'Folder';
+  if (cat === 'vcenter' && ['add', 'edit', 'delete'].includes(verb) && !sub) return 'vCenter';
+  if (cat === 'team' && sub) return ENTITY_TYPES[verb] || (verb === 'vars' ? 'Variables' : 'Team');
+  return ENTITY_TYPES[cat] || '';
+}
 const shq = s => `'${String(s).replace(/'/g, `'\\''`)}'`; // POSIX single-quote for remote shell commands
 
 // Raw terminal output -> plain text (terminal recorder): drops escape sequences, applies backspace and carriage return.
@@ -272,6 +285,39 @@ function pruneHist(list, policy, now = Date.now()) {
   return l.filter(x => x.p || (x.t > since && n++ < max));
 }
 
+// vCenter tasks & actions history: rows with the same k replace the older copy (a task changes as it runs);
+// newest first by t, then pruned like the localhost history.
+function mergeVcHist(list, rows, policy, now = Date.now()) {
+  const byKey = new Map([...list, ...rows].map(r => [r.k, r]));
+  return pruneHist([...byKey.values()].sort((a, b) => b.t - a.t), policy, now);
+}
+
+// Undocked History table. list is newest first: num counts from the oldest, date / time are local.
+// ponytail: num is the position in the list, so it renumbers after a delete; store a sequence if it must stay.
+const two = n => String(n).padStart(2, '0');
+const histRows = list => list.map((x, i) => {
+  const d = x.t ? new Date(x.t) : null;
+  return { x, num: list.length - i, c: x.c, pin: x.p ? 'yes' : '', sh: x.sh || '', ln: x.ln ?? '', d: x.d ?? '',
+    date: d ? `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}` : '',
+    time: d ? `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}` : '' };
+});
+// filters: { column: text } (date and shell match exactly). sort: { k, dir: 1 | -1 }, or null = pinned first, newest first.
+function histView(rows, filters, sort) {
+  const hit = rows.filter(r => Object.entries(filters).every(([k, v]) =>
+    !v || (k === 'date' || k === 'sh' ? r[k] === v : String(r[k]).toLowerCase().includes(v.toLowerCase()))));
+  if (!sort) return [...hit.filter(r => r.x.p), ...hit.filter(r => !r.x.p)];
+  const val = r => (sort.k === 'date' ? r.x.t ?? '' : r[sort.k]);
+  return hit.sort((a, b) => {
+    const x = val(a), y = val(b);
+    return (x === '') - (y === '') // blanks last, both directions
+      || sort.dir * (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)))
+      || b.num - a.num;
+  });
+}
+// A command from a server's history must not run as a formula when the CSV is opened in a spreadsheet.
+const csvCell = v => { const s = String(v), safe = typeof v === 'string' && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s; return `"${safe.replace(/"/g, '""')}"`; };
+const histCsv = (rows, cols) => [cols.map(c => csvCell(c.label)), ...rows.map(r => cols.map(c => csvCell(r[c.k])))].map(r => r.join(',')).join('\r\n');
+
 // Nested groups. parents: { group: the group it is in }; a group without an entry is at the top.
 // cleanParents drops the pairs ok(group, parent) refuses and those that would close a loop; the others expect its result.
 function cleanParents(parents, ok = () => true) {
@@ -322,12 +368,12 @@ function moveId(ids, id, target, after) {
 const MENU_SECTIONS = [
   ['copy', 'paste', 'script'],                                        // clipboard
   ['open', 'fold', 'connect', 'bg', 'desktop', 'connectAll', 'reconnect', 'failed'], // open / connect
-  ['add', 'sub', 'tabs', 'tgNew', 'tg', 'tgOut', 'ungroup'],          // add / group
+  ['add', 'addServers', 'sub', 'tabs', 'tgNew', 'tg', 'tgOut', 'ungroup'],          // add / group
   ['details', 'info', 'copyIp', 'copyName'],                          // information
   ['fav', 'star', 'mute', 'muteGroup'],                               // favorite / notifications
   ['edit', 'bulk', 'renameVm', 'move', 'host', 'refreshName', 'refreshNames', 'reload', 'byName'], // edit / refresh
   ['start', 'stop', 'suspend', 'reset', 'shutdown', 'reboot'],        // power
-  ['snap', 'snaps', 'revertLast'],                                    // snapshots
+  ['snap', 'snaps', 'revertLast', 'deleteAll'],                                  // snapshots
   ['clone', 'multi'],                                                 // clone
   ['recStop', 'csv', 'appearance'],                                   // tools
   ['close', 'all', 'others', 'right'],                                // close
@@ -343,8 +389,8 @@ function menuOrder(items) {
 if (typeof module !== 'undefined') module.exports = { menuOrder,
   arrange, moveId,
   cleanParents, groupPath, groupsUnder, groupTree,
-  histPolicy, pruneHist,
-  screenCmd, wordSteps, parseVars, varsText, fillVars, scriptKeys, fmtSize,
+  histPolicy, pruneHist, mergeVcHist, histRows, histView, histCsv,
+  screenCmd, wordSteps, parseVars, varsText, fillVars, scriptKeys, fmtSize, entityType,
   shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

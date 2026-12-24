@@ -20,12 +20,21 @@ function vcTaskView(root, ids, buttons) {
   const COLS = ['Task', 'Target', 'Status', 'Initiator', 'Queued', 'Started', 'Completed', 'vCenter'];
   const when = t => (t ? new Date(t).toLocaleString() : '');
   const values = t => [t.task, t.target, t.status, t.user, when(t.queued), when(t.started), when(t.completed), t.vc];
-  let list = [], timer = null, run = 0;
+  let list = [], timer = null, run = 0, past = false; // past: showing History, not the live list
   const body = make('tbody'), note = make('small', { className: 'muted' });
-  const csv = make('button', { type: 'button', className: 'sm', textContent: 'Export CSV', disabled: true, onclick: () => vcCsv('vcenter_tasks', COLS, list.map(values)) });
+  const csv = make('button', { type: 'button', className: 'sm', textContent: 'Export CSV', disabled: true, onclick: () => vcCsv(past ? 'vcenter_history' : 'vcenter_tasks', past ? [...COLS, 'Source'] : COLS, list.map(t => (past ? [...values(t), t.source] : values(t)))) });
+  const title = make('b', { textContent: 'Recent Tasks' }), source = make('th', { textContent: 'Source', hidden: true });
+  const hist = make('button', { type: 'button', className: 'sm', textContent: 'History', title: 'Saved tasks and actions (Settings → vCenter)', hidden: true, onclick: () => { setPast(!past); refresh(); } });
+  function setPast(on) {
+    past = on;
+    title.textContent = on ? 'History' : 'Recent Tasks';
+    hist.textContent = on ? 'Recent' : 'History';
+    source.hidden = !on;
+    list = []; body.replaceChildren(); csv.disabled = true; note.textContent = 'Loading…';
+  }
   root.replaceChildren(
-    make('header', {}, make('b', { textContent: 'Recent Tasks' }), note, make('span', { className: 'grow' }), csv, ...buttons),
-    make('div', { className: 'vctscroll' }, make('table', { className: 'grid' }, make('thead', {}, make('tr', {}, ...COLS.map(c => make('th', { textContent: c })))), body)));
+    make('header', {}, title, note, make('span', { className: 'grow' }), hist, csv, ...buttons),
+    make('div', { className: 'vctscroll' }, make('table', { className: 'grid' }, make('thead', {}, make('tr', {}, ...COLS.map(c => make('th', { textContent: c })), source)), body)));
 
   async function refresh() {
     const mine = ++run;
@@ -34,13 +43,17 @@ function vcTaskView(root, ids, buttons) {
     try {
       const got = await api.vcenter.tasks(ids());
       if (mine !== run) return;
-      list = got.tasks;
+      hist.hidden = !got.history;
+      if (past && !got.history) setPast(false); // turned off in Settings
+      const rows = past ? await api.vcenter.history() : got.tasks;
+      if (mine !== run) return;
+      list = rows;
       errors = got.errors;
-      body.replaceChildren(...list.map(t => make('tr', { className: t.state }, ...values(t).map(v => make('td', { textContent: v, title: v })))));
+      body.replaceChildren(...list.map(t => make('tr', { className: t.state }, ...(past ? [...values(t), t.source] : values(t)).map(v => make('td', { textContent: v, title: v })))));
       csv.disabled = !list.length;
     } catch (e) { errors = [String(e.message || e)]; }
     if (mine !== run) return;
-    note.textContent = errors.join(' · ') || (list.length ? '' : 'No recent tasks.');
+    note.textContent = errors.join(' · ') || (list.length ? '' : past ? 'No history yet.' : 'No recent tasks.');
     timer = setTimeout(refresh, 5000);
   }
   return {

@@ -19,19 +19,19 @@ const histCmd = win => (win ? WIN_CMD : UNIX_CMD);
 // (zsh writes "\", PSReadLine "`"). zsh extended lines are ": <epoch>:<secs>;cmd"; bash with HISTTIMEFORMAT puts "#<epoch>" first.
 function parseLines(lines, cont) {
   const out = [];
-  let t, buf = null;
+  let t, d, buf = null;
+  const push = () => { out.push({ c: buf, ...(t && { t }), ...(d !== undefined && { d }) }); buf = null; t = d = undefined; };
   for (const l of lines) {
     if (buf === null) {
-      const b = /^#(\d{9,11})$/.exec(l), z = /^: (\d{9,11}):\d+;(.*)$/.exec(l);
+      const b = /^#(\d{9,11})$/.exec(l), z = /^: (\d{9,11}):(\d+);(.*)$/.exec(l);
       if (b) { t = +b[1] * 1000; continue; }
-      buf = z ? z[2] : l;
-      if (z) t = +z[1] * 1000;
+      buf = z ? z[3] : l;
+      if (z) { t = +z[1] * 1000; d = +z[2]; }
     } else buf += '\n' + l;
     if (cont && buf.endsWith(cont)) { buf = buf.slice(0, -1); continue; }
-    out.push(t ? { c: buf, t } : { c: buf });
-    buf = null; t = undefined;
+    push();
   }
-  if (buf !== null) out.push(t ? { c: buf, t } : { c: buf });
+  if (buf !== null) push();
   return out;
 }
 
@@ -46,21 +46,25 @@ function parseFish(lines) {
   return out;
 }
 
-// Output of histCmd -> [{ c, t? }] newest first, one entry per command (its latest run), at most MAX.
+const shellOf = file => (/_history\.txt$/i.test(file) ? 'PowerShell'
+  : /fish_history$/.test(file) ? 'fish' : /zsh|zhistory/.test(file) ? 'zsh' : /\.(bash|ash|mksh|sh)_history$/.exec(file)?.[1] || 'csh');
+
+// Output of histCmd -> [{ c, t?, d? (seconds, zsh), sh (shell), ln (number in that shell's history) }] newest first, one entry per command (its latest run), at most MAX.
 function parseHist(out) {
   const all = [];
   for (const part of String(out).split(MARK).slice(1)) {
     const nl = part.indexOf('\n'), file = (nl < 0 ? part : part.slice(0, nl)).trim();
     const lines = (nl < 0 ? '' : part.slice(nl + 1)).replace(/\r/g, '').split('\n');
-    all.push(...(/fish_history$/.test(file) ? parseFish(lines)
-      : parseLines(lines, /_history\.txt$/i.test(file) ? '`' : /zsh|zhistory/.test(file) ? '\\' : null)));
+    const sh = shellOf(file);
+    const got = sh === 'fish' ? parseFish(lines) : parseLines(lines, sh === 'PowerShell' ? '`' : sh === 'zsh' ? '\\' : null);
+    all.push(...got.filter(x => x.c.trim()).map((x, i) => ({ ...x, sh, ln: i + 1 })));
   }
   const seen = new Set(), res = [];
   for (const x of all.reverse()) {
     const c = x.c.trim();
     if (!c || seen.has(c)) continue;
     seen.add(c);
-    res.push(x.t ? { c, t: x.t } : { c });
+    res.push({ ...x, c });
     if (res.length >= MAX) break;
   }
   return res;

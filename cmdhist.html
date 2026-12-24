@@ -20,30 +20,40 @@
   button:disabled { opacity: .4; cursor: default; }
   header svg { width: 20px; height: 20px; display: block; }
   header #clear svg { width: 22px; height: 22px; }
-  input { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; min-width: 0; }
+  input, select { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; min-width: 0; width: 100%; box-sizing: border-box; }
+  header button.text { margin-right: 6px; }
   #note { color: var(--muted); }
   #note:empty { display: none; }
-  #list { flex: 1; overflow: auto; }
-  .row { display: flex; align-items: center; border-radius: 6px; }
-  .row:hover, .row:focus-within { background: var(--panel2); }
-  .row .cmd { flex: 1; min-width: 0; text-align: left; background: none; border-color: transparent; padding: 3px 6px; }
-  .row .icon { flex: none; padding: 2px 4px; font-size: 11px; }
-  .row:not(:hover, :focus-within) .icon { display: none; }
-  .row.pinned:not(:hover, :focus-within) .pin { display: inline-block; }
-  .row code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, Menlo, Consolas, monospace; }
-  .row input { flex: 1; font: 12px ui-monospace, Menlo, Consolas, monospace; }
+  #list { flex: 1; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+  th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  thead { position: sticky; top: 0; z-index: 1; }
+  thead th { background: var(--panel2); }
+  th button { background: none; border: 0; padding: 2px 0; font-weight: 600; color: var(--muted); }
+  th[aria-sort] button { color: var(--accent); }
+  thead tr:last-child th { padding: 0 4px 6px; }
+  tbody tr:nth-child(even) { background: color-mix(in srgb, var(--panel2) 50%, transparent); }
+  tbody tr:hover, tbody tr:focus-within { background: var(--panel2); }
+  tbody tr.pinned td:first-child { box-shadow: inset 3px 0 var(--accent); }
+  td.n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  td.cmd { font: 12px ui-monospace, Menlo, Consolas, monospace; cursor: default; }
+  td.cmd input { font: inherit; }
+  td.acts { padding: 0 4px; text-align: right; text-overflow: clip; }
+  td.acts .icon { padding: 2px 4px; font-size: 11px; visibility: hidden; }
+  tr:hover .icon, tr:focus-within .icon, tr.pinned .icon.pin { visibility: visible; }
 </style>
 </head>
 <body>
   <header>
     <b id="title">History</b>
+    <button id="csv" class="text" title="Save the rows shown (filtered and sorted) as a CSV file">Export CSV</button>
     <button id="imp" class="icon" title="Import From Server" aria-label="Import From Server" hidden>⟳</button>
     <button id="dock" class="icon" title="Dock back next to the terminal" aria-label="Dock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="3" y="4" width="7" height="16" rx="1" fill="currentColor" stroke="none" opacity=".4"/></svg></button>
     <button id="clear" class="icon danger" title="Clear list: delete every command that is not pinned" aria-label="Clear list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16 M10 11v6 M14 11v6 M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12 M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg></button>
   </header>
-  <input id="q" type="search" placeholder="Search commands…" spellcheck="false">
   <small id="note"></small>
-  <div id="list"></div>
+  <div id="list" tabindex="-1"><table><colgroup></colgroup><thead></thead><tbody></tbody></table></div>
+  <script src="util.js"></script>
   <script src="cmdhist.js"></script>
 </body>
 </html>

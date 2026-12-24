@@ -1,4 +1,4 @@
-/* global api, askName, menuOrder, el, $, ask, toast, cleanErr, envs, users, servers, curEnv, inEnv, envOfServer, envIcon, iconBtn, tiSvg, tiBtn, chev, editServer, connectServer, vcCsv, vcTaskView, multiSelect */
+/* global api, askName, menuOrder, el, $, ask, toast, cleanErr, envs, users, servers, curEnv, inEnv, envOfServer, addVmServers, envIcon, iconBtn, tiSvg, tiBtn, chev, editServer, connectServer, vcCsv, vcTaskView, multiSelect */
 // Home → vCenter: the "VMs and Templates" tree (vCenter → datacenter → folders → VMs), drawn like All Servers.
 // The API work is in main (vcenter.js).
 const VC_POWER = { POWERED_ON: 'Powered on', POWERED_OFF: 'Powered off', SUSPENDED: 'Suspended' };
@@ -13,6 +13,121 @@ const VC_ACTIONS = { // id: [menu label, confirmation text (none: run at once), 
 };
 const vcSize = v => [v.cpu != null && `${v.cpu} vCPU`, v.memMB != null && `${+(v.memMB / 1024).toFixed(1)} GB`].filter(Boolean).join(' · ');
 const vcAll = node => [...node.vms, ...node.folders.flatMap(vcAll)];
+
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+// [{ node, value }] from the datacenter down to the folder `value`; value: what is put in it (a datacenter's top folder has its own id).
+const pathTo = (node, value, id) => {
+  if (id === value) return [{ node, value: id }];
+  for (const f of node.folders) {
+    const rest = pathTo(f, value, f.id);
+    if (rest) return [{ node, value: id }, ...rest];
+  }
+  return null;
+};
+const folderPath = (dc, value) => (dc && pathTo(dc, value, dc.folder)) || [];
+
+// A folder tree (a datacenter's folders, or the Servers tree) in its own resizable window. The window is empty: this page draws into it.
+// onChange(value): a folder was clicked. onOk(value): the OK button. skip: folder ids left out, with what is under them.
+// canOk(value): whether the button is enabled.
+// src: what differs between the trees: { key(node), isFav(key), toggleFav(key), canAdd(node), create(nodeValue, name) → id,
+//   states: [value, label] filter choices, has(node, value), counts(node), created?() }
+let folderWin = null;
+function folderWindow({ src, dc, value, title, ok = 'OK', skip = new Set(), canOk = () => true, onChange = () => {}, onOk = () => {} }) {
+  folderWin?.close();
+  const w = folderWin = window.open('', 'vcFolder', 'width=460,height=560,resizable=yes');
+  if (!w) return;
+  const doc = w.document;
+  doc.title = title;
+  doc.documentElement.dataset.theme = document.documentElement.dataset.theme || '';
+  doc.head.append(el('link', { rel: 'stylesheet', href: new URL('style.css', location.href).href }));
+  const shutIds = new Set(); // folded here
+  let fav = false, adding = null, chosen = value; // adding: key of the folder a new one is being typed under
+  for (const { node } of folderPath(dc, value).slice(0, -1)) shutIds.delete(node.id);
+  const search = el('input', { type: 'search', placeholder: 'Search folders…', spellcheck: false, ariaLabel: 'Search folders', oninput: () => paintTree() });
+  const power = el('select', { ariaLabel: 'Folders by state', onchange: () => paintTree() },
+    ...src.states.map(([v, textContent]) => el('option', { value: v, textContent })));
+  const favOnly = tiBtn('star', 'Show favorite folders only', () => {
+    fav = !fav;
+    favOnly.classList.toggle('on', fav);
+    favOnly.setAttribute('aria-pressed', fav);
+    paintTree();
+  }, 'vcPickFav');
+  favOnly.setAttribute('aria-pressed', false);
+  const tree = el('div', { className: 'vcPickList', role: 'listbox', ariaLabel: 'Folders' });
+  const err = el('p', { className: 'vcErr', role: 'alert' });
+  const field = el('input', { readOnly: true, ariaLabel: 'Folder' });
+  const okBtn = el('button', { type: 'button', className: 'primary', textContent: ok, onclick: () => { w.close(); onOk(chosen); } });
+  const sprites = [...document.querySelectorAll('body > svg[width="0"]')].map(x => doc.importNode(x, true));
+  doc.body.className = 'vcform vcPickWin vcPick';
+  doc.body.append(...sprites, el('div', { className: 'vcPickBar' }, search, power, favOnly), tree, err,
+    el('label', { className: 'vcPickField' }, el('span', { textContent: 'Folder' }), field),
+    el('menu', {}, el('button', { type: 'button', textContent: 'Cancel', hidden: ok === 'OK', onclick: () => w.close() }), okBtn));
+  doc.onkeydown = e => { if (e.key === 'Escape') w.close(); };
+
+  const choose = v => { chosen = v; err.textContent = ''; onChange(v); paintTree(); };
+  async function create(node, nodeValue, name) {
+    if (!name) return;
+    try {
+      const id = await src.create(nodeValue, name);
+      node.folders.push({ id, name, folders: [], vms: [] }); // shown at once; the next refresh reads it from vCenter
+      adding = null;
+      search.value = '';
+      shutIds.delete(node.id);
+      src.created?.();
+      if (!w.closed) choose(id);
+    } catch (e) { err.textContent = cleanErr(e); }
+  }
+  // A name field under the folder: Enter creates, Esc cancels.
+  function newRow(node, nodeValue, depth) {
+    const input = el('input', { placeholder: `New folder in ${node.name}`, maxLength: 80, spellcheck: false, ariaLabel: `New folder in ${node.name}` });
+    input.onkeydown = e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') create(node, nodeValue, input.value.trim());
+      else if (e.key === 'Escape') { adding = null; paintTree(); }
+    };
+    const row = el('div', { className: 'vcPickRow vcPickNew' }, el('span', { className: 'vcTwist' }), el('span', { className: 'fico' }, tiSvg('folder')), input);
+    row.style.setProperty('--d', depth);
+    return row;
+  }
+  function paintTree() {
+    const text = search.value.trim().toLowerCase(), state = power.value;
+    const filtering = !!(text || state || fav);
+    let input = null;
+    // → this folder's rows and the shown ones below it
+    const walk = (node, nodeValue, depth, inText, inFav) => {
+      if (skip.has(node.id)) return [];
+      const key = src.key(node), hitText = inText || node.name.toLowerCase().includes(text), isFav = inFav || src.isFav(key);
+      const below = node.folders.slice().sort(byName).flatMap(f => walk(f, f.id, depth + 1, !!text && hitText, isFav));
+      const self = hitText && (!state || src.has(node, state)) && (!fav || isFav);
+      if (!self && !below.length) return [];
+      const shut = !filtering && shutIds.has(node.id) && adding !== key;
+      const twist = el('span', { className: 'vcTwist' }, ...(node.folders.length ? [chev(shut)] : []));
+      twist.onclick = e => { e.stopPropagation(); if (!shutIds.delete(node.id)) shutIds.add(node.id); paintTree(); };
+      const add = src.canAdd?.(node) === false ? '' : tiBtn('plus', `New folder in ${node.name}`, () => { adding = key; paintTree(); }, 'icon vcPickAdd');
+      const on = nodeValue === chosen;
+      const row = el('div', { className: 'vcPickRow' + (on ? ' on' : ''), role: 'option', tabIndex: 0, ariaSelected: String(on) },
+        twist, el('span', { className: 'fico' }, tiSvg(depth ? 'folder' : 'columns')), el('span', { className: 'vcPickName', textContent: node.name }),
+        add, src.counts(node), tiBtn('star', src.isFav(key) ? 'Unfavorite' : 'Favorite', () => { src.toggleFav(key); paintTree(); }, 'icon' + (src.isFav(key) ? ' star on' : '')));
+      row.style.setProperty('--d', depth);
+      // counted on click: choosing redraws the row, so a dblclick event never comes
+      row.onclick = e => { if (e.target.closest('button')) return; choose(nodeValue); if (e.detail === 2 && ok === 'OK') w.close(); };
+      row.onkeydown = e => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(nodeValue); } };
+      const typing = adding === key ? [input = newRow(node, nodeValue, depth + 1)] : [];
+      return [row, ...typing, ...(shut ? [] : below)];
+    };
+    const rows = dc ? walk(dc, dc.folder, 0, false, false) : [];
+    tree.replaceChildren(...(rows.length ? rows : [el('p', { className: 'muted', textContent: 'No folder matches.' })]));
+    const path = folderPath(dc, chosen).map(x => x.node.name);
+    field.value = path.at(-1) || '';
+    field.title = path.join(' / ');
+    okBtn.disabled = !path.length || !canOk(chosen);
+    input?.querySelector('input').focus();
+  }
+  paintTree();
+  const on = tree.querySelector('.vcPickRow.on');
+  on?.scrollIntoView({ block: 'nearest' });
+  on?.focus();
+}
 
 function initVcenter(root) {
   const q = s => root.querySelector(s);
@@ -123,7 +238,6 @@ function initVcenter(root) {
     paintJob();
   }
 
-  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
   const isSel = (vc, v) => sel?.vcId === vc.id && sel.vm.id === v.id;
 
   function vmRow(vc, v, depth) {
@@ -190,7 +304,7 @@ function initVcenter(root) {
       { id: 'custom', label: 'Customize Guest OS…', enabled: off },
       { sep: true },
       { id: 'snap', label: 'Take snapshot…' },
-      { id: 'snaps', label: 'Snapshot list…' },
+      { id: 'snaps', label: 'Manage Snapshots…' },
       { sep: true },
       { id: 'clone', label: `Clone VM ${v.name}` },
       { id: 'multi', label: 'Multi clone VM…' },
@@ -235,9 +349,13 @@ function initVcenter(root) {
 
   // Runs one action on the VMs, says how it went, and reads the tree again. → true when all succeeded
   async function bulk(vc, vms, opts, label) {
+    const items = vms.map(v => ({ id: v.id, name: v.name, newName: v.newName }));
+    if (vms.length > 1) {
+      try { return await tracked(vc, vms, label, jobId => api.vcenter.bulk(vc.id, items, { ...opts, jobId })); } finally { reload(vc); }
+    }
     toast(`${label}: started on ${amount(vms.length)}`);
     try {
-      const failed = (await api.vcenter.bulk(vc.id, vms.map(v => ({ id: v.id, name: v.name, newName: v.newName })), opts)).filter(r => r.error);
+      const failed = (await api.vcenter.bulk(vc.id, items, opts)).filter(r => r.error);
       if (!failed.length) toast(`${label}: done`);
       else await ask({ title: `${label}: ${failed.length} of ${vms.length} failed`, body: failed.map(r => `${r.name}: ${r.error}`), ok: 'Close' });
       return !failed.length;
@@ -247,6 +365,7 @@ function initVcenter(root) {
   const folderMenu = (vc, node) => manyMenu(vc, vcAll(node), {
     where: `in ${node.name}`, what: `folder ${node.name}`, folder: node.name, favKey: `${vc.id}/${node.id}`,
     move: () => moveToFolder(vc, [{ id: node.id, name: node.name, folder: true }], `folder ${node.name}`),
+    asServers: () => asServers(vc, vcAll(node)),
     csv: () => exportVms(`vms_${node.name}`, vmLines(vc, node, pathOf(vc, node))),
   });
   // The same menu for the picked VMs.
@@ -255,10 +374,11 @@ function initVcenter(root) {
     return manyMenu(vc, vms, {
       where: 'selected', what: amount(vms.length), folder: 'the selection',
       move: () => moveToFolder(vc, vms, amount(vms.length)),
+      asServers: () => asServers(vc, vms),
       csv: () => exportVms('vms_selected', dcs.flatMap(dc => vmLines(vc, dc, dc.name, chosen))),
     });
   }
-  async function manyMenu(vc, vms, { where, what, folder, csv, move, favKey }) {
+  async function manyMenu(vc, vms, { where, what, folder, csv, move, asServers, favKey }) {
     const pickable = id => { const n = vms.filter(APPLIES[id]).length; return { id, label: `${VC_ACTIONS[id][0]} (${n})`, enabled: n > 0 }; };
     const pick = await api.menu(menuOrder([
       ...['start', 'stop', 'suspend', 'reset'].map(pickable),
@@ -272,6 +392,7 @@ function initVcenter(root) {
       { id: 'host', label: 'Rename Guest OS…', enabled: vms.some(APPLIES.reboot) },
       { id: 'custom', label: `Customize Guest OS… (${vms.filter(isOff).length})`, enabled: vms.some(isOff) },
       { sep: true },
+      { id: 'addServers', label: 'Add as Servers…', enabled: vms.length > 0 },
       { id: 'move', label: 'Move to Folder…', enabled: !!favKey || vms.length > 0 },
       { id: 'csv', label: 'Export to CSV' },
       ...(favKey ? [{ id: 'fav', label: favs.has(favKey) ? 'Unfavorite folder' : 'Favorite folder' }] : []),
@@ -283,6 +404,7 @@ function initVcenter(root) {
     if (pick === 'custom') return customizeGuests(vc, vms.filter(isOff));
     if (pick === 'csv') return csv();
     if (pick === 'move') return move();
+    if (pick === 'addServers') return asServers();
     const snapshots = { // every VM of the folder, powered on or not
       revertLast: ['Revert to Latest Snapshot', 'Everything changed since each VM\'s current snapshot is lost.'],
       deleteAll: ['Delete All Snapshots', 'All changes are merged into the disks. You can no longer revert.'],
@@ -470,11 +592,16 @@ function initVcenter(root) {
       if (!dlg.open) return; // cancelled meanwhile
       dlg.close();
       f.adminPassword.value = '';
-      toast(`Customize Guest OS: started on ${amount(vms.length)}`);
+      const items = vms.map(v => ({ id: v.id, name: v.name }));
+      if (vms.length > 1) {
+        try { await tracked(vc, vms, 'Customize Guest OS', jobId => api.vcenter.customize(vc.id, items, { ...opts, jobId })); } finally { reload(vc); }
+        return;
+      }
+      toast(`Customize Guest OS: started on ${vms[0].name}`);
       try {
-        const failed = (await api.vcenter.customize(vc.id, vms.map(v => ({ id: v.id, name: v.name })), opts)).filter(r => r.error);
-        if (!failed.length) toast('Customize Guest OS: done');
-        else await ask({ title: `Customize Guest OS: ${failed.length} of ${vms.length} failed`, body: failed.map(r => `${r.name}: ${r.error}`), ok: 'Close' });
+        const [out] = await api.vcenter.customize(vc.id, items, opts);
+        if (!out.error) toast('Customize Guest OS: done');
+        else await ask({ title: 'Customize Guest OS failed', body: `${out.name}: ${out.error}`, ok: 'Close' });
       } catch (e) { toast(cleanErr(e)); } finally { reload(vc); }
     };
     dlg.showModal();
@@ -558,31 +685,139 @@ function initVcenter(root) {
   }
 
   const cloneDlg = $('#vcCloneDlg'), cf = $('#vcCloneForm'), cq = s => cf.querySelector(s);
-  let cloning = false, report = [], job = null; // job: { title, show } of the batch, for the side panel
-  const jobs = $('#vcJobs');
-  const openCloneDlg = () => { if (job) job.show = false; cloneDlg.showModal(); paintJob(); };
-  const saveReport = () => {
-    const cols = ['vm', 'source', 'status', 'message', 'started', 'duration_s'];
-    vcCsv('clone_report', cols, report.map(r => cols.map(c => r[c])));
+  cloneDlg.addEventListener('close', () => folderWin?.close());
+
+  // ---------- progress of multi-VM tasks ----------
+  // job: { title, where, words: [running, done], rows: [{ vm, status, text, pct, started }], start, end, show, view, side }
+  const jobDlg = $('#vcJobDlg'), jobForm = $('#vcJobForm'), side = $('#vcJobs'), jq = s => jobForm.querySelector(s);
+  let jobList = [], inWindow = null; // inWindow: the job the window shows
+  const lasted = ms => { const t = Math.round(ms / 1000); return t < 60 ? `${t}s` : `${Math.floor(t / 60)}m ${t % 60}s`; };
+  const stateOf = r => ({ SUCCESS: 'done', FAILED: 'failed' })[r.status] || (r.started ? 'busy' : 'wait');
+  const unfinished = () => jobList.filter(j => !j.end);
+  const saveReport = job => {
+    const cols = ['vm', ...('source' in job.rows[0] ? ['source'] : []), 'status', 'message', 'started', 'duration_s'];
+    vcCsv(`${job.file}_report`, cols, job.rows.map(r => cols.map(c => r[c])));
   };
-  // The batch beside the page, once its window is closed. Closing the panel does not stop anything.
-  function paintJob() {
-    const done = report.filter(r => r.status !== 'WAITING').length, btn = q('.vcJobBtn');
-    jobs.hidden = !job?.show || root.hidden;
-    btn.hidden = !job || !cloning || job.show;
-    btn.textContent = `Cloning ${done}/${report.length}`;
-    if (jobs.hidden) return;
-    jobs.replaceChildren(
-      el('div', { className: 'sphead' }, el('b', { textContent: job.title, title: job.title }), el('span', { className: 'grow' }),
-        iconBtn('×', cloning ? 'Close the panel (cloning goes on)' : 'Close', () => { job.show = false; paintJob(); })),
-      el('p', { className: 'muted', textContent: `${done} of ${report.length} finished` }),
-      el('table', { className: 'kv' }, ...report.map(r => el('tr', {}, el('td', { textContent: r.vm }), el('td', { textContent: r.text })))),
-      el('div', { className: 'spacts' },
-        el('button', { type: 'button', className: 'sm', textContent: 'Open window', onclick: openCloneDlg }),
-        cloning ? null : el('button', { type: 'button', className: 'sm', textContent: 'Save report (CSV)', onclick: saveReport })));
+  // Header, one bar segment per VM, then a row per VM. Built once, then updated in place (the list keeps its
+  // scroll, the bar animates).
+  function jobView(job) {
+    const [busyWord, doneWord] = job.words;
+    const title = el('h3'), where = el('p', { className: 'muted' }), pct = el('b', { className: 'vcPct' });
+    const tally = el('span', { role: 'status' }), time = el('span', { className: 'muted' });
+    const bar = el('div', { className: 'vcBar' + (job.rows.length > 30 ? ' many' : ''), role: 'progressbar', ariaLabel: 'Total progress' },
+      ...job.rows.map(() => el('i', {}, el('b'))));
+    const rows = el('ul', { className: 'vcJobList' }, ...job.rows.map(r => el('li', {}, el('span', { className: 'vcMark', ariaHidden: 'true' }),
+      el('span', { className: 'vcJobVm', textContent: r.vm, title: r.vm }), el('span', { className: 'vcJobText' }))));
+    const node = el('div', { className: 'vcJob' }, el('header', {}, el('div', {}, title, where), pct), bar, el('p', { className: 'vcTally' }, tally, time), rows);
+    function paint() {
+      const n = { done: 0, failed: 0, busy: 0, wait: 0 };
+      let sum = 0;
+      job.rows.forEach((r, i) => {
+        const state = stateOf(r), part = state === 'busy' ? r.pct || 0 : state === 'wait' ? 0 : 100;
+        n[state]++;
+        sum += part;
+        bar.children[i].className = rows.children[i].className = state === 'busy' && r.pct == null ? 'busy nopct' : state;
+        bar.children[i].title = `${r.vm}: ${r.text}`;
+        bar.children[i].firstChild.style.width = `${part}%`;
+        rows.children[i].lastChild.textContent = r.text;
+      });
+      const total = Math.floor(sum / job.rows.length);
+      title.textContent = !job.end ? job.title : job.named ? `${job.title}: ${n.failed ? `${n.failed} failed` : 'done'}` : n.failed ? `Finished with ${n.failed} failed` : `${amount(n.done)} ${doneWord}`;
+      where.textContent = job.where;
+      pct.textContent = `${total}%`;
+      bar.ariaValueNow = total;
+      tally.replaceChildren(...[['done', doneWord], ['failed', 'failed'], ['busy', busyWord], ['wait', 'waiting']]
+        .filter(([k]) => n[k]).map(([k, word]) => el('span', { className: k, textContent: `${n[k]} ${word}` })));
+      time.textContent = `${job.end ? 'Took' : 'Running'} ${lasted((job.end || Date.now()) - job.start)}`;
+    }
+    return { node, paint };
   }
-  cloneDlg.addEventListener('close', () => { folderWin?.close(); if (cloning && job) { job.show = true; paintJob(); } });
-  q('.vcJobBtn').onclick = () => { job.show = true; paintJob(); };
+  // The window shows one task; closing it moves that task beside the page. Closing the panel does not stop anything.
+  function paintJob() {
+    const run = unfinished(), btn = q('.vcJobBtn'), beside = jobList.filter(j => j.show);
+    side.hidden = !beside.length || root.hidden;
+    btn.hidden = !run.some(j => !j.show && !(jobDlg.open && j === inWindow));
+    const rows = run.flatMap(j => j.rows);
+    btn.textContent = `${run.length === 1 ? run[0].words[0][0].toUpperCase() + run[0].words[0].slice(1) : `${run.length} tasks`} ${rows.filter(r => r.status !== 'WAITING').length}/${rows.length}`;
+    for (const job of jobList) {
+      job.view.paint();
+      job.side.view.paint();
+      job.side.save.hidden = !job.end;
+    }
+    if (inWindow) {
+      jq('.vcCsv').hidden = !inWindow.end;
+      jq('.vcCancel').textContent = inWindow.end ? 'Close' : 'Hide';
+    }
+  }
+  function openJob(job) {
+    inWindow = job;
+    job.show = false;
+    job.side.node.hidden = true;
+    jq('.vcJobHost').replaceChildren(job.view.node);
+    if (!jobDlg.open) jobDlg.showModal();
+    paintJob();
+  }
+  function startJob({ title, where, words, file, rows, named }) {
+    for (const j of jobList.filter(j => j.end && !j.show)) { j.side.node.remove(); jobList = jobList.filter(x => x !== j); }
+    const job = { title, where, words, file, rows, named, start: Date.now(), end: 0, show: false };
+    job.view = jobView(job);
+    const view = jobView(job), save = el('button', { type: 'button', className: 'sm', textContent: 'Save report (CSV)', onclick: () => saveReport(job) });
+    job.side = { view, save, node: el('div', { className: 'vcJobSide', hidden: true }, 
+      el('div', { className: 'spacts' }, el('button', { type: 'button', className: 'sm', textContent: 'Open window', onclick: () => openJob(job) }), save), view.node) };
+    jobList.push(job);
+    side.append(job.side.node);
+    job.clock = setInterval(paintJob, 1000);
+    openJob(job);
+    return job;
+  }
+  function endJob(job) {
+    clearInterval(job.clock);
+    job.end = Date.now();
+    paintJob();
+  }
+  const showBeside = job => { job.show = true; job.side.node.hidden = false; };
+  side.append(el('div', { className: 'sphead' }, el('b', { textContent: 'Tasks' }), el('span', { className: 'grow' }),
+    iconBtn('×', 'Close the panel (tasks go on)', () => { for (const j of jobList) { j.show = false; j.side.node.hidden = true; } paintJob(); })));
+  jobDlg.addEventListener('close', () => { if (inWindow && !inWindow.end) showBeside(inWindow); paintJob(); });
+  q('.vcJobBtn').onclick = () => { unfinished().forEach(showBeside); paintJob(); };
+  jq('.vcCancel').onclick = () => jobDlg.close(); // a running task goes on
+  jq('.vcCsv').onclick = () => saveReport(inWindow);
+
+  // A task main runs on several VMs, with its progress page. call(jobId) → [{ name, error }]; main reports each VM as it goes.
+  const listeners = new Map(); // job id -> (index, state, error)
+  api.vcenter.onBulkProgress((id, i, state, error) => listeners.get(id)?.(i, state, error));
+  let jobSeq = 0;
+  async function tracked(vc, vms, label, call) {
+    const rows = vms.map(v => ({ vm: v.name, status: 'WAITING', message: '', started: '', duration_s: '', text: 'Waiting', pct: null }));
+    const job = startJob({ title: label, named: true, where: `${amount(vms.length)} in ${vc.name}`, words: ['running', 'done'], file: label.replace(/[^\w]+/g, '_').toLowerCase(), rows });
+    const id = ++jobSeq;
+    const set = (i, state, error) => {
+      const r = rows[i];
+      if (!r.started) r.started = new Date().toISOString();
+      if (state === 'busy') r.text = 'Working';
+      else {
+        r.status = error ? 'FAILED' : 'SUCCESS';
+        r.message = error || '';
+        r.text = error || 'Done';
+        r.duration_s = Math.round((Date.now() - Date.parse(r.started)) / 1000);
+      }
+      paintJob();
+    };
+    listeners.set(id, set);
+    try {
+      (await call(id)).forEach((out, i) => { if (rows[i].status === 'WAITING') set(i, 'end', out.error); });
+    } catch (e) {
+      rows.forEach((r, i) => { if (r.status === 'WAITING') set(i, 'end', cleanErr(e)); });
+    } finally {
+      listeners.delete(id);
+      endJob(job);
+    }
+    const bad = rows.filter(r => r.status === 'FAILED').length;
+    toast(bad ? `${label}: ${bad} of ${rows.length} failed` : `${label}: done`);
+    return !bad;
+  }
+
+  let cloning = false, cloneJob = null;
   // Windows with a unique identity cannot power on without a GuestOS password: the box is greyed out until there is one.
   let srcWindows = false, wantPower = true;
   const syncPower = () => {
@@ -598,119 +833,19 @@ function initVcenter(root) {
     if (cf.elements.userId.value) cq('.vc-pw').hidden = true; // the saved user's password is used
     cq('.vc-spec').hidden = cf.elements.customize.value !== 'spec';
   };
-  // [{ node, value }] from the datacenter down to the folder `value`; value: what is put in it (a datacenter's top folder has its own id).
-  const pathTo = (node, value, id) => {
-    if (id === value) return [{ node, value: id }];
-    for (const f of node.folders) {
-      const rest = pathTo(f, value, f.id);
-      if (rest) return [{ node, value: id }, ...rest];
-    }
-    return null;
-  };
-  const folderPath = (dc, value) => (dc && pathTo(dc, value, dc.folder)) || [];
-
-  // The folder tree of one datacenter in its own resizable window. The window is empty: this page draws into it.
-  // onChange(value): a folder was clicked. onOk(value): the OK button. skip: folder ids left out, with what is under them.
-  // canOk(value): whether the button is enabled.
-  let folderWin = null;
-  function folderWindow({ vc, dc, value, title, ok = 'OK', skip = new Set(), canOk = () => true, onChange = () => {}, onOk = () => {} }) {
-    folderWin?.close();
-    const w = folderWin = window.open('', 'vcFolder', 'width=460,height=560,resizable=yes');
-    if (!w) return;
-    const doc = w.document;
-    doc.title = title;
-    doc.documentElement.dataset.theme = document.documentElement.dataset.theme || '';
-    doc.head.append(el('link', { rel: 'stylesheet', href: new URL('style.css', location.href).href }));
-    const shutIds = new Set(); // folded here
-    let fav = false, adding = null, chosen = value; // adding: key of the folder a new one is being typed under
-    for (const { node } of folderPath(dc, value).slice(0, -1)) shutIds.delete(node.id);
-    const search = el('input', { type: 'search', placeholder: 'Search folders…', spellcheck: false, ariaLabel: 'Search folders', oninput: () => paintTree() });
-    const power = el('select', { ariaLabel: 'Folders with VMs in this state', onchange: () => paintTree() },
-      ...[['', 'Any power state'], ['POWERED_ON', '● Has powered on'], ['POWERED_OFF', '● Has powered off'], ['SUSPENDED', '○ Has suspended']]
-        .map(([v, textContent]) => el('option', { value: v, textContent })));
-    const favOnly = tiBtn('star', 'Show favorite folders only', () => {
-      fav = !fav;
-      favOnly.classList.toggle('on', fav);
-      favOnly.setAttribute('aria-pressed', fav);
-      paintTree();
-    }, 'vcPickFav');
-    favOnly.setAttribute('aria-pressed', false);
-    const tree = el('div', { className: 'vcPickList', role: 'listbox', ariaLabel: 'Folders' });
-    const err = el('p', { className: 'vcErr', role: 'alert' });
-    const field = el('input', { readOnly: true, ariaLabel: 'Folder' });
-    const okBtn = el('button', { type: 'button', className: 'primary', textContent: ok, onclick: () => { w.close(); onOk(chosen); } });
-    const sprites = [...document.querySelectorAll('body > svg[width="0"]')].map(x => doc.importNode(x, true));
-    doc.body.className = 'vcform vcPickWin vcPick';
-    doc.body.append(...sprites, el('div', { className: 'vcPickBar' }, search, power, favOnly), tree, err,
-      el('label', { className: 'vcPickField' }, el('span', { textContent: 'Folder' }), field),
-      el('menu', {}, el('button', { type: 'button', textContent: 'Cancel', hidden: ok === 'OK', onclick: () => w.close() }), okBtn));
-    doc.onkeydown = e => { if (e.key === 'Escape') w.close(); };
-
-    const choose = v => { chosen = v; err.textContent = ''; onChange(v); paintTree(); };
-    async function create(node, nodeValue, name) {
-      if (!name) return;
-      if (name.length > 80 || /[%/\\]/.test(name)) { err.textContent = 'A folder name has up to 80 characters, without % / \\'; return; }
-      try {
-        const id = await api.vcenter.createFolder(vc.id, nodeValue, name);
-        node.folders.push({ id, name, folders: [], vms: [] }); // shown at once; the next refresh reads it from vCenter
-        adding = null;
-        search.value = '';
-        shutIds.delete(node.id);
-        paint();
-        if (!w.closed) choose(id);
-      } catch (e) { err.textContent = cleanErr(e); }
-    }
-    // A name field under the folder: Enter creates, Esc cancels.
-    function newRow(node, nodeValue, depth) {
-      const input = el('input', { placeholder: `New folder in ${node.name}`, maxLength: 80, spellcheck: false, ariaLabel: `New folder in ${node.name}` });
-      input.onkeydown = e => {
-        e.stopPropagation();
-        if (e.key === 'Enter') create(node, nodeValue, input.value.trim());
-        else if (e.key === 'Escape') { adding = null; paintTree(); }
-      };
-      const row = el('div', { className: 'vcPickRow vcPickNew' }, el('span', { className: 'vcTwist' }), el('span', { className: 'fico' }, tiSvg('folder')), input);
-      row.style.setProperty('--d', depth);
-      return row;
-    }
-    function paintTree() {
-      const text = search.value.trim().toLowerCase(), state = power.value;
-      const filtering = !!(text || state || fav);
-      let input = null;
-      // → this folder's rows and the shown ones below it
-      const walk = (node, nodeValue, depth, inText, inFav) => {
-        if (skip.has(node.id)) return [];
-        const key = `${vc.id}/${node.id}`, hitText = inText || node.name.toLowerCase().includes(text), isFav = inFav || favs.has(key);
-        const below = node.folders.slice().sort(byName).flatMap(f => walk(f, f.id, depth + 1, !!text && hitText, isFav));
-        const vms = vcAll(node), self = hitText && (!state || vms.some(x => x.power === state)) && (!fav || isFav);
-        if (!self && !below.length) return [];
-        const shut = !filtering && shutIds.has(node.id) && adding !== key;
-        const twist = el('span', { className: 'vcTwist' }, ...(node.folders.length ? [chev(shut)] : []));
-        twist.onclick = e => { e.stopPropagation(); if (!shutIds.delete(node.id)) shutIds.add(node.id); paintTree(); };
-        const add = tiBtn('plus', `New folder in ${node.name}`, () => { adding = key; paintTree(); }, 'icon vcPickAdd');
-        const on = nodeValue === chosen;
-        const row = el('div', { className: 'vcPickRow' + (on ? ' on' : ''), role: 'option', tabIndex: 0, ariaSelected: String(on) },
-          twist, el('span', { className: 'fico' }, tiSvg(depth ? 'folder' : 'columns')), el('span', { className: 'vcPickName', textContent: node.name }),
-          add, counts(vms), tiBtn('star', favs.has(key) ? 'Unfavorite' : 'Favorite', () => { toggleFav(key); paintTree(); }, 'icon' + (favs.has(key) ? ' star on' : '')));
-        row.style.setProperty('--d', depth);
-        // counted on click: choosing redraws the row, so a dblclick event never comes
-        row.onclick = e => { if (e.target.closest('button')) return; choose(nodeValue); if (e.detail === 2 && ok === 'OK') w.close(); };
-        row.onkeydown = e => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(nodeValue); } };
-        const typing = adding === key ? [input = newRow(node, nodeValue, depth + 1)] : [];
-        return [row, ...typing, ...(shut ? [] : below)];
-      };
-      const rows = dc ? walk(dc, dc.folder, 0, false, false) : [];
-      tree.replaceChildren(...(rows.length ? rows : [el('p', { className: 'muted', textContent: 'No folder matches.' })]));
-      const path = folderPath(dc, chosen).map(x => x.node.name);
-      field.value = path.at(-1) || '';
-      field.title = path.join(' / ');
-      okBtn.disabled = !path.length || !canOk(chosen);
-      input?.querySelector('input').focus();
-    }
-    paintTree();
-    const on = tree.querySelector('.vcPickRow.on');
-    on?.scrollIntoView({ block: 'nearest' });
-    on?.focus();
-  }
+  const vcSrc = vc => ({
+    key: node => `${vc.id}/${node.id}`,
+    isFav: key => favs.has(key),
+    toggleFav,
+    states: [['', 'Any power state'], ['POWERED_ON', '● Has powered on'], ['POWERED_OFF', '● Has powered off'], ['SUSPENDED', '○ Has suspended']],
+    has: (node, state) => vcAll(node).some(x => x.power === state),
+    counts: node => counts(vcAll(node)),
+    async create(nodeValue, name) {
+      if (name.length > 80 || /[%/\\]/.test(name)) throw new Error('A folder name has up to 80 characters, without % / \\');
+      return api.vcenter.createFolder(vc.id, nodeValue, name);
+    },
+    created: paint,
+  });
 
   // Move to Folder: VMs (or one folder) of one datacenter. items: [{ id, name, folder?: true }]
   function moveToFolder(vc, items, what) {
@@ -725,16 +860,17 @@ function initVcenter(root) {
     if (!dc) return toast('Move VMs of one datacenter at a time');
     const current = parents.size === 1 ? [...parents][0] : '';
     folderWindow({
-      vc, dc, value: current, title: `Move ${what} to folder`, ok: 'Move',
+      src: vcSrc(vc), dc, value: current, title: `Move ${what} to folder`, ok: 'Move',
       skip: new Set(items.filter(i => i.folder).map(i => i.id)), // a folder cannot go into itself
       canOk: v => v !== current,
       onOk: async dest => {
         const name = folderPath(dc, dest).at(-1).node.name;
+        sel = null;
+        picked.clear();
+        if (items.length > 1) return bulk(vc, items, { action: 'move', dest }, `Move to ${name}`);
         try {
           await api.vcenter.move(vc.id, dest, items.map(i => ({ id: i.id, name: i.name, folder: !!i.folder })));
           toast(`${what} moved to ${name}`);
-          sel = null;
-          picked.clear();
         } catch (e) { toast(cleanErr(e)); } finally { reload(vc); }
       },
     });
@@ -748,7 +884,7 @@ function initVcenter(root) {
     btn.title = path.join(' / ');
   }
   cq('.vcFolderBtn').onclick = () => folderWindow({
-    vc: pick.vc, dc: pick.dc, value: cf.elements.folder.value, title: 'Folder for the clones',
+    src: vcSrc(pick.vc), dc: pick.dc, value: cf.elements.folder.value, title: 'Folder for the clones',
     onChange: v => { cf.elements.folder.value = v; paintFolderBtn(); },
   });
 
@@ -758,9 +894,7 @@ function initVcenter(root) {
   }
 
   async function multiClone(vc, v) {
-    if (cloning) return openCloneDlg(); // one batch at a time: show its progress
-    job = null;
-    paintJob();
+    if (cloning) return openJob(cloneJob); // one batch at a time: show its progress
     cf.reset();
     srcWindows = false;
     wantPower = true;
@@ -769,8 +903,6 @@ function initVcenter(root) {
     syncCustom();
     cq('h3').textContent = `Multi clone ${v.name}`;
     cq('.vcErr').textContent = '';
-    cq('.vc-progress').hidden = cq('.vcCsv').hidden = true;
-    cq('.vcCancel').textContent = 'Close';
     cq('.vcGo').hidden = false;
     cf.elements.prefix.value = multiPrefix(v);
     const has = n => n.vms.some(x => x.id === v.id) || n.folders.some(has);
@@ -816,14 +948,11 @@ function initVcenter(root) {
     if (noPassword) opts.customize = 'none'; // never sysprep with a blank Administrator password
 
     const hosts = new Map(); // hostname -> the clone that has it (Windows cuts names to 15 characters)
-    report = names.map(name => ({ vm: name, source: v.name, status: 'WAITING', message: '', started: '', duration_s: '', text: 'Waiting' }));
-    const cells = report.map(() => el('td', { textContent: 'Waiting' }));
-    cq('.vc-progress tbody').replaceChildren(...report.map((r, i) => el('tr', {}, el('td', { textContent: r.vm }), cells[i])));
-    cq('.vc-progress').hidden = false;
-    cq('.vcCancel').textContent = 'Hide';
-    job = { title: `Multi clone ${v.name}`, show: !cloneDlg.open };
-    const say = (i, text) => { cells[i].textContent = report[i].text = text; paintJob(); };
-    paintJob();
+    const report = names.map(name => ({ vm: name, source: v.name, status: 'WAITING', message: '', started: '', duration_s: '', text: 'Waiting', pct: 0 }));
+    const folder = folderPath(pick.dc, f.folder.value).at(-1)?.node.name;
+    cloneDlg.close();
+    const job = cloneJob = startJob({ title: `Cloning ${v.name}`, where: `${amount(names.length)} from ${v.name}, in ${folder ? `folder ${folder}` : 'the same folder'}`, words: ['cloning', 'created'], file: 'clone', rows: report });
+    const say = (i, text) => { report[i].text = text; paintJob(); };
     const one = async i => {
       const r = report[i], t0 = Date.now();
       r.started = new Date(t0).toISOString();
@@ -833,15 +962,15 @@ function initVcenter(root) {
           if (hosts.has(host)) throw new Error(`hostname ${host} clashes with ${hosts.get(host)}`);
           hosts.set(host, r.vm);
         }
-        say(i, 'Cloning…');
-        await cloneVm(vc, v, { name: r.vm, ...opts }, pct => say(i, `Cloning… ${pct}%`));
+        say(i, 'Cloning');
+        await cloneVm(vc, v, { name: r.vm, ...opts }, pct => { r.pct = pct; say(i, `Cloning, ${pct}%`); });
         r.status = 'SUCCESS';
         if (noPassword) r.message = 'Not customized (no GuestOS password)';
-        say(i, noPassword ? `✅ Created. ${r.message}` : '✅ Created');
+        say(i, noPassword ? `Created. ${r.message}` : 'Created');
       } catch (e) {
         r.status = 'FAILED';
         r.message = cleanErr(e);
-        say(i, `❌ ${r.message}`);
+        say(i, r.message);
       }
       r.duration_s = Math.round((Date.now() - t0) / 1000);
       paintJob();
@@ -850,8 +979,7 @@ function initVcenter(root) {
     const worker = async () => { while (next < report.length) await one(next++); };
     await Promise.all(Array.from({ length: Math.min(Math.max(Number(f.parallel.value) || 1, 1), 5) }, worker));
     cloning = false;
-    cq('.vcCsv').hidden = false;
-    paintJob();
+    endJob(job);
     toast(`Multi clone: ${report.filter(r => r.status === 'SUCCESS').length}/${report.length} created`);
     reload(vc);
   }
@@ -859,8 +987,7 @@ function initVcenter(root) {
   cf.elements.adminPassword.oninput = () => { syncPower(); cq('.vcErr').textContent = ''; };
   cf.elements.powerOn.onchange = () => { wantPower = cf.elements.powerOn.checked; };
   cf.elements.powerOn.closest('label').onclick = () => { if (cf.elements.powerOn.disabled) cq('.vcErr').textContent = 'GuestOS password is required'; };
-  cq('.vcCancel').onclick = () => cloneDlg.close(); // a running batch goes on
-  cq('.vcCsv').onclick = saveReport;
+  cq('.vcCancel').onclick = () => cloneDlg.close();
 
   // connect: use the saved server with this VM's address if there is one; else open "New connection" filled in.
   async function asServer(vc, v, connect) {
@@ -871,8 +998,41 @@ function initVcenter(root) {
       if (known && connect) return connectServer(known);
       if (known) return editServer(known);
       if (!info.ip && !info.hostName) toast('VMware Tools gave no address. Enter the host yourself.');
-      editServer({ name: v.name, host: info.ip || info.hostName, type: info.windows ? 'rdp' : 'ssh', env: envOfServer(vc) }, connect);
+      editServer({ name: v.name, host: info.ip || info.hostName, type: info.windows ? 'rdp' : 'ssh', fallbackEnv: envOfServer(vc) }, connect);
     } catch (e) { toast(cleanErr(e)); }
+  }
+
+  // A selection or a folder → the Add server form. The address is the VM's IP, else its host name, else its VM name.
+  async function asServers(vc, vms) {
+    const dlg = $('#vcReadDlg'), bar = dlg.querySelector('progress'), count = dlg.querySelector('.vcReadCount'), now = dlg.querySelector('.vcReadName');
+    if (dlg.open) return;
+    const out = [];
+    let next = 0, done = 0, noAddress = 0, stopped = false;
+    bar.max = vms.length;
+    bar.value = 0;
+    count.textContent = `0 of ${amount(vms.length)}`;
+    now.textContent = `Asking ${vc.name}…`;
+    dlg.onclose = () => { stopped = true; }; // Cancel or Esc
+    dlg.showModal();
+    const shown = new Promise(res => setTimeout(res, 600)); // a quick answer must not just flash by
+    const worker = async () => {
+      while (next < vms.length && !stopped) {
+        const i = next++, v = vms[i];
+        now.textContent = v.name;
+        const info = await api.vcenter.vmInfo(vc.id, v.id).catch(() => null);
+        if (!info?.ip && !info?.hostName) noAddress++;
+        out[i] = { name: v.name, host: info?.ip || info?.hostName || v.name, hostName: info?.hostName || '', windows: !!info?.windows };
+        if (stopped) return; // the window may be showing a newer read by now
+        bar.value = ++done;
+        count.textContent = `${done} of ${amount(vms.length)}`;
+      }
+    };
+    await Promise.all([shown, ...Array.from({ length: Math.min(4, vms.length) }, worker)]);
+    if (stopped) return;
+    dlg.onclose = null;
+    dlg.close();
+    if (noAddress) toast(`${amount(noAddress)} gave no address: the VM name is used as the host`);
+    addVmServers(out, envOfServer(vc));
   }
 
   const CUSTOMIZED = { done: 'Yes', failed: 'Failed', pending: 'Set, runs at next power on', none: 'No' };

@@ -29,7 +29,8 @@ contextBridge.exposeInMainWorld('api', {
     createFolder: (id, parent, name) => ipcRenderer.invoke('vc:createFolder', id, parent, name), // → new folder id
     snapshots: (id, vm) => ipcRenderer.invoke('vc:snapshots', id, vm), // [{ id, name, description, created, memory, current, depth }]
     bulk: (id, vms, opts) => ipcRenderer.invoke('vc:bulk', id, vms, opts), // opts: { action, snapshot, name, description, memory } → [{ name, error }]
-    tasks: ids => ipcRenderer.invoke('vc:tasks', ids), // → { tasks, errors }
+    tasks: ids => ipcRenderer.invoke('vc:tasks', ids), // → { tasks, errors, history: on }
+    history: () => ipcRenderer.invoke('vc:history'), // recorded tasks and actions, newest first
     tasksStop: () => ipcRenderer.send('vc:tasksStop'),
     tasksUndock: (ids, theme) => ipcRenderer.invoke('vc:tasksUndock', ids, theme),
     tasksDock: () => ipcRenderer.send('vc:tasksDock'),
@@ -40,6 +41,7 @@ contextBridge.exposeInMainWorld('api', {
     clone: (id, opts) => ipcRenderer.invoke('vc:clone', id, opts), // { source, sourceName, name, folder, powerOn, customize, spec, userId, adminPassword, timeZone }
     customize: (id, vms, opts) => ipcRenderer.invoke('vc:customize', id, vms, opts), // powered-off VMs; opts as clone → [{ name, error }]
     onCloneProgress: on('vc:cloneProgress'), // (name, percent)
+    onBulkProgress: on('vc:bulkProgress'), // (opts.jobId of bulk / customize, VM index, 'busy' | 'end', error)
     vmInfo: (id, vm) => ipcRenderer.invoke('vc:vmInfo', id, vm), // guest OS and IP
     origin: (id, vm) => ipcRenderer.invoke('vc:origin', id, vm), // → { from: { kind, name } | null, custom }
     power: (id, vm, name, action) => ipcRenderer.invoke('vc:power', id, vm, name, action),
@@ -65,6 +67,7 @@ contextBridge.exposeInMainWorld('api', {
     pickKeyFile: cur => ipcRenderer.invoke('settings:pickKeyFile', cur),
     saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec, notifyApp, notifyOs, followEnv }
+    setVcHist: p => ipcRenderer.invoke('settings:setVcHist', p), // { on, by, count, days }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
   envs: {

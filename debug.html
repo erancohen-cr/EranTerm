@@ -30,7 +30,13 @@
   #out { margin: 0; padding: 8px 10px; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
   .WARN { color: var(--warn); } .ERROR { color: var(--error); } .DEBUG { color: var(--info); opacity: .85; }
   .count { color: var(--muted); font-size: 12px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; table-layout: fixed; }
+  /* column widths come from fitCols() in debug.js; .measure lets it read each column's natural width */
+  table.measure { table-layout: auto; width: max-content; }
+  table.measure th, table.measure td { white-space: nowrap; }
+  th, td { overflow: hidden; overflow-wrap: anywhere; }
+  .rz { position: absolute; top: 0; bottom: 0; right: 0; width: 7px; cursor: col-resize; touch-action: none; border-right: 1px solid var(--line); }
+  .rz:hover { border-right: 2px solid var(--accent); }
   th { position: sticky; top: 0; background: var(--panel2); text-align: left; font-weight: 600; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; user-select: text; }
   td.t { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -87,16 +93,18 @@
       <select id="acat"><option value="">All actions</option></select>
       <label><input id="afail" type="checkbox"> Failed only</label>
       <span id="acount" class="count"></span>
+      <button id="areset" title="Automatic column widths and no filters">Reset Form</button>
       <span class="grow"></span>
       <button id="acopy" title="Copy the shown rows as CSV">Copy CSV</button>
       <button id="adl" title="Save the shown rows as a CSV file">Download</button>
       <button id="aclear" title="Delete every Action Log entry (Settings → Logs &amp; recordings)">Clear</button>
     </header>
     <div class="view">
-      <table><thead><tr><th>Time</th><th>Took</th><th>Action</th><th>Target</th><th>Details</th><th>Result</th></tr></thead><tbody id="arows"></tbody></table>
+      <table id="atable"><colgroup></colgroup><thead><tr><th>Time</th><th>Took</th><th>Action</th><th>Type</th><th>Target</th><th>Details</th><th>Result</th></tr></thead><tbody id="arows"></tbody></table>
       <p id="aempty" class="empty" hidden>No actions yet. Creating, changing or deleting servers, users, groups, scripts and deployments, connecting, and file or maintenance actions show up here.</p>
     </div>
   </section>
+  <script src="util.js"></script>
   <script src="debug.js"></script>
 </body>
 </html>

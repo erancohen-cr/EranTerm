@@ -1,4 +1,4 @@
-/* global api */
+/* global api, entityType */
 // Log Console window. Log: main's log buffer, then live lines. Action Log: the audit trail (actions.jsonl).
 // Everything is set as text, never HTML.
 const $ = s => document.querySelector(s);
@@ -19,10 +19,10 @@ function tab(name) {
   $('#tabLog').classList.toggle('active', name === 'log');
   $('#tabActs').classList.toggle('active', name === 'acts');
   store('consoleTab', name);
+  if (name === 'acts') fitCols(); // a hidden table can't be measured
 }
 $('#tabLog').onclick = () => tab('log');
 $('#tabActs').onclick = () => tab('acts');
-tab(store('consoleTab') || 'log');
 
 // ---- Log ----
 const out = $('#out');
@@ -69,13 +69,14 @@ const fmt = iso => new Date(iso).toLocaleString();
 const took = ms => (ms == null ? '' : ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`);
 const aVisible = a => {
   const q = $('#aq').value.toLowerCase();
-  return (!q || [a.action, a.target, a.detail, a.error].join(' ').toLowerCase().includes(q))
+  return (!q || [a.action, entityType(a), a.target, a.detail, a.error].join(' ').toLowerCase().includes(q))
     && (!$('#acat').value || cat(a) === $('#acat').value) && (!$('#afail').checked || a.ok === false);
 };
 const aRow = a => el('tr', { className: a.ok === false ? 'failed' : '' },
   el('td', { className: 't', textContent: fmt(a.at) }),
   el('td', { className: 't', textContent: took(a.ms) }),
   el('td', {}, el('span', { className: 'act ' + kind(a), textContent: a.action })),
+  el('td', { textContent: entityType(a) }),
   el('td', { textContent: a.target || '' }),
   el('td', { className: 'd', textContent: a.detail || '' }),
   el('td', { className: 'res ' + (a.ok === false ? 'fail' : 'ok'), textContent: a.ok === false ? `✕ ${a.error || 'failed'}` : '✓' }));
@@ -91,7 +92,55 @@ function aRender() {
   const bad = acts.filter(a => a.ok === false).length;
   $('#nActs').textContent = bad ? `${acts.length} · ${bad} failed` : acts.length;
   $('#nActs').classList.toggle('bad', bad > 0);
+  fitCols();
 }
+
+// ---- columns: sized to their content (Details gets the most) until one is dragged; then the widths are remembered ----
+const table = $('#atable'), heads = [...table.tHead.rows[0].cells], DETAILS = 5, MIN_W = 40, MAX_W = 320;
+const colEls = heads.map(() => el('col'));
+table.querySelector('colgroup').append(...colEls);
+let widths = null;
+try { const w = JSON.parse(store('actCols')); if (w?.length === heads.length && w.every(n => n >= MIN_W)) widths = w; } catch { /* auto */ }
+function applyCols(w) {
+  w.forEach((n, i) => { colEls[i].style.width = `${n}px`; });
+  table.style.width = `${w.reduce((s, n) => s + n, 0)}px`;
+}
+function fitCols() {
+  if ($('#actPane').hidden) return;
+  if (widths) return applyCols(widths);
+  table.style.width = '';
+  for (const c of colEls) c.style.width = '';
+  table.classList.add('measure');
+  const w = heads.map(th => Math.min(Math.ceil(th.getBoundingClientRect().width), MAX_W));
+  table.classList.remove('measure');
+  const others = w.filter((_, i) => i !== DETAILS);
+  w[DETAILS] = Math.max(table.parentElement.clientWidth - others.reduce((s, n) => s + n, 0), Math.max(...others) + 40);
+  applyCols(w);
+}
+heads.forEach((th, i) => {
+  const grip = el('span', { className: 'rz', title: 'Drag to resize' });
+  th.append(grip);
+  grip.onpointerdown = down => {
+    down.preventDefault();
+    grip.setPointerCapture(down.pointerId);
+    const start = heads.map(h => h.getBoundingClientRect().width);
+    grip.onpointermove = e => {
+      widths = [...start];
+      widths[i] = Math.max(MIN_W, Math.round(start[i] + e.clientX - down.clientX));
+      applyCols(widths);
+    };
+    grip.onlostpointercapture = () => { grip.onpointermove = null; if (widths) store('actCols', JSON.stringify(widths)); };
+  };
+});
+window.addEventListener('resize', fitCols);
+$('#areset').onclick = () => {
+  widths = null;
+  store('actCols', '');
+  $('#aq').value = $('#acat').value = '';
+  $('#afail').checked = false;
+  aRender();
+};
+tab(store('consoleTab') || 'log');
 const aLoad = () => api.actions.all().then(all => { acts = all.filter(mineAct); aRender(); });
 aLoad();
 api.actions.onCleared(aLoad); // cleared or pruned (Settings → Action Log)
@@ -100,8 +149,8 @@ $('#aq').oninput = aRender;
 $('#acat').onchange = aRender;
 $('#afail').onchange = aRender;
 const csv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-const aCsv = () => ['time,took_ms,action,target,details,result',
-  ...acts.filter(aVisible).reverse().map(a => [a.at, a.ms, a.action, a.target, a.detail, a.ok === false ? `failed: ${a.error}` : 'ok'].map(csv).join(','))].join('\n');
+const aCsv = () => ['time,took_ms,action,type,target,details,result',
+  ...acts.filter(aVisible).reverse().map(a => [a.at, a.ms, a.action, entityType(a), a.target, a.detail, a.ok === false ? `failed: ${a.error}` : 'ok'].map(csv).join(','))].join('\n');
 $('#adl').onclick = () => api.actions.download(aCsv());
 $('#aclear').onclick = () => { if (confirm('Delete every Action Log entry? This cannot be undone.')) api.actions.clear(); };
 $('#acopy').onclick = () => navigator.clipboard.writeText(aCsv());

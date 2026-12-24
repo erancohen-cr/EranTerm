@@ -706,6 +706,7 @@ async function navGroupMenu(name, members, inTable = false) {
 $('#navCaret').onclick = e => { e.stopPropagation(); navFold(''); };
 function setMode(mode) {
   homeMode = mode;
+  srvLoc = null;
   const g = modeGroup();
   if (g) { collapsed.delete(g); saveCollapsed(); }
   renderNav();
@@ -754,7 +755,6 @@ function renderNav() {
   $('#vcPanel').hidden = $('#vcJobs').hidden = true;
   if (homeMode === 'vcenter') (vmPanel ||= initVcenter($('#vcenterView'))).load();
   // suggestions for the server form
-  $('#groupList').replaceChildren(...groupNames().filter(x => x !== UNGROUPED).map(value => el('option', { value })));
   $('#usernameList').replaceChildren(...users.map(u => el('option', { value: userText(u) })));
 }
 
@@ -1042,7 +1042,7 @@ function serverRow(s, popup = false) {
       return paintSrvPanel();
     }
     if (e.detail > 1) return;
-    if (inList()) { srvSel.clear(); srvAnchor = s.id; paintSelection(); }
+    if (inList()) { srvSel.clear(); srvAnchor = s.id; selectLoc(envOfServer(s), s.group || '', false); paintSelection(); }
     clearTimeout(clickTimer);
     clickTimer = setTimeout(() => { selSrv = selSrv === s.id ? null : s.id; paintSrvPanel(); }, 220); // a double click cancels this
   };
@@ -1196,7 +1196,7 @@ function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fo
     const shut = !q && isShut(name); // searching always shows matches
     const tr = el('tr', {
       className: 'grprow' + (shut ? ' shut' : '') + (depth ? ' sub' : ''), oncontextmenu: e => { e.preventDefault(); navGroupMenu(name, members, true); },
-      onclick: () => fold(name),
+      onclick: () => { if (!popup) selectLoc(envId, name === UNGROUPED ? '' : name); fold(name); },
     }, el('td', { colSpan: 9 },
       chev(shut), el('span', { className: 'fico' }, tiSvg('folder')),
       el('b', { textContent: name }),
@@ -1215,6 +1215,7 @@ function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fo
       dropZone(tr, envId, name === UNGROUPED ? '' : name);
     }
     tr.dataset.grp = name;
+    if (!popup) markLoc(tr, envId, name === UNGROUPED ? '' : name);
     tr.style.setProperty('--d', depth);
     return [tr, ...(shut ? [] : [...kids, ...own.map(m => {
       const r = popup ? popup(serverRow(m, true), m) : serverRow(m);
@@ -1229,7 +1230,7 @@ function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fo
       const all = list.filter(s => envOfServer(s) === e.id);
       if (!all.length && (q || fav || filtered)) continue;
       const shut = !q && isShut('env:' + e.id);
-      const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => fold('env:' + e.id), oncontextmenu: ev => { ev.preventDefault(); envMenu(e); } }, el('td', { colSpan: 9 },
+      const tr = el('tr', { className: 'envtr' + (shut ? ' shut' : ''), onclick: () => { if (!popup) selectLoc(e.id, ''); fold('env:' + e.id); }, oncontextmenu: ev => { ev.preventDefault(); envMenu(e); } }, el('td', { colSpan: 9 },
         chev(shut), el('span', { className: 'ebar' }),
         el('b', { textContent: e.name, title: e.shared ? 'Shared with the team' : 'Only yours' }),
         el('small', { className: 'muted', textContent: `${names.length} group${names.length === 1 ? '' : 's'} · ${all.length} server${all.length === 1 ? '' : 's'}` }),
@@ -1239,6 +1240,7 @@ function serverTreeRows(list, { q = '', g = '', nested = false, shut: isShut, fo
           tiBtn('edit', 'Edit environment', () => editEnv(e.id)),
           ...(e.builtin ? [] : [tiBtn('trash', 'Delete environment', () => deleteEnv(e), 'icon danger')]))));
       tr.style.setProperty('--ec', e.color || 'var(--line)');
+      if (!popup) markLoc(tr, e.id, '');
       if (!popup) dropZone(tr, e.id, null);
       rows.push(tr);
       if (!shut) for (const n of [...names.filter(x => !envs.parents[x]), UNGROUPED]) rows.push(...groupRow(n, e.id));
@@ -1664,13 +1666,10 @@ function editServer(s = {}, connect = false) {
   $('#serverDlg').dataset.connect = connect ? '1' : ''; // connect: open the saved server's tab right after Save
   f.reset();
   f.elements.id.value = ''; // reset() keeps hidden inputs: a stale id turned "Add" into overwriting the last edited server
-  for (const k of ['id', 'name', 'host', 'port', 'username', 'keyPath', 'group']) if (s[k] != null) f.elements[k].value = s[k];
+  setVmList(null);
+  for (const k of ['id', 'name', 'host', 'port', 'username', 'keyPath']) if (s[k] != null) f.elements[k].value = s[k];
   f.elements.type.value = typeOf(s);
-  f.elements.env.replaceChildren(...envs.list.filter(e => e.id !== 'team' || s.team)
-    .map(e => el('option', { value: e.id, textContent: `${envIcon(e)} ${e.name}` })));
-  f.elements.env.value = s.id ? envOfServer(s) : s.group ? envOfGroup(s.group) : envById(s.env) && s.env !== 'team' ? s.env : curEnv !== 'all' && curEnv !== 'team' ? curEnv : 'local';
-  f.elements.env.dataset.pick = f.elements.env.value; // restored when the group is changed to a new one
-  syncFormEnv();
+  setLoc(formLoc(s));
   f.elements.domain.value = s.domain || '';
   f.elements.sshPort.value = s.sshPort || 22;
   f.elements.userId.replaceChildren(el('option', { value: '', textContent: 'No user selected' }),
@@ -1693,7 +1692,8 @@ function editServer(s = {}, connect = false) {
   // Team server, not an admin: shared fields are read-only; the login fields stay editable (saved locally).
   const lock = !canEdit(s);
   $('#serverTeamNote').hidden = !lock;
-  for (const k of ['name', 'host', 'port', 'group', 'tags', 'details', 'domain', 'sshPort']) f.elements[k].readOnly = lock;
+  for (const k of ['name', 'host', 'port', 'tags', 'details', 'domain', 'sshPort']) f.elements[k].readOnly = lock;
+  f.querySelector('.vcFolderBtn').disabled = lock;
   f.elements.inherit.disabled = lock;
   f.elements.type.disabled = lock;
   const showKa = a => {
@@ -1710,16 +1710,143 @@ function editServer(s = {}, connect = false) {
   $('#serverDlg').showModal();
 }
 
-// An existing group decides the environment; a new group is created in the chosen one.
-function syncFormEnv() {
-  const f = $('#serverForm'), g = f.elements.group.value.trim();
-  const known = g && [...savedGroups, ...servers.map(s => s.group)].includes(g);
-  f.elements.env.value = known ? envOfGroup(g) : f.elements.env.dataset.pick;
-  f.elements.env.disabled = !!known || f.elements.env.value === 'team';
-  f.elements.env.title = known ? `Group ${g} is in this environment` : '';
+// vCenter → Add as Servers: the Multiple servers form, filled from the VMs. vms: [{ name, host, hostName, windows }]
+function setVmList(vms) {
+  const f = $('#serverForm'), e = f.elements;
+  f.vmList = vms;
+  for (const o of f.querySelectorAll('option.vm-only')) o.remove();
+  e.hosts.readOnly = !!vms;
+  f.querySelector('h3').textContent = vms ? `Add ${vms.length} VMs as servers` : 'Server';
+  if (!vms) return;
+  e.type.add(new Option('From each VM’s OS', 'auto', false, true));
+  e.nameMode.add(new Option('Same as the VM', 'vm', false, true));
+  for (const o of [e.type.selectedOptions[0], e.nameMode.selectedOptions[0]]) o.className = 'vm-only';
+  e.hosts.value = vms.map(v => v.host).join(', ');
 }
-$('#serverForm').elements.group.addEventListener('input', syncFormEnv);
-$('#serverForm').elements.env.addEventListener('change', e => { e.target.dataset.pick = e.target.value; });
+function addVmServers(vms, fallbackEnv) {
+  editServer({ fallbackEnv });
+  setVmList(vms);
+  $('#serverForm').dataset.multi = '1';
+  $('#srvTabs').hidden = true;
+  syncMulti();
+  syncFormType();
+}
+// Saves them. A server already at a VM's address (or name): the user says what happens to all such.
+async function saveVmServers(vms, base) {
+  const e = $('#serverForm').elements, mode = e.nameMode.value, prefix = e.namePrefix.value.trim() || 'server_';
+  const at = v => [v.host, v.hostName, v.name].filter(Boolean).map(h => h.toLowerCase());
+  const old = vms.map(v => servers.find(s => at(v).includes(s.host.toLowerCase())));
+  const dups = old.filter(Boolean);
+  let what = '';
+  if (dups.length) {
+    const list = el('ul', {}, ...vms.map((v, i) => old[i] && el('li', { textContent: `${v.name} (${v.host}): saved as ${old[i].name}` })).filter(Boolean));
+    what = await ask({
+      title: dups.length === 1 ? 'This server already exists' : `${dups.length} servers already exist`, body: list,
+      ok: 'Keep both', alt: 'Keep original', alt2: 'Replace',
+    });
+    if (!what) return;
+  }
+  const ids = [], replaced = new Set();
+  let kept = 0;
+  for (const [i, v] of vms.entries()) {
+    const prev = old[i];
+    // team servers are changed only in their own form; two VMs never overwrite the same server
+    if (prev && (what === 'alt' || (what === 'alt2' && prev.team))) { kept++; continue; }
+    const form = base(), auto = form.type === 'auto', type = auto ? (v.windows ? 'rdp' : 'ssh') : form.type;
+    const rec = { ...form, type, port: auto ? (v.windows ? 3389 : 22) : form.port, host: v.host,
+      name: mode === 'vm' ? v.name : mode === 'prefix' ? `${prefix}${i + 1}` : v.host, autoName: mode === 'inherit' };
+    if (prev && what === 'alt2' && !replaced.has(prev.id)) { // what the form leaves empty stays as it was
+      replaced.add(prev.id);
+      Object.assign(rec, { id: prev.id, tags: rec.tags.length ? rec.tags : prev.tags, details: rec.details || prev.details,
+        starred: rec.starred || prev.starred, keyPath: rec.keyPath || prev.keyPath, onConnect: rec.onConnect || undefined });
+    }
+    const saved = await api.servers.save(rec);
+    if (saved?.id) ids.push(saved.id);
+  }
+  if (e.muted.checked && ids.length) await setMute(ids, true);
+  toast([`Saved ${ids.length} server${ids.length === 1 ? '' : 's'}`, replaced.size && `${replaced.size} replaced`, kept && `${kept} kept as before`].filter(Boolean).join(', '));
+}
+
+// ---- Location: the environment / group of the Servers tree a server is in ----
+let srvLoc = null; // { env, group, folder }: last clicked in All Servers (folder: a folder row, not a server)
+const locKey = (env, group) => `${env}\n${group}`;
+const markLoc = (tr, env, group) => {
+  tr.dataset.loc = locKey(env, group);
+  tr.classList.toggle('locsel', !!srvLoc?.folder && tr.dataset.loc === locKey(srvLoc.env, srvLoc.group));
+};
+function selectLoc(env, group, folder = true) {
+  srvLoc = { env, group, folder };
+  for (const tr of document.querySelectorAll('#serverRows tr[data-loc]')) markLoc(tr, ...tr.dataset.loc.split('\n'));
+}
+const groupExists = g => [...savedGroups, ...servers.map(s => s.group)].includes(g);
+const validLoc = l => !!l && (l.group ? groupExists(l.group) : !!envById(l.env) && l.env !== 'team');
+const storedLoc = () => { try { return JSON.parse(localStorage.getItem('serverLocation')); } catch { return null; } };
+// A saved server: where it is. A given group / environment (a folder's ＋): that. From vCenter: the last location used.
+// Otherwise what is selected in the Servers window.
+function formLoc(s) {
+  const at = (group, env) => ({ group: group || '', env: group ? envOfGroup(group) : env });
+  if (s.id) return { group: s.group || '', env: envOfServer(s) };
+  const given = s.group != null || s.env != null ? at(s.group, s.env) : null;
+  const g = modeGroup();
+  const wanted = given || (homeMode === 'vcenter' ? storedLoc() : srvLoc || (g && g !== UNGROUPED ? at(g) : null));
+  if (validLoc(wanted)) return at(wanted.group, wanted.env);
+  const env = [s.fallbackEnv, curEnv].find(x => x && x !== 'team' && envById(x));
+  return { group: '', env: env || 'local' };
+}
+function setLoc({ group, env }) {
+  const f = $('#serverForm'), btn = f.querySelector('.vcFolderBtn');
+  f.elements.group.value = group;
+  f.elements.env.value = env;
+  btn.textContent = group || envById(env)?.name || env;
+  btn.title = [envById(env)?.name, ...(group ? [...above(group), group] : [])].join(' / ');
+}
+const locFavs = new Set((() => { try { return JSON.parse(localStorage.getItem('srvFolderFavs')) || []; } catch { return []; } })());
+// The Servers tree as the folder window reads it: root → environments → groups (vms: the servers directly in one).
+// A team server stays in Team; a new or own one may join a team group, but not sit ungrouped there.
+function locTree(team) {
+  const names = groupTree([...new Set([...savedGroups, ...servers.map(s => s.group).filter(Boolean)])], envs.parents);
+  const groupNode = g => ({ id: 'g:' + g, name: g, folders: subGroups(g, envs.parents).map(groupNode), vms: servers.filter(s => s.group === g) });
+  const envNode = e => ({ id: 'e:' + e.id, name: e.name, folders: names.filter(g => !envs.parents[g] && envOfGroup(g) === e.id).map(groupNode),
+    vms: servers.filter(s => !s.group && envOfServer(s) === e.id) });
+  const list = envs.list.filter(e => (team ? e.id === 'team' : e.id !== 'team' || names.some(g => envOfGroup(g) === 'team'))).map(envNode);
+  return { id: 'root', name: 'Servers', folder: '', folders: list, vms: [] };
+}
+const allIn = node => [...node.vms, ...node.folders.flatMap(allIn)];
+const locOf = v => (v.startsWith('g:') ? { group: v.slice(2), env: envOfGroup(v.slice(2)) } : { group: '', env: v.slice(2) });
+$('#serverForm .vcFolderBtn').onclick = () => {
+  const f = $('#serverForm').elements, team = f.env.value === 'team' && !!servers.find(s => s.id === f.id.value)?.team;
+  const value = f.group.value ? 'g:' + f.group.value : 'e:' + f.env.value;
+  const src = {
+    key: node => node.id,
+    isFav: key => locFavs.has(key),
+    toggleFav: key => { if (!locFavs.delete(key)) locFavs.add(key); try { localStorage.setItem('srvFolderFavs', JSON.stringify([...locFavs])); } catch { /* not remembered */ } },
+    canAdd: node => node.id !== 'root' && locOf(node.id).env !== 'team', // environments and team groups are made elsewhere
+    states: [['', 'Any state'], ['up', '● Has online'], ['down', '● Has offline']],
+    has: (node, state) => allIn(node).some(s => avail[s.id] && (avail[s.id].server === 'up') === (state === 'up')),
+    counts: node => {
+      const c = upDown(allIn(node)), up = allIn(node).filter(s => avail[s.id]?.server === 'up').length, down = allIn(node).filter(s => avail[s.id] && avail[s.id].server !== 'up').length;
+      c.replaceChildren(el('span', { className: 'on', textContent: `● ${up}` }), el('span', { className: 'off', textContent: `● ${down}` }));
+      return c;
+    },
+    async create(nodeValue, name) {
+      const at = locOf(nodeValue);
+      const saved = await api.groups.save('', name, '', at.env, at.group);
+      await refreshServers();
+      return 'g:' + saved;
+    },
+  };
+  folderWindow({
+    src, dc: locTree(team), value, title: 'Location of the server', ok: 'Select',
+    canOk: v => !!v && (v !== 'e:team' || team),
+    onOk: v => setLoc(locOf(v)),
+  });
+};
+$('#serverDlg').addEventListener('close', () => {
+  folderWin?.close();
+  const f = $('#serverForm').elements;
+  if ($('#serverDlg').returnValue !== 'save') return;
+  try { localStorage.setItem('serverLocation', JSON.stringify({ env: f.env.value, group: f.group.value })); } catch { /* not remembered */ }
+});
 // Scripts for a 'Run script on connect' select; a script deleted since stays listed so saving keeps it.
 async function fillScriptSelect(sel, cur, head = [['', 'None']]) {
   sel.scHead = head;
@@ -1791,15 +1918,17 @@ $('#serverForm').elements.nameMode.onchange = syncMulti;
 // Show only the fields that apply; swap the default port when the type changes.
 function syncFormType() {
   const f = $('#serverForm');
-  const rdp = f.elements.type.value === 'rdp';
+  const auto = f.elements.type.value === 'auto', vms = f.vmList || []; // auto: SSH or RDP per VM
+  const rdp = f.elements.type.value === 'rdp' || (auto && vms.every(v => v.windows));
   const saved = !!f.elements.userId.value;
-  f.querySelectorAll('.rdp-only').forEach(x => (x.hidden = !rdp));
+  f.querySelectorAll('.rdp-only').forEach(x => (x.hidden = !(rdp || (auto && vms.some(v => v.windows)))));
   f.querySelectorAll('.ssh-only').forEach(x => (x.hidden = rdp));
   f.querySelectorAll('.own-cred').forEach(x => (x.hidden = saved));
   f.querySelector('.portLabel').textContent = rdp ? 'RDP port' : 'Port';
   f.querySelector('.saved-user').hidden = !saved;
   f.elements.username.required = !rdp && !saved; // RDP can prompt for the user
   const port = f.elements.port;
+  port.closest('label').hidden = auto; // 22 or 3389, by the VM
   if (rdp && port.value === '22') port.value = '3389';
   if (!rdp && port.value === '3389') port.value = '22';
 }
@@ -1825,7 +1954,9 @@ $('#serverDlg').addEventListener('close', async () => {
     details: e.details.value, noProbe: !e.probe.checked, onConnect: onConnectOf(e.onConnect.value, e.onConnectOnce.checked),
   });
   try {
-    if ($('#serverForm').dataset.multi && !e.id.value) {
+    if ($('#serverForm').vmList) {
+      await saveVmServers($('#serverForm').vmList, base);
+    } else if ($('#serverForm').dataset.multi && !e.id.value) {
       const hosts = [...new Set(e.hosts.value.split(/[\s,;]+/).map(x => x.trim()).filter(Boolean))].slice(0, 200);
       const mode = e.nameMode.value, prefix = e.namePrefix.value.trim() || 'server_';
       const ids = [];
@@ -1933,7 +2064,7 @@ async function deleteServer(s) {
   refreshServers();
 }
 
-$('#addBtn').onclick = () => editServer({ group: modeGroup() && modeGroup() !== UNGROUPED ? modeGroup() : '' }); // environment: the switcher's
+$('#addBtn').onclick = () => editServer(); // location: see formLoc
 $('#filter').oninput = renderServers;
 $('#availFilter').onchange = renderServers;
 // Colored filter (a native <select> popup ignores option colors on macOS): the hidden select keeps the value.
@@ -2120,6 +2251,9 @@ async function openSettings(focusKey = false) {
   const lh = localPolicy();
   f.elements.lhBy.value = lh.by; f.elements.lhCount.value = lh.count; f.elements.lhDays.value = lh.days;
   paintLh();
+  const vh = aiSettings.vcHist;
+  f.elements.vcHistOn.checked = vh.on; f.elements.vcHistBy.value = vh.by; f.elements.vcHistCount.value = vh.count; f.elements.vcHistDays.value = vh.days;
+  paintVcHist();
   f.elements.fmClick.value = fmSingleClick() ? 'single' : 'double';
   f.elements.rdpClient.value = aiSettings.rdp.client;
   $('#rdpHint').textContent = aiSettings.rdp.installing ? 'FreeRDP is installing in the background…'
@@ -2152,7 +2286,13 @@ function paintLh() {
   f.querySelector('.lhDays').hidden = !days; f.querySelector('.lhCount').hidden = days;
 }
 $('#settingsForm').elements.lhBy.onchange = paintLh;
-for (const k of ['lhCount', 'lhDays', 'menuAutoSec']) $('#settingsForm').elements[k].onchange = e => { // whole numbers in range: a bad value on a hidden tab would block Save
+// ---- Settings → vCenter ----
+function paintVcHist() {
+  const f = $('#settingsForm').elements, days = f.vcHistBy.value === 'days';
+  f.vcHistDays.hidden = !days; f.vcHistCount.hidden = days;
+}
+$('#settingsForm').elements.vcHistBy.onchange = paintVcHist;
+for (const k of ['lhCount', 'lhDays', 'vcHistCount', 'vcHistDays', 'menuAutoSec']) $('#settingsForm').elements[k].onchange = e => { // whole numbers in range: a bad value on a hidden tab would block Save
   const i = e.currentTarget; i.value = Math.min(i.max, Math.max(1, Math.floor(i.value) || 1));
 };
 $('#lhClear').onclick = async () => {
@@ -2460,7 +2600,7 @@ api.feedback.onOpen(openFeedback);
 
 // Confirm / small form dialog. body: string or element(s). Resolves true on OK.
 // With alt (a third button's label) it resolves 'ok', 'alt' or '' (cancel / Esc) instead.
-function ask({ title, body, ok = 'OK', danger = false, okDisabled = false, alt = '' }) {
+function ask({ title, body, ok = 'OK', danger = false, okDisabled = false, alt = '', alt2 = '' }) {
   const dlg = $('#actDlg');
   dlg.querySelector('.actTitle').textContent = title;
   dlg.querySelector('.actBody').replaceChildren(...[].concat(body).map(b => (typeof b === 'string' ? el('p', { textContent: b }) : b)));
@@ -2471,11 +2611,14 @@ function ask({ title, body, ok = 'OK', danger = false, okDisabled = false, alt =
   const altBtn = dlg.querySelector('.actAlt');
   altBtn.textContent = alt;
   altBtn.hidden = !alt;
+  const alt2Btn = dlg.querySelector('.actAlt2');
+  alt2Btn.textContent = alt2;
+  alt2Btn.hidden = !alt2;
   dlg.returnValue = '';
   dlg.showModal();
   return new Promise(res => dlg.addEventListener('close', () => {
     const r = dlg.returnValue;
-    res(alt ? (r === 'ok' || r === 'alt' ? r : '') : r === 'ok');
+    res(alt ? (['ok', 'alt', 'alt2'].includes(r) ? r : '') : r === 'ok');
   }, { once: true }));
 }
 
@@ -2562,6 +2705,8 @@ $('#settingsForm').addEventListener('submit', async e => {
       availNotify = { notifyApp: f.availApp.checked, notifyOs: f.availOs.checked };
       aiSettings.avail = { ...aiSettings.avail, on: f.availOn.checked, intervalSec: Math.max(10, Number(f.availSec.value) || 60) }; // the server form's "Disabled" label reads it
     }
+    const vh = { on: f.vcHistOn.checked, ...histPolicy({ by: f.vcHistBy.value, count: f.vcHistCount.value, days: f.vcHistDays.value }) };
+    if (JSON.stringify(vh) !== JSON.stringify(aiSettings.vcHist)) await api.settings.setVcHist(vh);
     if (f.rdpClient.value !== aiSettings.rdp.client) {
       const r = await api.settings.setRdpClient(f.rdpClient.value);
       if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
@@ -2751,7 +2896,8 @@ function makeHistPanel(curSess, store = localStore) {
   const undock = el('button', { type: 'button', className: 'icon lhundock', title: 'Undock: open in its own window', 'aria-label': 'Undock', onclick: () => setUndocked(true) });
   undock.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="12" height="11" rx="2"/><path d="M9 5h10a2 2 0 0 1 2 2v9"/></svg>'; // static markup, same icon as the log History page's "Undocked"
   const imp = store.import ? iconBtn('⟳', 'Import From Server', () => panel.importNow(), 'icon lhimport') : null;
-  const head = el('header', {}, el('b', { textContent: 'History' }), el('span', { className: 'grow' }), imp, undock, clear);
+  const head = el('header', {}, el('b', { textContent: 'History' }), el('span', { className: 'grow' }), imp, undock, clear,
+    iconBtn('×', 'Close the history panel', () => panel.close(), 'icon lhclose'));
   const panel = el('aside', { className: 'lhpanel' }, head, inp, note, box);
   // Undocked: the list moves to its own OS window (cmdhist.html, any monitor, resizable); this panel hides and keeps the
   // list, sends it there (sendState) and applies what the user does there (panel.op). Open/closed and bounds: localStorage store.fkey.
@@ -2844,7 +2990,9 @@ async function importSrvHist(serverId, connId) {
   if (!connId) throw new Error('not connected to the server yet');
   const got = await api.ssh.shellHist(connId), cur = srvHist(serverId), have = new Set(cur.map(x => x.c));
   const add = got.filter(x => !have.has(x.c));
-  if (add.length) setSrvHist(serverId, [...cur, ...add]);
+  const info = new Map(got.map(x => [x.c, x]));
+  const known = cur.map(x => { const g = info.get(x.c); return g ? { ...g, ...x, sh: g.sh, ln: g.ln } : x; });
+  setSrvHist(serverId, [...known, ...add]);
   return add.length;
 }
 const srvStore = (serverId, conn, name) => ({ key: serverId, title: `History · ${name}`, list: () => srvHist(serverId), set: l => setSrvHist(serverId, l), fkey: 'shwin',
@@ -2857,7 +3005,8 @@ function getHist(serverId) {
 function pushHist(serverId, cmd) {
   if (serverId === LOCAL) return localHist(cmd);
   const old = srvHist(serverId);
-  setSrvHist(serverId, [{ c: cmd, t: Date.now(), p: old.find(x => x.c === cmd)?.p }, ...old.filter(x => x.c !== cmd)]);
+  const was = old.find(x => x.c === cmd);
+  setSrvHist(serverId, [{ c: cmd, t: Date.now(), p: was?.p, sh: was?.sh, ln: was?.ln }, ...old.filter(x => x.c !== cmd)]);
 }
 
 // Master AI switch (Settings → AI, localStorage aiOn): off hides every AI control (CSS body.noAi).
@@ -3906,6 +4055,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   if (s.local) {
     const hp = makeHistPanel(() => active);
     q('.panel.term').prepend(hp);
+    hp.close = toggleHistPanel;
     q('.lhnav').hidden = false;
     q('.lhnav').onclick = toggleHistPanel;
     paintHistPanels();
@@ -3919,6 +4069,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
         hp = makeHistPanel(() => active, srvStore(s.id, () => v.connId, s.name));
         hp.classList.add('srv');
         hp.dataset.sid = s.id;
+        hp.close = () => hb.click(); // the panel is open and docked, so this hides it
         q('.panel.term').prepend(hp);
       } else if (hp.isUndocked()) return hp.setUndocked(true, false); // in its own window: bring that to the front
       else hp.hidden = !hp.hidden;

@@ -104,7 +104,7 @@ async function readTasks(api) {
   return all(one(r, 'returnval'), 'objects').map(o => {
     const info = one(o, 'propSet', 'val'), state = str(info, 'state'), pct = str(info, 'progress'), why = str(info, 'error', 'localizedMessage');
     return {
-      task: taskName(info), target: str(info, 'entityName'), state,
+      id: str(info, 'key'), task: taskName(info), target: str(info, 'entityName'), state,
       status: (STATUS[state] || state) + (state === 'running' && pct ? ` ${pct}%` : '') + (why ? `: ${why}` : ''),
       user: str(info, 'reason', 'userName') || 'System',
       queued: str(info, 'queueTime'), started: str(info, 'startTime'), completed: str(info, 'completeTime'),
@@ -226,6 +226,7 @@ const origin = (vc, password, vm) => withSession(vc, password, async api => {
 const VM = 'VirtualMachine', SNAP = 'VirtualMachineSnapshot';
 const ACTIONS = {
   rename,
+  move: async (api, vm, o) => api.task(await api.call('MoveIntoFolder_Task', 'Folder', o.dest, `<list type="VirtualMachine">${escape(vm)}</list>`)),
   renameVm: async (api, vm, _o, item) => api.task(await api.call('Rename_Task', VM, vm, `<newName>${escape(item.newName)}</newName>`)),
   take: async (api, vm, o) => api.task(await api.call('CreateSnapshot_Task', VM, vm,
     `<name>${escape(o.name)}</name><description>${escape(o.description)}</description><memory>${!!o.memory}</memory><quiesce>false</quiesce>`)),
@@ -240,7 +241,7 @@ const ACTIONS = {
 };
 
 // One action on each of vms ([{ id, name, newName? }]) in one session, four at a time → [{ name, error }] ('' = done).
-async function run(vc, password, vms, options, pollMs) {
+async function run(vc, password, vms, options, pollMs, onItem = () => {}) {
   const action = Object.hasOwn(ACTIONS, options.action) && ACTIONS[options.action];
   if (!action) throw new Error('Unknown snapshot action');
   return withSession(vc, password, async api => {
@@ -249,8 +250,10 @@ async function run(vc, password, vms, options, pollMs) {
     const worker = async () => {
       while (next < vms.length) {
         const i = next++;
+        onItem(i, 'busy');
         try { await action(api, vms[i].id, options, vms[i]); out[i] = { name: vms[i].name, error: '' }; }
         catch (e) { out[i] = { name: vms[i].name, error: e.message }; }
+        onItem(i, 'end', out[i].error);
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, vms.length) }, worker));
