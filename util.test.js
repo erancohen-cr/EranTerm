@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const { shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
-  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId } = require('./util');
+  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId, menuOrder } = require('./util');
 
 test('manual server order: arranged groups only, new servers last', () => {
   const s = (id, g) => ({ id, g }), orders = { x: ['c', 'a', 'gone'] };
@@ -217,6 +217,48 @@ test('localhost history is kept by number of commands or by days; old plain entr
   assert.deepStrictEqual(pruneHist(list, { by: 'count', count: 2 }, now).map(x => x.c), ['a', 'b']);
   assert.deepStrictEqual(pruneHist(list, { by: 'days', days: 7, count: 1 }, now).map(x => x.c), ['a', 'b']);
   assert.deepStrictEqual(pruneHist(['ls'], { by: 'days', days: 1 }, now), [{ c: 'ls', t: now }]);
+  const pinned = [list[0], { ...list[2], p: true }];
+  assert.deepStrictEqual(pruneHist(pinned, { by: 'days', days: 1 }, now).map(x => x.c), ['a', 'c']);
+  assert.deepStrictEqual(pruneHist([...list, pinned[1]], { by: 'count', count: 1 }, now).map(x => x.c), ['a', 'c']);
   assert.deepStrictEqual(histPolicy(null), { by: 'count', count: 500, days: 30 });
   assert.strictEqual(histPolicy({ count: 1e9 }).count, 10000);
+});
+
+test('right-click menus: same section order everywhere, separators only between sections', () => {
+  const ids = items => menuOrder(items.map(i => (i === '-' ? { sep: true } : { id: i }))).map(i => i.id || '-').join(' ');
+  assert.strictEqual(ids(['delete', '-', 'star', 'edit', 'mute', 'connect', '-']), 'connect - star mute - edit - delete');
+  assert.strictEqual(ids(['csv', 'snap', 'start', 'fav']), 'fav - start - snap - csv');
+  assert.strictEqual(ids(['tg:b', 'tgNew', 'tg:a']), 'tgNew tg:b tg:a'); // dynamic ids keep their given order
+  assert.strictEqual(ids(['csv', 'deleteAll', 'host', 'revertLast', 'snap']), 'host - snap revertLast deleteAll - csv');
+});
+
+test('History table: numbering, column filters, sorting, safe CSV', () => {
+  const { histRows, histView, histCsv } = require('./util');
+  const rows = histRows([{ c: 'ls', t: 2000 }, { c: '=1+1', sh: 'bash', ln: 7 }, { c: 'pwd', t: 1000, p: true }]);
+  assert.deepStrictEqual(rows.map(r => r.num), [3, 2, 1]);
+  const nums = (f, s) => histView(rows, f, s).map(r => r.num);
+  assert.deepStrictEqual(nums({}, null), [1, 3, 2]); // pinned first
+  assert.deepStrictEqual(nums({ c: 'L' }, null), [3]);
+  assert.deepStrictEqual(nums({ sh: 'bash', ln: '7' }, null), [2]);
+  assert.deepStrictEqual(nums({}, { k: 'date', dir: 1 }), [1, 3, 2]); // undated last
+  assert.deepStrictEqual(nums({}, { k: 'date', dir: -1 }), [3, 1, 2]);
+  assert.deepStrictEqual(nums({}, { k: 'num', dir: 1 }), [1, 2, 3]);
+  assert.strictEqual(histCsv([rows[1]], [{ k: 'num', label: '#' }, { k: 'c', label: 'Command' }]), '"#","Command"\r\n"2","\'=1+1"');
+});
+
+test('Action Log entity type', () => {
+  const { entityType } = require('./util');
+  const of = action => entityType({ action });
+  assert.deepStrictEqual(['env.create', 'file.mkdir', 'connect', 'vcenter.add', 'vcenter.delete', 'vcenter.start', 'vcenter.createFolder', 'team.script.publish', 'team.create', 'nope'].map(of),
+    ['Environment', 'Folder', 'Server', 'vCenter', 'vCenter', 'VM', 'Folder', 'Script', 'Team', '']);
+  assert.strictEqual(entityType({ action: 'vcenter.move', type: 'Folder' }), 'Folder');
+});
+
+test('mergeVcHist: a task seen again replaces itself, newest first, kept by count or days', () => {
+  const { mergeVcHist } = require('./util');
+  const day = 864e5, now = 10 * day;
+  const old = [{ k: 'a', t: now - 5 * day, status: 'x' }, { k: 'b', t: now - day, status: 'In progress' }];
+  const rows = [{ k: 'b', t: now - day, status: 'Completed' }, { k: 'c', t: now }];
+  assert.deepStrictEqual(mergeVcHist(old, rows, { by: 'count', count: 2 }, now).map(r => [r.k, r.status]), [['c', undefined], ['b', 'Completed']]);
+  assert.deepStrictEqual(mergeVcHist(old, rows, { by: 'days', days: 3 }, now).map(r => r.k), ['c', 'b']);
 });

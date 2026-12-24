@@ -7,9 +7,11 @@ test('toCloud strips secrets and machine-only settings', () => {
     'servers.json': [{ id: 's1', host: 'h', passwordEnc: 'X', lastSeen: 1 }],
     'users.json': [{ id: 'u1', username: 'root', passwordEnc: 'Y' }],
     'settings.json': { aiProvider: 'gemini', ai: { gemini: { keyEnc: 'K', model: 'm1' } }, logDir: '/x', logToFile: true, scriptsSeeded: true },
+    'vcenters.json': [{ id: 'v1', host: 'vc', passwordEnc: 'Z' }],
     'actions.jsonl': 'nope',
   });
   assert.deepStrictEqual(c['servers.json'], [{ id: 's1', host: 'h' }]);
+  assert.deepStrictEqual(c['vcenters.json'], [{ id: 'v1', host: 'vc' }]);
   assert.deepStrictEqual(c['users.json'], [{ id: 'u1', username: 'root' }]);
   assert.deepStrictEqual(c['settings.json'], { aiProvider: 'gemini', ai: { gemini: { model: 'm1' } } });
   assert.ok(!('actions.jsonl' in c));

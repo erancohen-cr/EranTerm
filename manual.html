@@ -17,8 +17,13 @@
   h3 { margin: 18px 0 4px; font-size: 15px; }
   p, li { color: var(--fg); }
   .muted { color: var(--muted); }
-  nav { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 18px 0; columns: 2; }
-  nav a { display: block; color: var(--accent); text-decoration: none; }
+  nav { position: fixed; top: var(--top, 49px); right: 0; bottom: 0; width: 230px; box-sizing: border-box; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 10px 14px; font-size: 13px; }
+  nav b { display: block; margin-bottom: 6px; }
+  nav a { display: block; color: var(--accent); text-decoration: none; padding: 1px 0; }
+  nav a:hover { text-decoration: underline; }
+  body:not(.notoc) main { margin-right: max(230px, calc((100% - 760px) / 2)); }
+  body.notoc nav { display: none; }
+  @media print { nav, header.top { display: none; } body:not(.notoc) main { margin-right: auto; } }
   a { color: var(--accent); }
   kbd, code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Menlo, monospace; }
   pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow: auto; }
@@ -33,27 +38,25 @@
   header.top input { width: 220px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; font: inherit; }
   header.top input:focus { outline: 0; border-color: var(--accent); }
   header.top .grow { flex: 1; }
-  h2, nav { scroll-margin-top: 56px; }
+  h2 { scroll-margin-top: 56px; }
 </style>
 </head>
 <body>
 <header class="top">
   <a class="logo" href="#" title="Top">Eran<span>Term</span> <small class="muted">Manual</small></a>
   <span class="menu">
-    <a href="#toc" title="Table of contents">☰ Contents</a>
+    <button id="tocbtn" title="Show or hide the contents" aria-controls="toc" aria-expanded="true">☰ Contents</button>
     <button id="print" title="Print or save as PDF">⎙ Print</button>
   </span>
   <span class="grow"></span>
   <input id="q" type="search" placeholder="Search the manual…  (Enter = next, Shift+Enter = previous)" autocomplete="off">
   <span class="menu"><button id="close" title="Close the manual (Esc)">✕ Close</button></span>
 </header>
-<main>
-  <h1 class="brand">Eran<span>Term</span></h1>
-  <p class="muted">User Manual. A local-first desktop manager for your servers: terminals, files, logs, metrics, deployments, and an AI assistant that only runs what you approve.</p>
-
-  <nav id="toc">
+  <nav id="toc" aria-label="Contents">
+    <b>Contents</b>
     <a href="#start">Getting started</a>
     <a href="#home">Home: servers &amp; groups</a>
+    <a href="#vcenter">vCenter (virtual machines)</a>
     <a href="#users">Users (saved logins)</a>
     <a href="#rdp">Windows &amp; RDP</a>
     <a href="#files">File Manager</a>
@@ -74,12 +77,17 @@
     <a href="privacy.html">Privacy Policy</a>
     <a href="terms.html">Terms &amp; Conditions</a>
   </nav>
+<main>
+  <h1 class="brand">Eran<span>Term</span></h1>
+  <p class="muted">User Manual. A local-first desktop manager for your servers: terminals, files, logs, metrics, deployments, and an AI assistant that only runs what you approve.</p>
+
 
   <h2 id="start">Getting started</h2>
   <ol>
     <li>Click <b>＋ New connection</b> on the Home page.</li>
     <li>Choose the type (<b>SSH</b> or <b>RDP</b>), then enter the host, port, and login: a username with a password or private key, or a saved <a href="#users">User</a>.</li>
-    <li>Optionally set a group, tags, details, and mark it as a favorite. Then click <b>Save</b>.</li>
+    <li><b>Location</b> is the environment or group the server goes in: it starts as what you selected in Servers (from vCenter: the last one you used). Click it to pick another in the folder tree, or make a new group with <b>+</b>.</li>
+    <li>Optionally set tags, details, and mark it as a favorite. Then click <b>Save</b>.</li>
     <li>Click <b>▶ SSH</b> on the server. Each connection opens in its own tab at the top of the window, on the module chosen in <a href="#settings">Settings</a> (File Manager by default). <b>⌂ Home</b> always takes you back. Drag tabs to reorder them. If a connection fails or drops, <b>⟳ Reconnect failed</b> appears at the right of the tab row and reconnects all of them in place. A server's group is shown above its name at the top of its page.</li>
   </ol>
   <p><b>Tab groups</b>: collect several server tabs under one colored chip, as in Chrome. Click the folder button next to <b>+</b> and choose <b>New tab group from open tabs…</b> or one of your environments; or right-click a tab (<b>New tab group…</b>) or an environment (<b>Open as a tab group…</b>). Pick the name, the color and the servers; servers that aren't open yet get connected. Click the chip to expand or collapse the group; collapsed, it shows how many tabs are inside, in red when one of them isn't connected. Drag a tab into a group or out of it, or drag the chip to move the whole group. Right-click the chip to rename it, ungroup the tabs, or close them all. A group disappears with its last tab; with <b>Reopen the open server tabs when the app starts</b> on, groups come back too.</p>
@@ -89,21 +97,99 @@
   <h2 id="home">Home: servers &amp; groups</h2>
   <ul>
     <li><b>Search</b> filters by name, IP, user, or tag.</li>
-    <li><b>All Servers</b>, <b>Favorites</b>, and each <b>group</b> in the side menu filter the table. Click a column header to sort.</li>
-    <li><b>Servers in the side menu</b>: choose how in Settings → General → <b>All Servers menu</b>. <b>Server list</b> always shows every server under its group: click one to select it and see its details, double-click it (or press <kbd>Enter</kbd>) to connect. <b>Tree view</b> starts folded and connects on a single click. <b>Single item</b> shows no servers.</li>
+    <li><b>Select several servers</b>: <kbd>Cmd</kbd>-click (Windows: <kbd>Ctrl</kbd>-click) adds or removes one, <kbd>Shift</kbd>-click selects the range from the last one. Right-click a selected server for actions on all of them: <b>Connect all</b>, mute, <b>Refresh hosts names</b>, <b>Edit Servers (bulk)…</b> and delete. A normal click or <kbd>Esc</kbd> clears the selection; rows you filter or fold away leave it.</li>
+    <li>The search and view buttons stay at the top while you scroll. In a narrow window the space between the button groups closes up before the row wraps.</li>
+    <li><b>Servers</b>, <b>Favorites</b>, and each <b>group</b> in the side menu filter the table. Click a column header to sort.</li>
+    <li><b>Servers in the side menu</b>: choose how in Settings → Main menu → <b>Servers menu</b>. <b>Servers Tree (Folded)</b> lists groups and servers under Servers; a click connects. <b>No Tree (Single Item)</b> shows no servers.</li>
     <li><b>Groups</b>: click <b>＋</b> next to <i>Groups</i> to create one, or type a new group name when you edit a server. You can rename or delete a group from its row; deleting a group keeps its servers.</li>
     <li><b>Subgroups</b>: a group can hold other groups, as deep as you need. Right-click a group and choose <b>Add subgroup…</b>, click the people button on its row, pick <b>Inside group</b> in the group's Edit dialog, or drag a group onto another one. Drag it onto an environment to bring it back to the top. A subgroup is always in the environment of the group above it, so moving a group moves everything inside it. Counters, <b>Connect all</b>, <b>Mute all</b>, bulk edit and <b>Delete all servers</b> on a group include its subgroups. Deleting a group moves its subgroups, and the servers you keep, to the group above it. Group names stay unique, also across levels.</li>
     <li><b>Environment from a cluster YAML</b>: on the <b>Environments</b> page click the import button next to <b>＋</b>, or pick <b>＋ From cluster YAML…</b> in the environment list of the side menu. Paste a link to the file or choose it, check the list, and create. The environment gets the file's name, and so does the group the servers are in; both get the same color, one that no other environment or group uses; every entry of <code>cnodes</code>, <code>dnodes</code> and <code>clients</code> becomes a server named after the cluster, with <code>v</code> for <code>vast</code> and without a suffix such as <code>-kfs</code>: <code>v100cn1</code>, <code>v100dn1</code>, <code>v100lg1</code>. One more server is the cluster itself: its name and its address are both <code>v100</code>. After reading the file the app asks which of your saved <a href="#users">Users</a> they all log in with; you can also leave it empty and set the login later.</li>
-    <li><b>Order of the servers</b>: drag a server up or down in <b>All Servers</b> (or on the <b>Environments</b> page); a line shows where it lands. Dropped between the servers of another group, it moves to that group. The side menu and the open tabs follow the order: open tabs of that group are rearranged, and a new tab opens in its place among them. You can still drag tabs by hand. Servers you add later go last. To go back, right-click the group and choose <b>Sort servers by name again</b>. The order is kept on this computer.</li>
+    <li><b>Order of the servers</b>: drag a server up or down in <b>Servers</b> (or on the <b>Environments</b> page); a line shows where it lands. Dropped between the servers of another group, it moves to that group. The side menu and the open tabs follow the order: open tabs of that group are rearranged, and a new tab opens in its place among them. You can still drag tabs by hand. Servers you add later go last. To go back, right-click the group and choose <b>Sort servers by name again</b>. The order is kept on this computer.</li>
     <li><b>Group colors</b>: in the group's Edit dialog, pick a soft color (or none). It tints the group's row on Home, its entry in the side menu, and the tabs of that group's servers.</li>
-    <li><b>Export and import servers</b>: the two file buttons above the list on <b>All Servers</b>. Export asks what to write: all your servers, or one environment. The file (<code>.json</code>) has no logins: no usernames, passwords, domains, key files or saved users, and no environment parameters. Set the logins after importing, e.g. for a whole group with <b>Edit Group Servers (bulk)…</b>. Importing the file of one environment puts the servers back in the environment of that name and creates it if needed; a group you already have stays where it is. Servers with the same name and address are skipped.</li>
+    <li><b>Export and import servers</b>: the two file buttons above the list on <b>Servers</b>. Export asks what to write: all your servers, or one environment. The file (<code>.json</code>) has no logins: no usernames, passwords, domains, key files or saved users, and no environment parameters. Set the logins after importing, e.g. for a whole group with <b>Edit Group Servers (bulk)…</b>. Importing the file of one environment puts the servers back in the environment of that name and creates it if needed; a group you already have stays where it is. Servers with the same name and address are skipped.</li>
     <li>The <b>State</b> column shows whether the server answers: <b>green</b> = available, <b>red</b> = not available, <b>grey</b> = not checked yet. Hover the dot for the date and time of the last check.</li>
     <li>The <b>▶ SSH</b> and <b>🖥 Desktop</b> buttons (RDP, VNC or Screen Sharing) each show a dot for their own protocol: green when its port answers, red when it doesn't. Hover for the time of the check.</li>
     <li>Checks run in the background and never slow down the app or your connections: one quick TCP connection per port, 2 s timeout, every minute by default. Change the interval or turn checking off in <a href="#settings">Settings → Keep alive</a>; turn it off for one server with <b>Check availability</b> in its Edit dialog.</li>
     <li>When a server goes down or comes back up, you get a desktop notification (see <a href="#settings">Settings → Notifications</a>).</li>
     <li>The <b>Alerts</b> column shows servers that are over a CPU, memory, or disk limit you set (see <a href="#metrics">Metrics</a>).</li>
-    <li><b>Choose the fields</b>: on <b>All Servers</b> and on the <b>Environments</b> page, click the columns button next to the view buttons and tick what to show, e.g. address, type, tags, details, last seen. Each page and each view keeps its own choice; <b>Reset to default</b> brings back the original one.</li>
+    <li><b>Choose the fields</b>: on <b>Servers</b> and on the <b>Environments</b> page, click the columns button next to the view buttons and tick what to show, e.g. address, type, tags, details, last seen. Each page and each view keeps its own choice; <b>Reset to default</b> brings back the original one.</li>
     <li><b>‹</b> folds the side menu down to icons.</li>
+  </ul>
+
+  <h2 id="vcenter">vCenter (virtual machines)</h2>
+  <p><b>vCenter</b> in the left menu lists the virtual machines of your vCenter servers, like vSphere’s <i>VMs and Templates</i>: vCenter → datacenter → folders → VMs. VM templates are not listed.</p>
+
+  <h3>Add a vCenter</h3>
+  <ul>
+    <li>Click <b>＋</b>, enter the address (<code>host</code> or <code>host:port</code>), an environment, and a username and password or one of your saved <a href="#users">Users</a>.</li>
+    <li>The first time, compare the certificate’s SHA-256 fingerprint and click <b>Trust certificate</b>. Your password is only sent to that certificate; if it changes, you are asked again.</li>
+    <li>The password is encrypted on this computer. The <a href="#account">Google backup</a> keeps the vCenter entry without it.</li>
+    <li>Hover the vCenter row to refresh, edit or remove it. Removing it changes nothing in vCenter.</li>
+  </ul>
+
+  <h3>The list</h3>
+  <ul>
+    <li>Search by VM or folder name, or filter by power state: <b>green</b> = powered on, <b>red</b> = powered off, <b>grey</b> = suspended.</li>
+    <li>Toolbar: collapse or expand all, <b>tree</b> or <b>table</b> view, favorites only (★), export to CSV, and refresh. <b>Recent Tasks</b> is under the tree.</li>
+    <li>Double-click a VM’s <b>name</b> to rename it: <kbd>Enter</kbd> or clicking away saves, <kbd>Esc</kbd> cancels.</li>
+    <li>Click a VM for its details on the right (guest OS, host name and IP address come from VMware Tools).</li>
+    <li><b>▶ Connect</b> (or a double-click on the row, outside the name) opens the saved server that has the VM’s address; if there is none, the New connection window opens filled in. <b>Add as server…</b> only saves it.</li>
+  </ul>
+
+  <h3>Actions on a VM, a folder or a selection</h3>
+  <ul>
+    <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename the VM or its guest OS, snapshots, and cloning.</li>
+    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS, Customize Guest OS, Add as Servers and Export to CSV, for every VM under it, subfolders included.</li>
+    <li><b>Select several VMs</b> with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>-click and <kbd>Shift</kbd>-click, then right-click one of them: the folder’s menu, for the selection only. A selection stays within one vCenter.</li>
+    <li><b>Add as Servers…</b> (folder or selection) reads the VMs’ details, then opens the server form for them, subfolders included: pick the <b>Location</b> and login, then <b>Save</b>. Type follows each VM’s OS (SSH, or RDP for Windows), names follow the VMs, and the address is the VM’s IP (else its host name, else its VM name). If some servers already exist, choose <b>Keep both</b>, <b>Replace</b> or <b>Keep original</b>.</li>
+    <li>Power and guest actions skip VMs they don’t apply to (e.g. Power on skips those already on). Anything that stops a VM or loses data asks first. Actions are written to the <a href="#logs">Action Log</a>.</li>
+    <li>Guest shutdown and restart need VMware Tools. Refresh to see the state after a slow shutdown.</li>
+  </ul>
+
+  <h3>Snapshots</h3>
+  <ul>
+    <li><b>Take snapshot…</b>: name, description, and whether to include the virtual machine’s memory.</li>
+    <li><b>Manage Snapshots…</b> (one VM) shows the snapshot tree. Each snapshot has <b>Revert</b>, <b>Edit</b> (name, description) and <b>Delete</b>; <b>Delete all</b> merges everything into the disk.</li>
+    <li><b>Revert to Latest Snapshot</b> reverts each VM to its current snapshot. A VM without one is reported and left as it is.</li>
+    <li><b>Delete All Snapshots</b> (folder or selection) deletes every snapshot of each VM and merges the changes into its disk.</li>
+  </ul>
+
+  <p><b>Move to Folder…</b> (right-click a VM, a folder or a selection) opens the folder tree in its own window. Pick the destination, or make a new folder with <b>+</b>, then click <b>Move</b>. A folder moves with everything in it; a move stays within one datacenter.</p>
+
+  <h3>Clone and Multi clone</h3>
+  <ul>
+    <li><b>Clone VM</b> makes one identical copy (same folder, compute and storage) named <code>name_clone_N</code> and powers it on. It keeps the hostname, IP settings and Windows SID, so a fixed IP will clash with the original.</li>
+    <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
+    <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree in its own resizable window, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the window. <b>+</b> on a folder makes a new folder under it.</li>
+    <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes a GuestOS password for the Administrator account, typed in (not saved) or taken from a user in <b>Users</b>, and a time zone. <b>Power on after creation</b> stays greyed out until a Windows clone has a password; without one, the clones are made but not customized), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
+    <li>Every task on several VMs (Multi clone, power and snapshot actions, Rename and Customize Guest OS, Move to Folder) opens a progress window: a total bar with one segment per VM, then each VM’s state or error. <b>Hide</b> does not stop the task: progress moves to a panel on the right. If you close the panel too, the button on the toolbar (such as <b>Cloning 1/3</b>) brings it back. Save the report as CSV when it is done.</li>
+  </ul>
+
+  <h3>VM details</h3>
+  <ul>
+    <li>Click a VM to see its size, guest OS, address, what it was <b>cloned from</b> (VM or template) and whether it was <b>customized</b>. <b>What is identical</b> lists what the copy still shares with its source.</li>
+    <li>The clone history comes from vCenter's events, which it keeps for a limited time (30 days by default). Older VMs show <i>Not recorded</i>.</li>
+  </ul>
+
+  <h3>Customize Guest OS</h3>
+  <ul>
+    <li>Gives existing <b>powered-off</b> VMs a unique identity (hostname from the VM name, DHCP, new Windows SID), or applies a customization spec saved in vCenter. Right-click a VM, a folder or a selection.</li>
+    <li>Windows needs a GuestOS password for the Administrator account, typed in or taken from a user in <b>Users</b>. The customization runs at the next power on; keep <b>Power on afterwards</b> checked to run it now.</li>
+    <li>Meant for clones that were never powered on. On a Windows install that was already used, sysprep can fail.</li>
+  </ul>
+
+  <h3>Rename Guest OS</h3>
+  <ul>
+    <li>Changes the computer name <b>inside the guest</b>; the VM keeps its name in vCenter.</li>
+    <li>One VM has one field, filled with the VM name. A folder or selection offers <b>Same as VM</b> or <b>Auto Name</b> (OS type + the end of the VM's BIOS UUID, e.g. <code>linux-7d04e8aa</code>) for all its powered-on VMs.</li>
+    <li>Needs VMware Tools running and a guest account with root (Linux, with <code>hostnamectl</code>) or administrator (Windows) rights. Pick a saved user from <b>Users</b>, or type a username and password; a typed password is not saved.</li>
+    <li>Windows names are up to 15 characters and apply after a restart: tick <b>Restart the guest afterwards</b>.</li>
+  </ul>
+
+  <h3>Export and Recent Tasks</h3>
+  <ul>
+    <li>The export button on the toolbar saves all VMs of the current environment to CSV (name, folder, vCenter, power, vCPUs, memory). A folder or selection exports only its own.</li>
+    <li>The clock button shows <b>Recent Tasks</b> at the bottom, as in the vSphere Client, refreshed every few seconds. <b>Export CSV</b> saves them; <b>Undock</b> moves them to their own window, and <b>Dock</b> or closing that window brings them back. <b>History</b> shows the saved tasks and actions: what you run from EranTerm, and the vCenter tasks seen while Recent Tasks was open. Turn it on or off and choose how much to keep (by commands or days) in <b>Settings → vCenter</b>.</li>
   </ul>
 
   <h2 id="users">Users (saved logins)</h2>
@@ -126,7 +212,8 @@
   <h2 id="term">Terminal &amp; scripts</h2>
   <ul>
     <li>A full shell. You can open several sessions per server.</li>
-    <li><b>localhost</b> terminals keep their commands on this computer: <b>🕘 History</b> in the Terminal toolbar lists and searches them; click one to put it at the prompt. Set how many commands or days to keep in <b>Settings → Terminal</b>.</li>
+    <li><b>localhost</b> terminals keep their commands on this computer: the <b>History</b> panel at the left of the Terminal lists and searches them, from every localhost terminal. Double-click one to copy it and put it at the prompt; hover it to pin, edit or delete it. The trash can deletes all but the pinned ones; the undock button moves the list into its own window, which you can move anywhere (another monitor too) and resize; its dock button, or closing it, puts the panel back next to the terminal. The window shows the history as a table (number, date, time, command, and on servers the shell, its line number and run time when the shell records them): click a column title to sort, filter under each title, and <b>Export CSV</b> saves the rows shown. <b>🕘 History</b> in the left menu shows and hides the panel. Set how many commands or days to keep in <b>Settings → Terminal</b>.</li>
+    <li><b>Other servers</b>: <b>🕘</b> on the Terminal toolbar opens that server's History panel. It lists the commands you run there plus the server's own shell history, imported when you first open it (<b>⟳</b> imports again): bash, zsh, fish and sh history on Linux and macOS, PowerShell history on Windows (cmd keeps none). Bash saves its history when a shell exits, so commands from shells still open on the server show up later.</li>
     <li>As you type, command suggestions come from this server's history and from common commands.</li>
     <li>Editing the command line: <kbd>Option</kbd>+<kbd>Delete</kbd> deletes the previous word, <kbd>Option</kbd>+<kbd>←</kbd>/<kbd>→</kbd> move one word (in any shell, also in vi mode), and <kbd>Cmd</kbd>+<kbd>Delete</kbd> deletes the whole line (change that one in Settings → Keyboard).</li>
     <li><b>GNU screen</b>: a <code>screen</code> session you start or reattach in the terminal (<code>screen -S name</code>, <code>screen -r</code>, also with <code>sudo</code>) keeps its output in the terminal's scrollback, so the mouse wheel and scrollbar scroll it. No <code>~/.screenrc</code> change is needed on the server. Output from screen windows you switch between (<kbd>Ctrl-a</kbd> <kbd>n</kbd>) ends up mixed in the scrollback; screen's own history is still under <kbd>Ctrl-a</kbd> <kbd>[</kbd>.</li>
@@ -318,7 +405,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li><b>Log Console</b>: open it with the <b>›_ Log Console</b> button in the side menu, from Settings, or with <kbd>Ctrl/⌘ + Shift + L</kbd>. It has two tabs:
       <ul>
         <li><b>▤ Log</b>: a live view of the app log, with a filter and a level picker. <b>Debug level</b> also logs every internal call and extra detail; it is off by default and turns off again when the app restarts.</li>
-        <li><b>★ Action Log</b>: the audit trail. Every server, user, group, script and deployment you create, change or delete; settings changes; connections and remote desktops; file uploads, downloads, deletes and new folders; killed processes; maintenance actions; and deployment runs. Each row has the time, the action, the target, details and whether it worked (failed actions show the error in red). Filter by text or action type, show failed actions only, or <b>Copy CSV</b>. The Action Log is saved in <code>actions.jsonl</code> in the data folder and kept across restarts. Passwords, keys and file contents are never recorded.</li>
+        <li><b>★ Action Log</b>: the audit trail. Every server, user, group, script and deployment you create, change or delete; settings changes; connections and remote desktops; file uploads, downloads, deletes and new folders; killed processes; maintenance actions; and deployment runs. Each row has the time, the action, its type (Server, Folder, Environment…), the target, details and whether it worked (failed actions show the error in red). Drag a column’s right edge to resize it; the widths are remembered. <b>Reset Form</b> restores automatic widths and clears the filters. Filter by text or action type, show failed actions only, or <b>Copy CSV</b>. The Action Log is saved in <code>actions.jsonl</code> in the data folder and kept across restarts. Passwords, keys and file contents are never recorded.</li>
       </ul>
     </li>
   </ul>

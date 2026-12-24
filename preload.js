@@ -18,6 +18,34 @@ contextBridge.exposeInMainWorld('api', {
     notifications: id => ipcRenderer.invoke('servers:notifications', id),
     markRead: (id, how, noteId) => ipcRenderer.invoke('servers:markRead', id, how, noteId), // noteId: one notification, else all
   },
+  vcenter: {
+    list: () => ipcRenderer.invoke('vc:list'),
+    probe: (address, id) => ipcRenderer.invoke('vc:probe', address, id), // certificate fingerprint at that address
+    save: v => ipcRenderer.invoke('vc:save', v),
+    delete: id => ipcRenderer.invoke('vc:delete', id),
+    tree: id => ipcRenderer.invoke('vc:tree', id), // datacenters → folders → VMs
+    cloneNames: (id, prefix, count, start) => ipcRenderer.invoke('vc:cloneNames', id, prefix, count, start), // free <prefix>N names
+    move: (id, dest, items) => ipcRenderer.invoke('vc:move', id, dest, items), // items: [{ id, name, folder }]
+    createFolder: (id, parent, name) => ipcRenderer.invoke('vc:createFolder', id, parent, name), // → new folder id
+    snapshots: (id, vm) => ipcRenderer.invoke('vc:snapshots', id, vm), // [{ id, name, description, created, memory, current, depth }]
+    bulk: (id, vms, opts) => ipcRenderer.invoke('vc:bulk', id, vms, opts), // opts: { action, snapshot, name, description, memory } → [{ name, error }]
+    tasks: ids => ipcRenderer.invoke('vc:tasks', ids), // → { tasks, errors, history: on }
+    history: () => ipcRenderer.invoke('vc:history'), // recorded tasks and actions, newest first
+    tasksStop: () => ipcRenderer.send('vc:tasksStop'),
+    tasksUndock: (ids, theme) => ipcRenderer.invoke('vc:tasksUndock', ids, theme),
+    tasksDock: () => ipcRenderer.send('vc:tasksDock'),
+    tasksClose: () => ipcRenderer.send('vc:tasksClose'),
+    onTasksClosed: on('vc:tasksClosed'),
+    hostname: (name, windows) => ipcRenderer.invoke('vc:hostname', name, windows), // guest hostname a clone would get
+    specs: id => ipcRenderer.invoke('vc:specs', id), // vCenter customization spec names
+    clone: (id, opts) => ipcRenderer.invoke('vc:clone', id, opts), // { source, sourceName, name, folder, powerOn, customize, spec, userId, adminPassword, timeZone }
+    customize: (id, vms, opts) => ipcRenderer.invoke('vc:customize', id, vms, opts), // powered-off VMs; opts as clone → [{ name, error }]
+    onCloneProgress: on('vc:cloneProgress'), // (name, percent)
+    onBulkProgress: on('vc:bulkProgress'), // (opts.jobId of bulk / customize, VM index, 'busy' | 'end', error)
+    vmInfo: (id, vm) => ipcRenderer.invoke('vc:vmInfo', id, vm), // guest OS and IP
+    origin: (id, vm) => ipcRenderer.invoke('vc:origin', id, vm), // → { from: { kind, name } | null, custom }
+    power: (id, vm, name, action) => ipcRenderer.invoke('vc:power', id, vm, name, action),
+  },
   groups: {
     list: () => ipcRenderer.invoke('groups:list'),
     save: (oldName, name, color, env, parent) => ipcRenderer.invoke('groups:save', oldName, name, color, env, parent),
@@ -39,6 +67,7 @@ contextBridge.exposeInMainWorld('api', {
     pickKeyFile: cur => ipcRenderer.invoke('settings:pickKeyFile', cur),
     saveRecording: (name, text) => ipcRenderer.invoke('rec:save', name, text), // -> saved file path (in the logs & recordings folder)
     setAvail: a => ipcRenderer.invoke('settings:setAvail', a), // { on, intervalSec, notifyApp, notifyOs, followEnv }
+    setVcHist: p => ipcRenderer.invoke('settings:setVcHist', p), // { on, by, count, days }
     setRdpClient: c => ipcRenderer.invoke('settings:setRdpClient', c), // 'freerdp' | 'windowsapp'
   },
   envs: {
@@ -68,6 +97,16 @@ contextBridge.exposeInMainWorld('api', {
   },
   update: { get: () => ipcRenderer.invoke('update:get'), check: () => ipcRenderer.invoke('update:check'), offer: () => ipcRenderer.invoke('update:offer'), onAvailable: on('update:available') }, // newer version found: { version, downloaded }
   mute: { list: () => ipcRenderer.invoke('mute:list'), set: (ids, on) => ipcRenderer.invoke('mute:set', ids, on) }, // per-server notification mute
+  chist: { // command History panel undocked into its own window (cmdhist.html); key: LOCAL or a server id
+    open: (key, title, bounds) => ipcRenderer.invoke('chist:open', key, title, bounds),
+    close: key => ipcRenderer.send('chist:close', key),
+    state: (key, st) => ipcRenderer.send('chist:state', key, st),
+    op: (key, op, arg) => ipcRenderer.send('chist:op', key, op, arg),
+    onState: on('chist:state'),
+    onOp: on('chist:op'),
+    onClosed: on('chist:closed'),
+    onBounds: on('chist:bounds'),
+  },
   hist: { // per-server History (Log Console filtered to one server)
     bounds: (sid, rect, meta) => ipcRenderer.invoke('hist:bounds', sid, rect, meta), // rect null = hide
     undock: (sid, meta) => ipcRenderer.invoke('hist:undock', sid, meta),
@@ -117,6 +156,7 @@ contextBridge.exposeInMainWorld('api', {
     netq: (connId, target) => ipcRenderer.invoke('ssh:netq', connId, target), // ping from the server + latency from here
     top: (connId, sortBy) => ipcRenderer.invoke('ssh:top', connId, sortBy),
     os: connId => ipcRenderer.invoke('ssh:os', connId),
+    shellHist: connId => ipcRenderer.invoke('ssh:shellHist', connId), // [{ c, t? }] newest first
     kill: (connId, pid, force) => ipcRenderer.invoke('ssh:kill', connId, pid, force),
     inventory: (connId, section) => ipcRenderer.invoke('inv:get', connId, section),
     service: (connId, name, action, domain) => ipcRenderer.invoke('inv:service', connId, name, action, domain),

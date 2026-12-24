@@ -15,9 +15,12 @@ const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
 const screens = require('./screens');
-const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder } = require('./util');
+const shellhist = require('./shellhist');
+const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
+const vcenter = require('./vcenter');
+const vsnap = require('./vsnap');
 const apps = require('./apps');
 const { clusterPlan, okHost } = require('./clusteryaml');
 
@@ -160,6 +163,24 @@ function audit(rec) {
   actSize += Buffer.byteLength(line);
   try { fs.appendFileSync(actFile(), line); } catch { /* a failed write must never break the app */ }
   if (actSize > actSettings().actMaxMB * 1024 * 1024) pruneActions();
+  // What was done on VMs from here also goes to the vCenter history (not adding / editing / removing a vCenter itself).
+  if (a.action.startsWith('vcenter.') && !/\.(add|edit)$/.test(a.action) && a.type !== 'vCenter') {
+    const verbName = a.action.slice(8).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
+    recordVcHist([{ k: `a|${a.at}|${a.action}|${a.target}`, t: Date.parse(a.at), source: 'EranTerm', task: verbName, target: a.target,
+      state: a.ok === false ? 'error' : 'success', status: a.ok === false ? `Failed: ${a.error}` : 'Completed', user: '', queued: a.at, started: a.at, completed: '', vc: a.detail || '' }]);
+  }
+}
+// ---------- vCenter tasks & actions history (Settings → vCenter), this computer only ----------
+// ponytail: tasks are recorded only while Recent Tasks is open (nothing polls in the background) and the whole file is
+// rewritten on each change; fine up to the 10,000 row ceiling.
+const vcHistPrefs = () => { const p = readJson('settings.json', {}).vcHist; return { on: p?.on !== false, ...histPolicy(p) }; };
+const vcHistRows = () => mergeVcHist(readJson('vchistory.json', []), [], vcHistPrefs());
+function recordVcHist(rows) {
+  if (!vcHistPrefs().on) return;
+  try {
+    const old = readJson('vchistory.json', []), next = mergeVcHist(old, rows, vcHistPrefs());
+    if (JSON.stringify(next) !== JSON.stringify(old)) writeJson('vchistory.json', next);
+  } catch { /* a failed write must never break the app */ }
 }
 // Rewrites actions.jsonl without entries past Max age, then drops the oldest until it is under 80% of Max size
 // (headroom, so it isn't rewritten on every action). 0 days = keep forever. ponytail: reads the whole file, fine at a few MB.
@@ -218,6 +239,7 @@ const AUDIT = {
   'settings:setActions': a => ({ action: 'settings.actionLog', detail: `max age ${a.actMaxDays ? a.actMaxDays + ' days' : 'forever'} · max ${a.actMaxMB} MB` }),
   'settings:setAi': a => ({ action: 'settings.ai', detail: `${a.provider}${a.model ? ' · ' + a.model : ''}${a.key ? ' · new key' : ''}` }),
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
+  'settings:setVcHist': a => ({ action: 'settings.vcHistory', detail: a.on ? `on · last ${a.by === 'days' ? a.days + ' days' : a.count + ' commands'}` : 'off' }),
   'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s · notify ${[a.notifyApp && 'app', a.notifyOs && 'OS'].filter(Boolean).join('+') || 'none'}${a.followEnv ? ' · selected environment only' : ''}` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
   'account:backupNow': () => ({ action: 'account.backup' }),
@@ -283,6 +305,11 @@ ipcMain.handle('settings:setActions', (_e, { actMaxDays, actMaxMB }) => {
   logSend('actions:cleared'); // consoles reload the pruned list
 });
 ipcMain.handle('actions:all', () => actBuf);
+ipcMain.handle('settings:setVcHist', (_e, p) => {
+  writeJson('settings.json', { ...readJson('settings.json', {}), vcHist: { on: !!p.on, ...histPolicy(p) } });
+  writeJson('vchistory.json', vcHistRows()); // a smaller limit deletes the older rows
+});
+ipcMain.handle('vc:history', () => vcHistRows());
 ipcMain.handle('log:debug', (_e, on) => { if (on !== undefined) { debugOn = !!on; console.info(`Debug logging ${onOff(debugOn)}`); } return debugOn; });
 ipcMain.handle('log:all', () => logBuf);
 ipcMain.on('log:clear', () => { logBuf.length = 0; });
@@ -363,6 +390,32 @@ ipcMain.on('hist:destroy', (_e, sid) => {
   hists.delete(sid);
 });
 ipcMain.on('hist:request', (_e, sid, op) => send('ui:hist', sid, op)); // a History page asked to dock / undock / close
+// ---- command History panel undocked into its own OS window (cmdhist.html). The terminal page owns the list: the window
+// shows what it sends (chist:state) and sends back what the user does (chist:op). key: LOCAL or a server id ----
+const chistWins = new Map();
+ipcMain.handle('chist:open', (_e, key, title, b) => {
+  const old = chistWins.get(key);
+  if (old && !old.isDestroyed()) { old.show(); old.focus(); return; }
+  const pos = b && Number.isFinite(b.x) && Number.isFinite(b.y) ? { x: Math.round(b.x), y: Math.round(b.y) } : {};
+  const w = new BrowserWindow({ width: Math.max(560, Math.round(b?.w || 900)), height: Math.round(b?.h || 560), ...pos, minWidth: 560, minHeight: 240,
+    title: String(title || 'History'), backgroundColor: '#0b0d10', webPreferences: histPrefs });
+  w.setMenuBarVisibility(false);
+  chistWins.set(key, w);
+  let t;
+  const saveBounds = () => { clearTimeout(t); t = setTimeout(() => { if (!w.isDestroyed()) { const r = w.getBounds(); send('chist:bounds', key, { x: r.x, y: r.y, w: r.width, h: r.height }); } }, 400); };
+  w.on('resize', saveBounds);
+  w.on('move', saveBounds);
+  w.on('closed', () => { clearTimeout(t); if (chistWins.get(key) === w) { chistWins.delete(key); send('chist:closed', key); } });
+  w.loadFile('cmdhist.html', { query: { key: String(key) } });
+  win?.once('closed', () => { if (!w.isDestroyed()) w.close(); });
+});
+ipcMain.on('chist:state', (_e, key, st) => { const w = chistWins.get(key); if (w && !w.isDestroyed()) w.webContents.send('chist:state', st); });
+ipcMain.on('chist:op', (_e, key, op, arg) => { if (op === 'use') win?.focus(); send('chist:op', key, op, arg); }); // use: paste, then type in the terminal
+ipcMain.on('chist:close', (_e, key) => {
+  const w = chistWins.get(key);
+  chistWins.delete(key); // docked by the page itself: no chist:closed back
+  if (w && !w.isDestroyed()) w.close();
+});
 ipcMain.handle('log:dockMode', () => logMode);
 // Deferred: the page that asked is destroyed by the switch.
 ipcMain.handle('log:dock', (_e, mode) => {
@@ -987,6 +1040,7 @@ ipcMain.handle('settings:get', () => ({
   avail: availSettings(),
   ...logSettings(),
   ...actSettings(),
+  vcHist: vcHistPrefs(),
   aiProvider: aiProvider(),
   providers: Object.fromEntries(Object.entries(AI_PROVIDERS).map(([id, d]) => [id, {
     label: d.label, models: d.models, env: d.env, model: aiConf(id).model,
@@ -1211,6 +1265,9 @@ ipcMain.handle('ssh:netq', async (_e, connId, target) => {
 });
 ipcMain.handle('ssh:top', async (_e, connId, sortBy) =>
   parseTop(await exec(getConn(connId).conn, TOP_CMD(sortBy === 'mem' ? 'mem' : 'cpu'))));
+// The server's own shell history (bash / zsh / fish / sh, or PowerShell on Windows) for its History panel.
+ipcMain.handle('ssh:shellHist', async (_e, connId) =>
+  shellhist.parseHist(await exec(getConn(connId).conn, shellhist.histCmd(await isWin(connId)))));
 
 // Inventory: one section per call, loaded when its tab opens (see inventory.js).
 ipcMain.handle('inv:get', async (_e, connId, section) => {
@@ -1483,6 +1540,147 @@ ipcMain.handle('remote:open', async (_e, serverId) => {
   await shell.openExternal(`vnc://${s.username ? encodeURIComponent(s.username) + '@' : ''}${host}`);
   patchServer(serverId, { lastSeen: Date.now() });
   return { os, ...copyPassword(s) };
+});
+
+// ---------- vCenter (see vcenter.js) ----------
+// vcenters.json: { id, name, host, port, username, passwordEnc | userId, fingerprint (approved certificate), env }.
+const vcenters = () => readJson('vcenters.json', []);
+const vcById = id => { const v = vcenters().find(x => x.id === id); if (!v) throw new Error('vCenter not found'); return v; };
+ipcMain.handle('vc:list', () => vcenters().map(publicServer));
+// Before saving: what certificate is there now, and is it the one already approved for this address?
+ipcMain.handle('vc:probe', async (_e, address, id) => {
+  const addr = vcenter.parseAddress(address), print = await vcenter.fingerprint(addr);
+  const prev = vcenters().find(x => x.id === id && x.host === addr.host && x.port === addr.port);
+  return { ...addr, fingerprint: print, trusted: prev?.fingerprint === print, changed: !!prev && prev.fingerprint !== print };
+});
+ipcMain.handle('vc:save', (_e, v) => {
+  const list = vcenters(), prev = list.find(x => x.id === v.id);
+  const { host, port } = vcenter.parseAddress(v.address);
+  const userId = v.userId && users().some(u => u.id === v.userId) ? v.userId : '';
+  if (!userId && !String(v.username || '').trim()) throw new Error('Username is required');
+  if (!/^[0-9A-F]{2}(:[0-9A-F]{2}){31}$/.test(v.fingerprint)) throw new Error('Approve the certificate first');
+  const same = prev && prev.host === host && prev.port === port; // a saved password never follows to a new address
+  const rec = {
+    id: prev?.id || crypto.randomUUID(), name: String(v.name || host).trim().slice(0, 100), host, port, userId,
+    username: userId ? '' : String(v.username).trim(),
+    passwordEnc: userId ? '' : v.password ? enc(v.password) : same ? prev.passwordEnc || '' : '',
+    fingerprint: v.fingerprint, env: validEnv(v.env),
+  };
+  writeJson('vcenters.json', prev ? list.map(x => (x.id === rec.id ? rec : x)) : [...list, rec]);
+  audit({ action: prev ? 'vcenter.edit' : 'vcenter.add', target: rec.name, detail: `${host}:${port} · certificate ${rec.fingerprint}` });
+  return publicServer(rec);
+});
+ipcMain.handle('vc:delete', (_e, id) => {
+  const v = vcById(id);
+  writeJson('vcenters.json', vcenters().filter(x => x.id !== id));
+  audit({ action: 'vcenter.delete', type: 'vCenter', target: v.name, detail: v.host });
+});
+// The saved record with its login, for one call to vcenter.js.
+function vcLogin(id) {
+  const v = withCreds(vcById(id));
+  if (!v.passwordEnc) throw new Error('No password saved for this vCenter. Edit it to enter one.');
+  return [v, dec(v.passwordEnc)];
+}
+ipcMain.handle('vc:tree', (_e, id) => vcenter.loadTree(...vcLogin(id)));
+ipcMain.handle('vc:vmInfo', (_e, id, vm) => vcenter.vmInfo(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:origin', (_e, id, vm) => vsnap.origin(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:power', async (_e, id, vm, vmName, action) => {
+  const rec = { action: `vcenter.${action}`, target: String(vmName), detail: vcById(id).name };
+  try { await vcenter.power(...vcLogin(id), String(vm), action); }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+  audit(rec);
+});
+
+// Cloning. The Windows password is passed through to vCenter for sysprep; it is never stored or logged.
+ipcMain.handle('vc:cloneNames', (_e, id, prefix, count, start) => vcenter.cloneNames(...vcLogin(id), String(prefix), Math.min(Math.max(Number(count) || 1, 1), 100), Math.max(Math.trunc(Number(start)) || 0, 0)));
+ipcMain.handle('vc:hostname', (_e, name, windows) => vcenter.hostnameFor(name, !!windows));
+ipcMain.handle('vc:specs', (_e, id) => vcenter.customSpecs(...vcLogin(id)));
+// A saved user picked for the guest: its password is read here, never sent to the page.
+function withGuestPassword(opts) {
+  if (opts.customize !== 'auto' || !opts.userId) return opts;
+  const u = users().find(x => x.id === opts.userId);
+  if (!u?.passwordEnc) throw new Error('That saved user has no password');
+  return { ...opts, adminPassword: dec(u.passwordEnc) };
+}
+// Tells the page how each VM of a multi-VM task is going.
+const bulkProgress = jobId => (i, state, error) => send('vc:bulkProgress', jobId, i, state, error);
+ipcMain.handle('vc:customize', async (_e, id, vms, opts) => {
+  const list = vms.map(v => ({ id: String(v.id), name: String(v.name) }));
+  const out = await vcenter.customizeMany(...vcLogin(id), list, withGuestPassword(opts), bulkProgress(opts.jobId));
+  for (const r of out) audit({ action: 'vcenter.customize', target: r.name, detail: vcById(id).name, ...(r.error && { ok: false, error: r.error }) });
+  return out;
+});
+ipcMain.handle('vc:clone', async (_e, id, opts) => {
+  const rec = { action: 'vcenter.clone', target: String(opts.name), detail: `from ${opts.sourceName} · ${vcById(id).name}` };
+  try {
+    opts = withGuestPassword(opts);
+    await vcenter.cloneVm(...vcLogin(id), opts, pct => send('vc:cloneProgress', opts.name, pct));
+  }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+  audit(rec);
+});
+
+// Power and snapshot actions on one VM or a whole folder. vms: [{ id, name }] → [{ name, error }].
+const VC_POWER_ACTIONS = ['start', 'stop', 'reset', 'suspend', 'shutdown', 'reboot'];
+ipcMain.handle('vc:createFolder', async (_e, id, parent, name) => {
+  const rec = { action: 'vcenter.createFolder', target: String(name), detail: vcById(id).name };
+  try { const made = await vsnap.createFolder(...vcLogin(id), String(parent), String(name)); audit(rec); return made; }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+});
+ipcMain.handle('vc:move', async (_e, id, dest, items) => {
+  const list = items.map(i => ({ id: String(i.id), name: String(i.name), folder: !!i.folder }));
+  const rec = { action: 'vcenter.move', type: list.every(i => i.folder) ? 'Folder' : 'VM', target: list.map(i => i.name).join(', '), detail: vcById(id).name };
+  try { await vsnap.moveInto(...vcLogin(id), String(dest), list); audit(rec); }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+});
+ipcMain.handle('vc:snapshots', (_e, id, vm) => vsnap.list(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:bulk', async (_e, id, vms, opts) => {
+  const list = vms.map(v => ({ id: String(v.id), name: String(v.name), newName: String(v.newName || '') }));
+  if (opts.action === 'rename' && opts.userId) { // a saved user: its password is read here, never sent to the page
+    const u = users().find(x => x.id === opts.userId);
+    if (!u?.passwordEnc) throw new Error('That saved user has no password');
+    opts = { ...opts, user: u.username, password: dec(u.passwordEnc) };
+  }
+  const out = VC_POWER_ACTIONS.includes(opts.action)
+    ? await vcenter.powerMany(...vcLogin(id), list, opts.action, bulkProgress(opts.jobId))
+    : await vsnap.run(...vcLogin(id), list, opts, undefined, bulkProgress(opts.jobId));
+  const detail = [vcById(id).name, opts.name].filter(Boolean).join(' · ');
+  const renamed = new Map(list.map(v => [v.name, v.newName])); // never log opts: a rename carries the guest password
+  for (const r of out) audit({ action: `vcenter.${opts.action}`, type: 'VM', target: r.name, detail: [detail, renamed.get(r.name)].filter(Boolean).join(' → '), ...(r.error && { ok: false, error: r.error }) });
+  return out;
+});
+
+// Recent Tasks of the given vCenters, newest first; one that fails is reported, the others still show.
+ipcMain.handle('vc:tasks', async (_e, ids) => {
+  const tasks = [], errors = [];
+  await Promise.all(ids.map(async id => {
+    let name = id;
+    try {
+      const [vc, password] = vcLogin(id);
+      name = vc.name;
+      tasks.push(...(await vsnap.recentTasks(vc, password)).map(t => ({ ...t, vc: name })));
+    } catch (e) { errors.push(`${name}: ${e.message}`); }
+  }));
+  tasks.sort((a, b) => String(b.queued).localeCompare(String(a.queued)));
+  recordVcHist(tasks.map(t => ({ ...t, k: `t|${t.vc}|${t.id || `${t.queued}|${t.task}|${t.target}`}`, t: Date.parse(t.queued) || Date.now(), source: 'vCenter' })));
+  return { tasks, errors, history: vcHistPrefs().on };
+});
+ipcMain.on('vc:tasksStop', () => vsnap.closeFeeds()); // also forgets a refused sign-in
+// Recent Tasks undocked into its own window (vctasks.html).
+let vcTaskWin = null;
+ipcMain.handle('vc:tasksUndock', (_e, ids, theme) => {
+  if (vcTaskWin) { vcTaskWin.show(); vcTaskWin.focus(); return; }
+  const w = vcTaskWin = new BrowserWindow({ width: 1100, height: 360, minWidth: 420, minHeight: 200, title: 'Recent Tasks', webPreferences: histPrefs });
+  w.setMenuBarVisibility(false);
+  w.on('closed', () => { if (vcTaskWin === w) { vcTaskWin = null; vsnap.closeFeeds(); send('vc:tasksClosed'); } }); // closed by hand: dock back
+  w.loadFile('vctasks.html', { query: { ids: ids.map(String).join(','), theme: String(theme) } });
+  win?.once('closed', () => { if (!w.isDestroyed()) w.close(); });
+});
+ipcMain.on('vc:tasksDock', () => vcTaskWin?.close()); // its Dock button
+ipcMain.on('vc:tasksClose', () => { // the page's own toggle: no vc:tasksClosed back
+  const w = vcTaskWin;
+  vcTaskWin = null;
+  w?.close();
 });
 
 // ---------- availability (background TCP probes, pushed to the window as 'avail:update') ----------
@@ -2504,7 +2702,7 @@ async function pushNow() {
   writeJson('last-backup.json', data); // local copy of what is in Drive: a second backup, and "See current backup" opens without a download
   console.info(`Settings backed up to the Google Drive of ${a.email}`);
 }
-const hasLocalData = () => personalServers().length > 0 || deployments().length > 0 || users().length > 0;
+const hasLocalData = () => personalServers().length > 0 || deployments().length > 0 || users().length > 0 || vcenters().length > 0;
 // Returns true when the cloud copy was applied (the window then reloads its lists).
 // A restore replaces local files with the Drive copy: keep the local ones first in userData/pre-restore/<time>/.
 // ponytail: keeps the last 5 copies; never cleaned otherwise.
