@@ -780,6 +780,24 @@
     </form>
   </dialog>
 
+  <dialog id="vcCustDlg">
+    <form id="vcCustForm" class="vcform">
+      <h3></h3>
+      <p class="hint muted">Gives each powered-off VM a unique identity: hostname from the VM name, DHCP and, on Windows, a new SID. It runs at the next power on.</p>
+      <label><span>Customization</span><select name="customize">
+        <option value="auto">Unique identity (hostname, DHCP, SID)</option>
+        <option value="spec">vCenter customization spec…</option>
+      </select></label>
+      <label class="vc-spec"><span>Spec</span><select name="spec"></select></label>
+      <label class="vc-auto"><span>GuestOS user</span><select name="userId"></select></label>
+      <label class="vc-auto vc-pw"><span>GuestOS password</span><input name="adminPassword" type="password" autocomplete="new-password" placeholder="Windows Administrator; not saved"></label>
+      <label class="vc-auto"><span>Time zone index</span><input name="timeZone" type="number" value="135" title="Windows time zone: 135 = Israel, 85 = GMT"></label>
+      <label class="row vccheck"><input name="powerOn" type="checkbox" checked> Power on afterwards</label>
+      <p class="vcErr hint" role="alert"></p>
+      <menu><span class="grow"></span><button type="button" class="vcCancel">Cancel</button><button class="primary vcGo">Customize</button></menu>
+    </form>
+  </dialog>
+
   <dialog id="vcSnapDlg">
     <form id="vcSnapForm" class="vcform">
       <h3></h3>

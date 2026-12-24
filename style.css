@@ -827,7 +827,7 @@ td.state .av[data-tip]:hover::after {
 .vcform .vcErr { color: #f87171; } /* light red */
 #vcCloneForm label.off { opacity: .45; cursor: not-allowed; }
 #vcCloneForm label.off input { pointer-events: none; } /* the click reaches the label, which says why */
-#vcCloneForm .vcErr { margin: 4px 0 0 118px; } /* lines up with “Power on after creation” */
+#vcCloneForm .vcErr, #vcCustForm .vcErr { margin: 4px 0 0 118px; } /* lines up with the power-on checkbox */
 .vcform .vcFolderBtn { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; font-size: 12px; padding: 4px 8px; color: var(--fg); }
 .vcFolderBtn::after { content: '▾'; color: var(--muted); }
 .vcPickAdd { visibility: hidden; }

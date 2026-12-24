@@ -1569,14 +1569,23 @@ ipcMain.handle('vc:power', async (_e, id, vm, vmName, action) => {
 ipcMain.handle('vc:cloneNames', (_e, id, prefix, count, start) => vcenter.cloneNames(...vcLogin(id), String(prefix), Math.min(Math.max(Number(count) || 1, 1), 100), Math.max(Math.trunc(Number(start)) || 0, 0)));
 ipcMain.handle('vc:hostname', (_e, name, windows) => vcenter.hostnameFor(name, !!windows));
 ipcMain.handle('vc:specs', (_e, id) => vcenter.customSpecs(...vcLogin(id)));
+// A saved user picked for the guest: its password is read here, never sent to the page.
+function withGuestPassword(opts) {
+  if (opts.customize !== 'auto' || !opts.userId) return opts;
+  const u = users().find(x => x.id === opts.userId);
+  if (!u?.passwordEnc) throw new Error('That saved user has no password');
+  return { ...opts, adminPassword: dec(u.passwordEnc) };
+}
+ipcMain.handle('vc:customize', async (_e, id, vms, opts) => {
+  const list = vms.map(v => ({ id: String(v.id), name: String(v.name) }));
+  const out = await vcenter.customizeMany(...vcLogin(id), list, withGuestPassword(opts));
+  for (const r of out) audit({ action: 'vcenter.customize', target: r.name, detail: vcById(id).name, ...(r.error && { ok: false, error: r.error }) });
+  return out;
+});
 ipcMain.handle('vc:clone', async (_e, id, opts) => {
   const rec = { action: 'vcenter.clone', target: String(opts.name), detail: `from ${opts.sourceName} · ${vcById(id).name}` };
   try {
-    if (opts.customize === 'auto' && opts.userId) { // a saved user: its password is read here, never sent to the page
-      const u = users().find(x => x.id === opts.userId);
-      if (!u?.passwordEnc) throw new Error('That saved user has no password');
-      opts = { ...opts, adminPassword: dec(u.passwordEnc) };
-    }
+    opts = withGuestPassword(opts);
     await vcenter.cloneVm(...vcLogin(id), opts, pct => send('vc:cloneProgress', opts.name, pct));
   }
   catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }

@@ -188,6 +188,40 @@ async function waitTask(call, task, onProgress, pollMs) {
   }
 }
 
+// Sets the guest customization of a powered-off VM; it runs at the next power on.
+async function customize(call, base, o, name, nics) {
+  if (o.customize === 'spec') await call(`${base}/guest/customization`, 'PUT', { name: o.spec });
+  if (o.customize !== 'auto') return;
+  const windows = /win/i.test((await call(base)).guest_OS || '');
+  if (windows && !o.adminPassword) throw new Error('A Windows Administrator password is needed for sysprep');
+  await call(`${base}/guest/customization`, 'PUT', {
+    spec: autoSpec({ windows, hostname: hostnameFor(name, windows), adminPassword: o.adminPassword, timeZone: Number(o.timeZone) || 135, nics }),
+  });
+}
+
+// Customizes existing powered-off VMs ([{ id, name }]) in one session → [{ name, error }] ('' = done).
+function customizeMany(vc, password, vms, o) {
+  return withSession(vc, password, async call => {
+    const out = [], hosts = new Map(); // hostname -> the VM that has it (Windows cuts names to 15 characters)
+    for (const v of vms) {
+      let step = 'guest customization';
+      try {
+        const base = `/api/vcenter/vm/${id(v.id)}`;
+        if (o.customize === 'auto') {
+          const host = hostnameFor(v.name, /win/i.test((await call(base)).guest_OS || '')).toLowerCase();
+          if (hosts.has(host)) throw new Error(`hostname ${host} clashes with ${hosts.get(host)}`);
+          hosts.set(host, v.name);
+        }
+        await customize(call, base, o, v.name, (await call(`${base}/hardware/ethernet`)).length);
+        step = 'power on';
+        if (o.powerOn) await call(`${base}/power?action=start`, 'POST');
+        out.push({ name: v.name, error: '' });
+      } catch (e) { out.push({ name: v.name, error: `${step} failed: ${e.message}` }); }
+    }
+    return out;
+  });
+}
+
 // Clone `source` as `name` with its own placement and storage (folder: only if another one is wanted).
 // customize: 'none' (identical copy), 'auto' (autoSpec) or 'spec' (the vCenter customization spec `spec`).
 // The clone is made powered off so its MAC and guest settings can be fixed, then powered on.
@@ -209,14 +243,7 @@ function cloneVm(vc, password, o, onProgress = () => {}, pollMs = 2000) {
         if ((await call(path)).mac_type === 'MANUAL') await call(path, 'PATCH', { mac_type: 'GENERATED' });
       }
       step = 'guest customization';
-      if (o.customize === 'spec') await call(`${base}/guest/customization`, 'PUT', { name: o.spec });
-      if (o.customize === 'auto') {
-        const windows = /win/i.test((await call(base)).guest_OS || '');
-        if (windows && !o.adminPassword) throw new Error('A Windows Administrator password is needed for sysprep');
-        await call(`${base}/guest/customization`, 'PUT', {
-          spec: autoSpec({ windows, hostname: hostnameFor(o.name, windows), adminPassword: o.adminPassword, timeZone: Number(o.timeZone) || 135, nics: nics.length }),
-        });
-      }
+      await customize(call, base, o, o.name, nics.length);
       step = 'power on';
       if (o.powerOn) await call(`${base}/power?action=start`, 'POST');
     } catch (e) { throw new Error(`${o.name} was created and left powered off, but ${step} failed: ${e.message}`); }
@@ -237,4 +264,4 @@ async function powerMany(vc, password, vms, action) {
   });
 }
 
-module.exports = { pinnedAgent, powerMany, parseAddress, fingerprint, loadTree, power, vmInfo, hostnameFor, cloneNames, customSpecs, cloneVm };
+module.exports = { pinnedAgent, powerMany, parseAddress, fingerprint, loadTree, power, vmInfo, hostnameFor, cloneNames, customSpecs, cloneVm, customizeMany };

@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('api', {
     hostname: (name, windows) => ipcRenderer.invoke('vc:hostname', name, windows), // guest hostname a clone would get
     specs: id => ipcRenderer.invoke('vc:specs', id), // vCenter customization spec names
     clone: (id, opts) => ipcRenderer.invoke('vc:clone', id, opts), // { source, sourceName, name, folder, powerOn, customize, spec, userId, adminPassword, timeZone }
+    customize: (id, vms, opts) => ipcRenderer.invoke('vc:customize', id, vms, opts), // powered-off VMs; opts as clone → [{ name, error }]
     onCloneProgress: on('vc:cloneProgress'), // (name, percent)
     vmInfo: (id, vm) => ipcRenderer.invoke('vc:vmInfo', id, vm), // guest OS and IP
     power: (id, vm, name, action) => ipcRenderer.invoke('vc:power', id, vm, name, action),

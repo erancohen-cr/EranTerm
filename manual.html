@@ -138,7 +138,7 @@
   <h3>Actions on a VM, a folder or a selection</h3>
   <ul>
     <li><b>Right-click a VM</b>: Power on, Shut down guest OS, Restart guest OS, Suspend, Reset, Power off, rename the VM or its guest OS, snapshots, and cloning.</li>
-    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS and Export to CSV, for every VM under it, subfolders included.</li>
+    <li><b>Right-click a folder</b>: the power and guest actions, Take snapshot, Revert to Latest Snapshot, Delete All Snapshots, Rename Guest OS, Customize Guest OS and Export to CSV, for every VM under it, subfolders included.</li>
     <li><b>Select several VMs</b> with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>-click and <kbd>Shift</kbd>-click, then right-click one of them: the folder’s menu, for the selection only. A selection stays within one vCenter.</li>
     <li>Power and guest actions skip VMs they don’t apply to (e.g. Power on skips those already on). Anything that stops a VM or loses data asks first. Actions are written to the <a href="#logs">Action Log</a>.</li>
     <li>Guest shutdown and restart need VMware Tools. Refresh to see the state after a slow shutdown.</li>
@@ -159,6 +159,13 @@
     <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the tree. <b>+</b> on a folder makes a new folder under it.</li>
     <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes a GuestOS password for the Administrator account, typed in (not saved) or taken from a user in <b>Users</b>, and a time zone. <b>Power on after creation</b> stays greyed out until a Windows clone has a password; without one, the clones are made but not customized), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
     <li><b>Hide</b> on the progress window does not stop the cloning: progress moves to a panel on the right. If you close the panel too, the <b>Cloning 1/3</b> button on the toolbar brings it back. Save the report as CSV when it is done.</li>
+  </ul>
+
+  <h3>Customize Guest OS</h3>
+  <ul>
+    <li>Gives existing <b>powered-off</b> VMs a unique identity (hostname from the VM name, DHCP, new Windows SID), or applies a customization spec saved in vCenter. Right-click a VM, a folder or a selection.</li>
+    <li>Windows needs a GuestOS password for the Administrator account, typed in or taken from a user in <b>Users</b>. The customization runs at the next power on; keep <b>Power on afterwards</b> checked to run it now.</li>
+    <li>Meant for clones that were never powered on. On a Windows install that was already used, sysprep can fail.</li>
   </ul>
 
   <h3>Rename Guest OS</h3>

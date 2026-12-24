@@ -186,6 +186,7 @@ function initVcenter(root) {
       { sep: true },
       { id: 'renameVm', label: 'Rename VM…' },
       { id: 'host', label: 'Rename Guest OS…', enabled: on },
+      { id: 'custom', label: 'Customize Guest OS…', enabled: off },
       { sep: true },
       { id: 'snap', label: 'Take snapshot…' },
       { id: 'snaps', label: 'Snapshot list…' },
@@ -199,6 +200,7 @@ function initVcenter(root) {
     else if (pick === 'snaps') snapshotList(vc, v);
     else if (pick === 'renameVm') renameVm(vc, v);
     else if (pick === 'host') renameHosts(vc, [v]);
+    else if (pick === 'custom') customizeGuests(vc, [v]);
     else if (pick === 'clone') cloneOne(vc, v);
     else if (pick === 'multi') multiClone(vc, v);
     else if (pick) run(vc, v, pick);
@@ -226,6 +228,7 @@ function initVcenter(root) {
     start: v => v.power !== 'POWERED_ON', stop: v => v.power !== 'POWERED_OFF', suspend: v => v.power === 'POWERED_ON',
     reset: v => v.power === 'POWERED_ON', shutdown: v => v.power === 'POWERED_ON', reboot: v => v.power === 'POWERED_ON',
   };
+  const isOff = v => v.power === 'POWERED_OFF';
   const names = vms => vms.slice(0, 8).map(v => v.name).join(', ') + (vms.length > 8 ? ` and ${vms.length - 8} more` : '');
 
   // Runs one action on the VMs, says how it went, and reads the tree again. → true when all succeeded
@@ -263,6 +266,7 @@ function initVcenter(root) {
       { id: 'deleteAll', label: 'Delete All Snapshots', enabled: vms.length > 0 },
       { sep: true },
       { id: 'host', label: 'Rename Guest OS…', enabled: vms.some(APPLIES.reboot) },
+      { id: 'custom', label: `Customize Guest OS… (${vms.filter(isOff).length})`, enabled: vms.some(isOff) },
       { sep: true },
       { id: 'csv', label: 'Export to CSV' },
       ...(favKey ? [{ id: 'fav', label: favs.has(favKey) ? 'Unfavorite folder' : 'Favorite folder' }] : []),
@@ -271,6 +275,7 @@ function initVcenter(root) {
     if (pick === 'fav') return toggleFav(favKey);
     if (pick === 'snap') return takeSnapshot(vc, vms, what);
     if (pick === 'host') return renameHosts(vc, vms.filter(APPLIES.reboot), folder);
+    if (pick === 'custom') return customizeGuests(vc, vms.filter(isOff));
     if (pick === 'csv') return csv();
     const snapshots = { // every VM of the folder, powered on or not
       revertLast: ['Revert to Latest Snapshot', 'Everything changed since each VM\'s current snapshot is lost.'],
@@ -425,6 +430,51 @@ function initVcenter(root) {
       await bulk(vc, items, opts, 'Rename Guest OS');
     };
     dlg.showModal();
+  }
+
+  // ---------- customize existing VMs ----------
+  async function customizeGuests(vc, vms) {
+    const dlg = $('#vcCustDlg'), form = $('#vcCustForm'), f = form.elements;
+    const err = form.querySelector('.vcErr'), go = form.querySelector('.vcGo');
+    const sync = () => {
+      for (const l of form.querySelectorAll('.vc-auto')) l.hidden = f.customize.value !== 'auto';
+      if (f.userId.value) form.querySelector('.vc-pw').hidden = true; // the saved user's password is used
+      form.querySelector('.vc-spec').hidden = f.customize.value !== 'spec';
+      err.textContent = '';
+    };
+    form.reset();
+    form.querySelector('h3').textContent = `Customize Guest OS: ${vms.length === 1 ? vms[0].name : amount(vms.length)}`;
+    f.userId.replaceChildren(el('option', { value: '', textContent: 'Enter password manually' }),
+      ...users.filter(u => u.hasPassword).map(u => el('option', { value: u.id, textContent: `${u.label} (${u.username})` })));
+    f.spec.replaceChildren();
+    go.disabled = false;
+    sync();
+    f.customize.onchange = f.userId.onchange = sync;
+    f.adminPassword.oninput = () => { err.textContent = ''; };
+    form.querySelector('.vcCancel').onclick = () => dlg.close();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const opts = { customize: f.customize.value, spec: f.spec.value, userId: f.userId.value, adminPassword: f.userId.value ? '' : f.adminPassword.value, timeZone: f.timeZone.value, powerOn: f.powerOn.checked };
+      if (opts.customize === 'spec' && !opts.spec) { err.textContent = 'This vCenter has no customization spec to pick.'; return; }
+      go.disabled = true;
+      if (opts.customize === 'auto' && !opts.userId && !opts.adminPassword) {
+        const infos = await Promise.all(vms.map(v => api.vcenter.vmInfo(vc.id, v.id).catch(() => null)));
+        if (infos.some(i => i?.windows)) { err.textContent = 'GuestOS password is needed'; go.disabled = false; return; }
+      }
+      if (!dlg.open) return; // cancelled meanwhile
+      dlg.close();
+      f.adminPassword.value = '';
+      toast(`Customize Guest OS: started on ${amount(vms.length)}`);
+      try {
+        const failed = (await api.vcenter.customize(vc.id, vms.map(v => ({ id: v.id, name: v.name })), opts)).filter(r => r.error);
+        if (!failed.length) toast('Customize Guest OS: done');
+        else await ask({ title: `Customize Guest OS: ${failed.length} of ${vms.length} failed`, body: failed.map(r => `${r.name}: ${r.error}`), ok: 'Close' });
+      } catch (e) { toast(cleanErr(e)); } finally { reload(vc); }
+    };
+    dlg.showModal();
+    try {
+      f.spec.replaceChildren(...(await api.vcenter.specs(vc.id)).map(n => el('option', { value: n, textContent: n })));
+    } catch (e) { err.textContent = `Customization specs: ${cleanErr(e)}`; }
   }
 
   // ---------- CSV ----------

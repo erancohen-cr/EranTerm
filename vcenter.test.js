@@ -5,7 +5,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { parseAddress, fingerprint, loadTree, power, vmInfo, hostnameFor, cloneNames, cloneVm } = require('./vcenter');
+const { parseAddress, fingerprint, loadTree, power, vmInfo, hostnameFor, cloneNames, cloneVm, customizeMany } = require('./vcenter');
 
 test('parseAddress', () => {
   assert.deepStrictEqual(parseAddress(' vc.lab '), { host: 'vc.lab', port: 443 });
@@ -129,4 +129,15 @@ test('clone without a Windows password is left powered off', async t => {
   const { vc, seen } = await fakeVcenter(t);
   await assert.rejects(cloneVm(vc, 'pw', { source: 'vm-1', name: 'web1_clone_2', customize: 'auto', powerOn: true }, undefined, 1), /left powered off, but guest customization failed.*password/);
   assert.ok(!seen.some(l => l.includes('action=start')));
+});
+
+test('customize existing VMs: spec then power on, a failure is reported per VM', async t => {
+  const { vc, seen, sent } = await fakeVcenter(t);
+  const out = await customizeMany(vc, 'pw', [{ id: 'vm-7', name: 'web1_clone_2' }, { id: 'vm-99', name: 'gone' }],
+    { customize: 'auto', adminPassword: 'x', powerOn: true });
+  assert.strictEqual(out[0].error, '');
+  assert.match(out[1].error, /guest customization failed/);
+  assert.strictEqual(sent['PUT /api/vcenter/vm/vm-7/guest/customization'].spec.configuration_spec.windows_config.sysprep.user_data.computer_name.fixed_name, 'web1-clone-2');
+  assert.ok(seen.includes('POST /api/vcenter/vm/vm-7/power?action=start'));
+  assert.ok(!seen.includes('POST /api/vcenter/vm/vm-99/power?action=start'));
 });
