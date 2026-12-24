@@ -221,6 +221,19 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
   <h2 id="metrics">Metrics &amp; alerts</h2>
   <ul>
     <li>Shows CPU, memory, and disk usage, plus top processes sorted by CPU or memory.</li>
+    <li><b>Network</b>:
+      <ul>
+        <li><b>Latency</b>, <b>Jitter</b> and <b>Packet loss</b>: the server pings a host 10 times, 0.2 s apart. Latency is the average round trip (min and max below it), jitter the average change from one ping to the next, packet loss the share without an answer. By default it pings the server's default gateway (its first hop); click <b>⌖ Ping</b> to choose another host per server, e.g. a far one to measure the whole path.</li>
+        <li><b>From this computer</b>: the time to open a connection from EranTerm to the server's SSH port. <b>—</b> when the server can't be reached directly.</li>
+        <li><b>Throughput</b> (↓ received, ↑ sent), packets per second, <b>TCP retransmits</b> (the share of TCP data the server had to send again: loss on its real traffic, Linux only), and errors / drops per second.</li>
+        <li>Per interface: <b>Link</b> (its bandwidth: the link speed), throughput in and out, <b>Utilization</b> (the busier direction as a share of the link speed), packets, errors and drops per second. Interfaces that are part of a bond or bridge, and virtual ones (containers, tunnels, VPN), are listed but not counted again in the totals.</li>
+        <li>Values turn orange or red when they are high: latency over 100 / 300 ms, jitter over 20 / 50 ms, any packet loss / 5 %, retransmits over 1 / 5 %.</li>
+        <li>This measures what the server sees now; it is not a bandwidth test (that needs a tool such as iperf3 on both ends).</li>
+      </ul>
+    </li>
+    <li><b>Disk I/O</b>: reads and writes per disk (its size in GB next to the name), as <code>iostat -x</code> shows them: reads and writes per second, read and write speed, <b>await</b> (average time per request, in ms) and <b>%util</b> (how much of the time the disk was busy). On macOS servers: transfers per second and speed, read and write together. Throughput is measured over one second and the pings take about two, each time the tab measures, on Linux and macOS servers, with nothing to install. On macOS servers link speed and TCP retransmits show —.</li>
+    <li><b>Top Processes</b>, <b>Network</b> and <b>Disk I/O</b> fold: click a heading to collapse or expand it. Top Processes starts open, Network and Disk I/O (after it) start collapsed. A collapsed section isn't measured (Network: no pings), which keeps measuring quick; the choice is kept for every server.</li>
+    <li>Column titles of the tables stay at the top while you scroll.</li>
     <li>Set an alert limit on any gauge, and EranTerm notifies you when the server goes over it.</li>
     <li>Maintenance actions: <b>Clear cache / buffers</b>, <b>Clean disk</b> (temp files and old logs), and ending a process. These need root, so the user needs passwordless sudo or a saved password.</li>
   </ul>

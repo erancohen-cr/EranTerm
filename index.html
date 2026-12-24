@@ -262,8 +262,8 @@
               </section>
             </div>
 
-            <h3 class="sth"><span>⊞</span> Top Processes <small class="stinfo muted mono"></small></h3>
-            <table class="grid sttable">
+            <h3 class="sth iofold" data-k="procs" role="button" tabindex="0" title="Collapse / expand"><span class="iocaret"></span> Top Processes <small class="stinfo muted mono"></small> <small class="iofoldnote muted"></small></h3>
+            <table class="grid sttable iosec" data-k="procs">
               <thead><tr>
                 <th class="r">PID</th><th>Process</th>
                 <th class="sortable" data-sort="cpu" title="Sort by CPU">CPU % <i class="sorti"></i></th>
@@ -272,6 +272,26 @@
               </tr></thead>
               <tbody class="stRows"></tbody>
             </table>
+
+            <!-- Network and Disk I/O: collapsed by default; each one is measured only while it is open -->
+            <h3 class="sth iofold" data-k="net" role="button" tabindex="0" title="Collapse / expand"><span class="iocaret"></span> Network <small class="iofoldnote muted"></small>
+              <span class="grow"></span>
+              <button class="nTarget sm" title="Which host the server pings to measure latency, jitter and packet loss">⌖ Ping target</button></h3>
+            <section class="gcard g-net iosec" data-k="net">
+              <div class="nqual"></div>
+              <div class="iototals nTotals"></div>
+              <div class="iobox"><table class="grid sttable iotable"><thead><tr>
+                <th>Interface</th><th class="r" title="Link speed: the most the interface can carry in each direction">Link</th><th class="r">↓ In</th><th class="r">↑ Out</th>
+                <th class="r" title="The busier direction, as a share of the link speed">Utilization</th><th class="r">Packets/s</th>
+                <th class="r" title="Packets received or sent with errors, per second">Errors/s</th><th class="r" title="Packets dropped, per second">Drops/s</th>
+              </tr></thead><tbody class="nRows"></tbody></table></div>
+              <small class="nNote muted"></small>
+            </section>
+            <h3 class="sth iofold" data-k="disk" role="button" tabindex="0" title="Collapse / expand"><span class="iocaret"></span> Disk I/O <small class="iofoldnote muted"></small></h3>
+            <section class="gcard g-io iosec" data-k="disk">
+              <div class="iototals dTotals"></div>
+              <div class="iobox"><table class="grid sttable iotable"><thead class="dHead"></thead><tbody class="dRows"></tbody></table></div>
+            </section>
           </div>
         </div>
 
