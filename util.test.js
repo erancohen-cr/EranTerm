@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const { shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
-  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId } = require('./util');
+  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId, menuOrder } = require('./util');
 
 test('manual server order: arranged groups only, new servers last', () => {
   const s = (id, g) => ({ id, g }), orders = { x: ['c', 'a', 'gone'] };
@@ -222,4 +222,11 @@ test('localhost history is kept by number of commands or by days; old plain entr
   assert.deepStrictEqual(pruneHist([...list, pinned[1]], { by: 'count', count: 1 }, now).map(x => x.c), ['a', 'c']);
   assert.deepStrictEqual(histPolicy(null), { by: 'count', count: 500, days: 30 });
   assert.strictEqual(histPolicy({ count: 1e9 }).count, 10000);
+});
+
+test('right-click menus: same section order everywhere, separators only between sections', () => {
+  const ids = items => menuOrder(items.map(i => (i === '-' ? { sep: true } : { id: i }))).map(i => i.id || '-').join(' ');
+  assert.strictEqual(ids(['delete', '-', 'star', 'edit', 'mute', 'connect', '-']), 'connect - star mute - edit - delete');
+  assert.strictEqual(ids(['csv', 'snap', 'start', 'fav']), 'fav - start - snap - csv');
+  assert.strictEqual(ids(['tg:b', 'tgNew', 'tg:a']), 'tgNew tg:b tg:a'); // dynamic ids keep their given order
 });

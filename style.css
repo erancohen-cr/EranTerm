@@ -245,6 +245,7 @@ body.resizing .side::after { background: var(--accent-dim); }
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing .side { transition: none; }
 body.folded .side::after { display: none; }
+.side .menuoff { display: none !important; }
 .brand .g { color: var(--accent); }
 .navitem i { font-style: normal; width: 20px; text-align: center; flex: none; }
 .side .navitem:not(.tgrp, .tsrv) > i { width: 28px; font-size: 20px; line-height: 22px; white-space: nowrap; }
@@ -603,6 +604,7 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 
 /* ---------- Ask AI (terminal + logs) ---------- */
 body.noTermAi .ttabs ~ section.ai, body:not(.noTermAi) .tAiShow { display: none; }
+body.noAi :is(section.ai, .tAiShow, .laiBtn, .aibox) { display: none !important; }
 .aibox { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 10px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; }
 .laiForm { display: flex; gap: 6px; }
 .laiForm .laiQ { flex: 1; min-width: 0; }
@@ -793,6 +795,14 @@ td.state .av[data-tip]:hover::after {
 .vcMain > .pagehead { padding-top: 28px; } /* not on .vcMain: the stuck toolbar would stop that far down */
 .vctasks { display: flex; flex-direction: column; height: 230px; flex: none; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
 .vctasks[hidden] { display: none; }
+.vcSpin { display: inline-block; width: 12px; height: 12px; margin: 0 6px 0 8px; vertical-align: -2px; border: 2px solid var(--accent-dim); border-top-color: var(--accent); border-radius: 50%; animation: vcSpin .7s linear infinite; }
+@keyframes vcSpin { to { transform: rotate(360deg); } }
+.vcSkel { display: block; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--panel2) 30%, var(--line) 50%, var(--panel2) 70%); background-size: 300% 100%; animation: vcShimmer 1.3s ease-in-out infinite; }
+@keyframes vcShimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .vcSkel, .vcSpin { animation-duration: 3s; } }
+.vcFoot { flex: none; display: flex; margin-top: 2px; line-height: 16px; } /* under the tree, above the docked tasks */
+.vcFoot .linkbtn { font-size: 12px; padding: 0 2px; color: var(--accent); }
+.vcFoot .linkbtn:hover { text-decoration: underline; }
 .vctasks header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .vctasks header .grow { flex: 1; }
 .vctscroll { flex: 1; min-height: 0; overflow: auto; }
@@ -818,6 +828,21 @@ td.state .av[data-tip]:hover::after {
 .vcnums label.row { gap: 5px; margin: 0; flex: 1; min-width: 0; }
 .vcform .vcnums input[type="number"] { flex: 1; min-width: 0; }
 .vcform .vc-progress { margin-top: 8px; }
+.vcPick { margin: 0 0 8px 120px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.vcPick[hidden] { display: none; }
+.vcPickBar { display: flex; gap: 4px; padding: 4px; border-bottom: 1px solid var(--line); }
+.vcform .vcPickBar input { flex: 1; min-width: 0; }
+.vcform .vcPickBar select { width: auto; flex: none; }
+.vcPickFav { flex: none; padding: 2px 6px; }
+.vcPickFav.on { background: var(--accent-dim); color: var(--accent); }
+.vcPick .ti { width: 15px; height: 15px; }
+.vcPickList { max-height: 190px; overflow: auto; padding: 4px; font-size: 12px; }
+.vcPickRow { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px calc(4px + var(--d, 0) * 16px); border-radius: 6px; cursor: pointer; }
+.vcPickRow:hover { background: var(--panel2); }
+.vcPickRow.on { background: var(--accent-dim); }
+.vcTwist { width: 15px; flex: none; display: inline-flex; }
+.vcPickName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcPickRow button.icon { padding: 0 2px; }
 .vcform .vc-progress td { overflow-wrap: anywhere; }
 dialog[id^="vc"] menu { align-items: center; }
 dialog[id^="vc"] menu .grow { flex: 1; }
@@ -828,6 +853,7 @@ dialog[id^="vc"] menu .grow { flex: 1; }
 /* Table view: the dot takes the folder icon's place, so a VM name starts where its folder's name does */
 #vcTable:not(.tree) :is(th.state, td.state) { display: none; }
 #vcTable .vcdot { display: none; }
+#vcTable input.vcRename { width: 240px; padding: 1px 6px; font: inherit; font-weight: 600; }
 #vcTable:not(.tree) .srow .sico { display: none; }
 #vcTable:not(.tree) .vcdot { display: inline-block; width: 17px; margin-right: 6px; text-align: center; }
 #vcTable:not(.tree) .srow .sname { padding-left: calc(32px + var(--d, 0) * 20px); }
@@ -1571,6 +1597,7 @@ button.icon.star.on .ti { fill: currentColor; }
 .grid.tree .av.none { background: #888780; }
 .grid.tree .gacts button.icon, .grid.tree .actions button.icon { width: 26px; height: 24px; padding: 0; }
 .grid.tree .gacts { opacity: 0; } .grid.tree .grprow:hover .gacts, .grid.tree .envtr:hover .gacts { opacity: .8; }
+#vcTable .grprow .gacts:has(.star.on) { opacity: 1; }
 .grid.tree .actions .desk, .grid.tree .actions .conn { height: 24px; padding: 2px 7px; }
 
 .envcols .iacts button.icon, .envcols .iacts button.icon:hover { background: transparent; border: 0; box-shadow: none; }

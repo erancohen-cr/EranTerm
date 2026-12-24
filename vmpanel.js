@@ -1,4 +1,4 @@
-/* global api, el, $, ask, toast, cleanErr, envs, users, servers, curEnv, inEnv, envOfServer, envIcon, iconBtn, tiSvg, tiBtn, chev, editServer, connectServer, vcCsv, vcTaskView, multiSelect */
+/* global api, askName, menuOrder, el, $, ask, toast, cleanErr, envs, users, servers, curEnv, inEnv, envOfServer, envIcon, iconBtn, tiSvg, tiBtn, chev, editServer, connectServer, vcCsv, vcTaskView, multiSelect */
 // Home → vCenter: the "VMs and Templates" tree (vCenter → datacenter → folders → VMs), drawn like All Servers.
 // The API work is in main (vcenter.js).
 const VC_POWER = { POWERED_ON: 'Powered on', POWERED_OFF: 'Powered off', SUSPENDED: 'Suspended' };
@@ -24,7 +24,14 @@ function initVcenter(root) {
   const folded = new Set(stored('vcFolded', []));
   let view = stored('vcView', 'tree');
   const picked = new Set(); // multi-select: 'vCenter id/VM id', one vCenter at a time
-  let anchor = null;
+  let anchor = null, editing = false; // editing: a VM name is being typed in its row
+  const favs = new Set(stored('vcFavs', [])); // 'vCenter id/VM or folder id'; a favorite folder covers everything inside
+  let onlyFav = false;
+  const favFolded = new Set(); // folding while filtered: starts all open, and leaves the normal tree as it was
+  const shutSet = () => (onlyFav ? favFolded : folded);
+  const saveFolded = () => { if (!onlyFav) store('vcFolded', [...folded]); };
+  const toggleFav = key => { if (!favs.delete(key)) favs.add(key); store('vcFavs', [...favs]); paint(); };
+  const favBtn = key => tiBtn('star', favs.has(key) ? 'Unfavorite' : 'Favorite', () => toggleFav(key), 'icon' + (favs.has(key) ? ' star on' : ''));
   const keyOf = (vc, v) => `${vc.id}/${v.id}`;
 
   // Runs on every home repaint, so a vCenter is asked again only when its saved record changed.
@@ -43,7 +50,7 @@ function initVcenter(root) {
   }
   const reload = vc => { fetchTree(vc); paint(); };
 
-  const toggle = key => { folded[folded.has(key) ? 'delete' : 'add'](key); store('vcFolded', [...folded]); paint(); };
+  const toggle = key => { const s = shutSet(); if (!s.delete(key)) s.add(key); saveFolded(); paint(); };
   const counts = vms => {
     const on = vms.filter(v => v.power === 'POWERED_ON').length;
     return el('span', { className: 'updown' }, el('span', { className: 'on', textContent: `● ${on}` }), el('span', { className: 'off', textContent: `● ${vms.length - on}` }));
@@ -51,21 +58,23 @@ function initVcenter(root) {
   const amount = n => `${n} VM${n === 1 ? '' : 's'}`;
 
   function paint() {
-    if (root.hidden) return;
-    const text = q('.vcFilter').value.trim().toLowerCase(), power = q('.vcPower').value, filtering = !!(text || power);
+    if (root.hidden || editing) return;
+    const text = q('.vcFilter').value.trim().toLowerCase(), power = q('.vcPower').value, filtering = !!(text || power || onlyFav);
     const match = (v, inside) => (inside || v.name.toLowerCase().includes(text)) && (!power || v.power === power);
     const rows = [], shownVms = [];
-    const walk = (vc, node, depth, inside, out) => { // inside: a parent folder matched the search
+    const walk = (vc, node, depth, inside, out, inFav) => { // inside: a parent folder matched the search; inFav: it is a favorite
       const hit = inside || (!!text && node.name.toLowerCase().includes(text));
+      const key = `${vc.id}/${node.id}`, fav = inFav || favs.has(key);
       const below = [];
-      for (const f of node.folders.slice().sort(byName)) walk(vc, f, depth + 1, hit, below);
-      const own = node.vms.filter(v => match(v, hit)).sort(byName);
-      if (filtering && !own.length && !below.length) return;
-      const key = `${vc.id}/${node.id}`, shut = !text && folded.has(key), all = vcAll(node);
+      for (const f of node.folders.slice().sort(byName)) walk(vc, f, depth + 1, hit, below, fav);
+      const own = node.vms.filter(v => match(v, hit) && (!onlyFav || fav || favs.has(keyOf(vc, v)))).sort(byName);
+      if (filtering && !own.length && !below.length && !(onlyFav && fav && !text && !power)) return; // an empty favorite folder still shows
+      const shut = !text && shutSet().has(key), all = vcAll(node);
       const tr = el('tr', { className: 'grprow' + (shut ? ' shut' : '') + (depth ? ' sub' : ''), onclick: () => toggle(key) },
         el('td', { colSpan: view === 'tree' ? 6 : 5 }, chev(shut), el('span', { className: 'fico' }, tiSvg(depth ? 'folder' : 'columns')),
           el('b', { textContent: node.name, title: depth ? 'Folder' : 'Datacenter' }),
-          el('small', { className: 'muted gn', textContent: amount(all.length) }), counts(all)));
+          el('small', { className: 'muted gn', textContent: amount(all.length) }), counts(all),
+          el('span', { className: 'gacts' }, favBtn(key))));
       tr.style.setProperty('--d', depth);
       if (depth) tr.oncontextmenu = e => { e.preventDefault(); folderMenu(vc, node); };
       out.push(tr);
@@ -73,7 +82,7 @@ function initVcenter(root) {
       if (!shut) out.push(...below, ...own.map(v => vmRow(vc, v, depth)));
     };
     for (const vc of list) {
-      const d = data.get(vc.id), shut = !text && folded.has(vc.id);
+      const d = data.get(vc.id), shut = !text && shutSet().has(vc.id);
       if (!shut && !d) { fetchTree(vc); return paint(); }
       const body = [];
       if (d?.tree) for (const dc of d.tree.slice().sort(byName)) walk(vc, dc, 0, !!text && vc.name.toLowerCase().includes(text), body);
@@ -87,7 +96,14 @@ function initVcenter(root) {
             tiBtn('edit', 'Edit vCenter', () => edit(vc)),
             tiBtn('trash', 'Remove vCenter', () => remove(vc), 'icon danger'))));
       tr.style.setProperty('--ec', 'var(--accent)');
+      if (d?.loading) tr.querySelector('small').before(el('span', { className: 'vcSpin', role: 'status', ariaLabel: 'Loading' }));
       rows.push(tr);
+      // first load: placeholder rows where the tree will be; a refresh keeps the old tree and only spins
+      if (!shut && d?.loading && !d.tree) rows.push(...[34, 22, 28, 18].map((width, i) => {
+        const bar = el('span', { className: 'vcSkel' });
+        bar.style.cssText = `width: ${width}%; margin-left: ${i ? 48 : 24}px; animation-delay: ${i * 120}ms`;
+        return el('tr', { className: 'vcSkelRow', ariaHidden: 'true' }, el('td', { colSpan: view === 'tree' ? 6 : 5 }, bar));
+      }));
       if (!shut) rows.push(...body);
     }
     const deepest = Math.max(0, ...rows.filter(r => r.classList.contains('srow')).map(r => +r.style.getPropertyValue('--d')));
@@ -115,13 +131,16 @@ function initVcenter(root) {
     const tr = el('tr', { className: 'srow' + (isSel(vc, v) || picked.has(keyOf(vc, v)) ? ' sel' : '') },
       el('td', { className: 'state' }, el('span', { className: `av ${VC_DOT[v.power] || 'none'}`, title: VC_POWER[v.power] || v.power })),
       el('td', { className: 'sname' }, el('span', { className: 'vcdot' }, el('span', { className: `av ${VC_DOT[v.power] || 'none'}`, title: VC_POWER[v.power] || v.power })),
-        el('span', { className: 'sico' }, tiSvg('device-desktop')), el('b', { textContent: v.name }),
+        el('span', { className: 'sico' }, tiSvg('device-desktop')),
+        el('b', { textContent: v.name, title: 'Double-click to rename',
+          onclick: e => { if (e.detail === 2 && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.stopPropagation(); editName(vc, v, e.currentTarget); } } }),
         el('small', { className: 'ip mono', textContent: vcSize(v) })),
       el('td', { textContent: VC_POWER[v.power] || v.power }),
       el('td', { textContent: v.cpu ?? '' }),
       el('td', { textContent: v.memMB == null ? '' : `${+(v.memMB / 1024).toFixed(1)} GB` }),
       el('td', { className: 'r actions' },
         ...(on ? [iconBtn('⟳', VC_ACTIONS.reboot[0], () => run(vc, v, 'reboot')), iconBtn('⏻', VC_ACTIONS.shutdown[0], () => run(vc, v, 'shutdown'))] : []),
+        favBtn(keyOf(vc, v)),
         tiBtn('plus', 'Add as server', () => asServer(vc, v, false)),
         on ? iconBtn('▶ Connect', 'Connect to the server with this address, or add it', () => asServer(vc, v, true), 'primary conn')
           : iconBtn('⏻ Power on', VC_ACTIONS.start[0], () => run(vc, v, 'start'), 'conn')));
@@ -131,6 +150,8 @@ function initVcenter(root) {
     tr.onclick = e => {
       if (e.target.closest('button')) return;
       const key = keyOf(vc, v);
+      // counted here, not with dblclick: the first click redraws the row, so that event never comes
+      if (e.detail === 2 && !(e.metaKey || e.ctrlKey || e.shiftKey)) { if (on) asServer(vc, v, true); return; }
       if (e.metaKey || e.ctrlKey || e.shiftKey) {
         if (!picked.size && sel) picked.add(anchor = `${sel.vcId}/${sel.vm.id}`);
         sel = null;
@@ -143,7 +164,6 @@ function initVcenter(root) {
       }
       paint();
     };
-    tr.ondblclick = e => { if (!e.target.closest('button') && !(e.metaKey || e.ctrlKey || e.shiftKey) && on) asServer(vc, v, true); };
     tr.oncontextmenu = e => {
       e.preventDefault();
       if (picked.size > 1 && picked.has(keyOf(vc, v))) return selectionMenu(vc);
@@ -156,13 +176,15 @@ function initVcenter(root) {
   async function vmMenu(vc, v) {
     const on = v.power === 'POWERED_ON', off = v.power === 'POWERED_OFF';
     const can = { start: !on, shutdown: on, reboot: on, suspend: on, reset: on, stop: !off };
-    const pick = await api.menu([
+    const pick = await api.menu(menuOrder([
       { id: 'connect', label: 'Connect', enabled: on },
       { sep: true },
       { id: 'add', label: 'Add as server…' },
+      { id: 'fav', label: favs.has(keyOf(vc, v)) ? 'Unfavorite' : 'Favorite' },
       { sep: true },
       ...Object.entries(VC_ACTIONS).map(([id, [label]]) => ({ id, label, enabled: can[id] })),
       { sep: true },
+      { id: 'renameVm', label: 'Rename VM…' },
       { id: 'host', label: 'Rename hostname…', enabled: on },
       { sep: true },
       { id: 'snap', label: 'Take snapshot…' },
@@ -170,18 +192,20 @@ function initVcenter(root) {
       { sep: true },
       { id: 'clone', label: `Clone VM ${v.name}` },
       { id: 'multi', label: 'Multi clone VM…' },
-    ]);
+    ]));
     if (pick === 'connect' || pick === 'add') asServer(vc, v, pick === 'connect');
+    else if (pick === 'fav') toggleFav(keyOf(vc, v));
     else if (pick === 'snap') takeSnapshot(vc, [v], v.name);
     else if (pick === 'snaps') snapshotList(vc, v);
+    else if (pick === 'renameVm') renameVm(vc, v);
     else if (pick === 'host') renameHosts(vc, [v]);
     else if (pick === 'clone') cloneOne(vc, v);
     else if (pick === 'multi') multiClone(vc, v);
     else if (pick) run(vc, v, pick);
   }
-  const vcMenu = async vc => ({ reload: () => reload(vc), edit: () => edit(vc), del: () => remove(vc) })[await api.menu([
+  const vcMenu = async vc => ({ reload: () => reload(vc), edit: () => edit(vc), del: () => remove(vc) })[await api.menu(menuOrder([
     { id: 'reload', label: 'Refresh' }, { id: 'edit', label: 'Edit vCenter…' }, { id: 'del', label: 'Remove vCenter…' },
-  ])]?.();
+  ]))]?.();
 
   async function run(vc, v, action) {
     const [label, warning, danger] = VC_ACTIONS[action];
@@ -216,7 +240,7 @@ function initVcenter(root) {
   }
 
   const folderMenu = (vc, node) => manyMenu(vc, vcAll(node), {
-    where: `in ${node.name}`, what: `folder ${node.name}`, folder: node.name,
+    where: `in ${node.name}`, what: `folder ${node.name}`, folder: node.name, favKey: `${vc.id}/${node.id}`,
     csv: () => exportVms(`vms_${node.name}`, vmLines(vc, node, pathOf(vc, node))),
   });
   // The same menu for the picked VMs.
@@ -227,9 +251,9 @@ function initVcenter(root) {
       csv: () => exportVms('vms_selected', dcs.flatMap(dc => vmLines(vc, dc, dc.name, chosen))),
     });
   }
-  async function manyMenu(vc, vms, { where, what, folder, csv }) {
+  async function manyMenu(vc, vms, { where, what, folder, csv, favKey }) {
     const pickable = id => ({ id, label: VC_ACTIONS[id][0], enabled: vms.some(APPLIES[id]) });
-    const pick = await api.menu([
+    const pick = await api.menu(menuOrder([
       ...['start', 'stop', 'suspend', 'reset'].map(pickable),
       { sep: true },
       ...['shutdown', 'reboot'].map(pickable),
@@ -240,8 +264,10 @@ function initVcenter(root) {
       { id: 'host', label: 'Rename hostnames…', enabled: vms.some(APPLIES.reboot) },
       { sep: true },
       { id: 'csv', label: 'Export to CSV' },
-    ]);
+      ...(favKey ? [{ id: 'fav', label: favs.has(favKey) ? 'Unfavorite folder' : 'Favorite folder' }] : []),
+    ]));
     if (!pick) return;
+    if (pick === 'fav') return toggleFav(favKey);
     if (pick === 'snap') return takeSnapshot(vc, vms, what);
     if (pick === 'host') return renameHosts(vc, vms.filter(APPLIES.reboot), folder);
     if (pick === 'csv') return csv();
@@ -323,6 +349,37 @@ function initVcenter(root) {
     load_();
   }
 
+  // The VM's name in vCenter (not the guest's hostname).
+  async function renameVm(vc, v) {
+    applyName(vc, v, await askName(`Rename VM ${v.name}`, v.name));
+  }
+  function applyName(vc, v, newName) {
+    if (!newName || newName === v.name) return;
+    if (newName.length > 80 || /[%/\\]/.test(newName)) return toast('A VM name has up to 80 characters, without % / \\');
+    sel = null; // the side panel holds the old name
+    bulk(vc, [{ ...v, newName }], { action: 'renameVm' }, 'Rename VM');
+  }
+  // Double-click on the name, like a file in Explorer: Enter or clicking away saves, Esc cancels.
+  function editName(vc, v, label) {
+    const input = el('input', { className: 'vcRename', value: v.name, maxLength: 80, spellcheck: false, ariaLabel: `New name of ${v.name}` });
+    const end = save => {
+      if (!editing) return;
+      editing = false;
+      paint();
+      if (save) applyName(vc, v, input.value.trim());
+    };
+    for (const type of ['click', 'mousedown', 'contextmenu']) input.addEventListener(type, e => e.stopPropagation()); // the row's own actions
+    input.onkeydown = e => {
+      e.stopPropagation();
+      if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false);
+    };
+    input.onblur = () => end(true);
+    editing = true; // no repaint until done: it would drop what is being typed
+    label.replaceWith(input);
+    input.focus();
+    input.select();
+  }
+
   // ---------- guest hostname ----------
   const asHostname = name => name.replace(/[^a-zA-Z0-9-]+/g, '-').slice(0, 63).replace(/^-+|-+$/g, '');
   // One VM: a single field. A folder: a table of VM → new name. folder: its name, when this is a folder action.
@@ -385,6 +442,7 @@ function initVcenter(root) {
     taskBox.hidden = !show;
     q('.vcTasksBtn').classList.toggle('on', tasksMode !== 'off');
     q('.vcTasksBtn').setAttribute('aria-pressed', tasksMode !== 'off');
+    q('.vcTasksArrow').textContent = tasksMode === 'off' ? '▸' : '▾';
     if (show) tasks.start(); else if (tasksMode !== 'window') tasks.stop();
   }
   function setTasks(mode) {
@@ -455,12 +513,48 @@ function initVcenter(root) {
     for (const l of cf.querySelectorAll('.vc-auto')) l.hidden = cf.elements.customize.value !== 'auto';
     cq('.vc-spec').hidden = cf.elements.customize.value !== 'spec';
   };
-  // The folders of the VM's datacenter, as "A / B" paths.
-  function folderOptions(vc, v) {
-    const has = n => n.vms.some(x => x.id === v.id) || n.folders.some(has);
-    const dc = data.get(vc.id)?.tree?.find(has);
-    const list_ = (n, path) => n.folders.slice().sort(byName).flatMap(f => [[f.id, path + f.name], ...list_(f, `${path}${f.name} / `)]);
-    return dc ? [[dc.folder, `${dc.name} (top level)`], ...list_(dc, '')] : [];
+  // Multi clone → Another folder: the folders of the source VM's datacenter as a tree, with its own filters.
+  const pickShut = new Set();
+  let pickFav = false, pick; // pick: { vc, dc }
+  function paintPick() {
+    const text = cq('.vcPickQ').value.trim().toLowerCase(), power = cq('.vcPickPower').value, chosen = cf.elements.folder.value;
+    const filtering = !!(text || power || pickFav);
+    // value: what the clone is put in (a datacenter's top folder has its own id). → this folder's rows and the shown ones below it
+    const walk = (node, value, depth, inText, inFav) => {
+      const key = `${pick.vc.id}/${node.id}`, hitText = inText || node.name.toLowerCase().includes(text), fav = inFav || favs.has(key);
+      const below = node.folders.slice().sort(byName).flatMap(f => walk(f, f.id, depth + 1, !!text && hitText, fav));
+      const vms = vcAll(node), self = hitText && (!power || vms.some(x => x.power === power)) && (!pickFav || fav);
+      if (!self && !below.length) return [];
+      const shut = !filtering && pickShut.has(key);
+      const twist = el('span', { className: 'vcTwist' }, ...(node.folders.length ? [chev(shut)] : []));
+      twist.onclick = e => { e.stopPropagation(); if (!pickShut.delete(key)) pickShut.add(key); paintPick(); };
+      const row = el('div', { className: 'vcPickRow' + (value === chosen ? ' on' : ''), role: 'option', tabIndex: 0, ariaSelected: String(value === chosen) },
+        twist, el('span', { className: 'fico' }, tiSvg(depth ? 'folder' : 'columns')), el('span', { className: 'vcPickName', textContent: node.name }),
+        counts(vms), tiBtn('star', favs.has(key) ? 'Unfavorite' : 'Favorite', () => { toggleFav(key); paintPick(); }, 'icon' + (favs.has(key) ? ' star on' : '')));
+      row.querySelector('button').type = 'button'; // inside the form: it must not start the clone
+      row.style.setProperty('--d', depth);
+      const choose = () => { cf.elements.folder.value = value; cq('.vcErr').textContent = ''; paintPick(); };
+      row.onclick = choose;
+      row.onkeydown = e => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); choose(); } };
+      return [row, ...(shut ? [] : below)];
+    };
+    const rows = pick?.dc ? walk(pick.dc, pick.dc.folder, 0, false, false) : [];
+    cq('.vcPickList').replaceChildren(...(rows.length ? rows : [el('p', { className: 'muted', textContent: 'No folder matches.' })]));
+  }
+  const syncWhere = () => { cq('.vcPick').hidden = cf.elements.where.value !== 'other'; if (!cq('.vcPick').hidden) paintPick(); };
+  cf.elements.where.onchange = syncWhere;
+  cq('.vcPickQ').oninput = cq('.vcPickPower').onchange = paintPick;
+  cq('.vcPickQ').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); }; // would start the clone
+  cq('.vcPickFav').onclick = () => {
+    pickFav = !pickFav;
+    cq('.vcPickFav').classList.toggle('on', pickFav);
+    cq('.vcPickFav').setAttribute('aria-pressed', pickFav);
+    paintPick();
+  };
+
+  // Whole numbers only: a number field would otherwise take "1.5", "-2" and "1e3".
+  for (const name of ['count', 'start', 'parallel']) {
+    cf.elements[name].addEventListener('beforeinput', e => { if (e.data && !/^\d+$/.test(e.data)) e.preventDefault(); });
   }
 
   async function multiClone(vc, v) {
@@ -472,10 +566,13 @@ function initVcenter(root) {
     cq('h3').textContent = `Multi clone ${v.name}`;
     cq('.vcErr').textContent = '';
     cq('.vc-progress').hidden = cq('.vcCsv').hidden = true;
+    cq('.vcCancel').textContent = 'Close';
     cq('.vcGo').hidden = false;
     cf.elements.prefix.value = clonePrefix(v);
-    cf.elements.folder.replaceChildren(el('option', { value: '', textContent: 'Same folder as the source' }),
-      ...folderOptions(vc, v).map(([value, textContent]) => el('option', { value, textContent })));
+    const has = n => n.vms.some(x => x.id === v.id) || n.folders.some(has);
+    pick = { vc, dc: data.get(vc.id)?.tree?.find(has) };
+    cf.elements.folder.value = '';
+    syncWhere();
     cf.elements.spec.replaceChildren();
     cf.onsubmit = e => { e.preventDefault(); runBatch(vc, v); };
     cloneDlg.showModal();
@@ -488,8 +585,9 @@ function initVcenter(root) {
     const f = cf.elements, err = cq('.vcErr'), go = cq('.vcGo');
     const count = Number(f.count.value) || 0, start = Number(f.start.value) || 0, prefix = f.prefix.value.trim();
     let names = f.names.value.split('\n').map(s => s.trim()).filter(Boolean);
-    const opts = { folder: f.folder.value, powerOn: f.powerOn.checked, customize: f.customize.value, spec: f.spec.value, adminPassword: f.adminPassword.value, timeZone: f.timeZone.value };
+    const opts = { folder: f.where.value === 'other' ? f.folder.value : '', powerOn: f.powerOn.checked, customize: f.customize.value, spec: f.spec.value, adminPassword: f.adminPassword.value, timeZone: f.timeZone.value };
     if (opts.customize === 'spec' && !opts.spec) { err.textContent = 'This vCenter has no customization spec to pick.'; return; }
+    if (f.where.value === 'other' && !opts.folder) { err.textContent = 'Pick a folder.'; return; }
     go.hidden = true;
     cloning = true;
     err.textContent = '';
@@ -504,6 +602,7 @@ function initVcenter(root) {
     const cells = report.map(() => el('td', { textContent: 'Waiting' }));
     cq('.vc-progress tbody').replaceChildren(...report.map((r, i) => el('tr', {}, el('td', { textContent: r.vm }), cells[i])));
     cq('.vc-progress').hidden = false;
+    cq('.vcCancel').textContent = 'Hide';
     job = { title: `Multi clone ${v.name}`, show: !cloneDlg.open };
     const say = (i, text) => { cells[i].textContent = report[i].text = text; paintJob(); };
     paintJob();
@@ -639,12 +738,19 @@ function initVcenter(root) {
   });
   q('.vcAdd').onclick = () => edit();
   q('.vcReload').onclick = () => { for (const vc of list) fetchTree(vc); paint(); };
-  q('.vcCollapse').onclick = () => { for (const k of [...list.map(v => v.id), ...nodeKeys()]) folded.add(k); store('vcFolded', [...folded]); paint(); };
-  q('.vcExpand').onclick = () => { folded.clear(); store('vcFolded', []); paint(); };
+  q('.vcCollapse').onclick = () => { for (const k of [...list.map(v => v.id), ...nodeKeys()]) shutSet().add(k); saveFolded(); paint(); };
+  q('.vcExpand').onclick = () => { shutSet().clear(); saveFolded(); paint(); };
   for (const b of root.querySelectorAll('.vcView')) b.onclick = () => { view = b.dataset.v; store('vcView', view); paint(); };
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && picked.size && !root.hidden && !document.querySelector('dialog[open]')) { picked.clear(); paint(); }
   });
+  q('.vcFav').onclick = e => {
+    onlyFav = !onlyFav;
+    favFolded.clear();
+    e.currentTarget.classList.toggle('on', onlyFav);
+    e.currentTarget.setAttribute('aria-pressed', onlyFav);
+    paint();
+  };
   q('.vcFilter').oninput = paint;
   q('.vcPower').onchange = paint;
 

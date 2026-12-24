@@ -25,7 +25,7 @@
         <div class="envbar lbl" title="Environment: its groups, servers and parameters"><select id="envSel" aria-label="Environment"></select><button id="envEditBtn" class="icon" type="button" aria-label="Environment settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
         <h6 class="lbl navsec" data-sec="workspace">Workspace</h6>
         <div class="navgrp" data-grp="workspace">
-        <button class="navitem active" id="navAll" title="All Servers"><i>▤</i><span class="lbl">All Servers</span><span class="count lbl" id="navCount"></span><span class="tcaret" id="navCaret" role="button" title="Show groups and servers">▸</span></button>
+        <button class="navitem active" id="navAll" title="Servers"><i>▤</i><span class="lbl">Servers</span><span class="count lbl" id="navCount"></span><span class="tcaret" id="navCaret" role="button" title="Show groups and servers">▸</span></button>
         <div id="navTree" class="navtree" hidden></div>
         <button class="navitem" id="navFav" title="Favorites"><i>☆</i><span class="lbl">Favorites</span><span class="count lbl" id="favCount"></span></button>
         <button class="navitem" id="navUsers" title="Users"><i>👤</i><span class="lbl">Users</span><span class="count lbl" id="userCount"></span></button>
@@ -36,7 +36,7 @@
         <button class="navitem" id="navDeploy" title="Deployments"><i>🚀</i><span class="lbl">Deployments</span></button>
         <button class="navitem" id="navApps" data-feature="apps" title="Applications: define applications, bind them to servers, health checks, app logs and alerts"><i>🧩</i><span class="lbl">Applications</span></button>
         <button class="navitem" id="navScripts" title="Scripts"><i>{ }</i><span class="lbl">Scripts</span></button>
-        <button class="navitem" id="navVcenter" title="vCenter: virtual machines"><i>🖥</i><span class="lbl">vCenter</span></button>
+        <button class="navitem" id="navVcenter" data-feature="vcenter" title="vCenter: virtual machines"><i>🖥</i><span class="lbl">vCenter</span></button>
         <button class="navitem" id="navBcast" title="Broadcast: type into many terminals at once"><i>📡</i><span class="lbl">Broadcast</span></button>
         </div>
         <h6 class="lbl navhead" hidden>Groups <button id="newGroupBtn" class="icon" title="New group">＋</button></h6>
@@ -52,7 +52,7 @@
       <div class="content">
         <div id="serversView">
           <header class="pagehead">
-            <h1 id="homeTitle">All Servers</h1><span class="badge" id="countBadge"></span>
+            <h1 id="homeTitle">Servers</h1><span class="badge" id="countBadge"></span>
           </header>
           <div class="srvtb">
             <label class="tbsearch"><svg class="ti" aria-hidden="true"><use href="#t-search"/></svg><input id="filter" class="search" placeholder="Search servers, IPs, users, tags…"></label>
@@ -103,13 +103,14 @@
               <option value="">Any power state</option><option value="POWERED_ON">● Powered on</option>
               <option value="POWERED_OFF">● Powered off</option><option value="SUSPENDED">○ Suspended</option>
             </select>
+            <span class="btng"><button class="tbb vcFav" title="Show favorites only" aria-label="Favorites only" aria-pressed="false"><svg class="ti" aria-hidden="true"><use href="#t-star"/></svg></button></span>
             <span class="tbgap"></span>
             <span class="btng" role="group" aria-label="Add"><button class="tbb vcAdd" title="Add vCenter"><svg class="ti" aria-hidden="true"><use href="#t-plus"/></svg></button></span>
             <span class="tbgap"></span>
             <span class="btng" role="group" aria-label="View"><button class="tbb vcCollapse" title="Collapse all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-minimize"/></svg></button><button class="tbb vcExpand" title="Expand all"><svg class="ti" aria-hidden="true"><use href="#t-arrows-maximize"/></svg></button><button class="tbb vcView" data-v="tree" title="Tree view"><svg class="ti" aria-hidden="true"><use href="#t-list-tree"/></svg></button><button class="tbb vcView" data-v="grid" title="Table view"><svg class="ti" aria-hidden="true"><use href="#t-table"/></svg></button></span>
             <span class="grow"></span>
             <button class="vcJobBtn" title="Show the clone progress" hidden></button>
-            <span class="btng" role="group" aria-label="Export, tasks, refresh"><button class="tbb vcExport" title="Export all VMs to CSV" aria-label="Export all VMs to CSV"><svg class="ti" aria-hidden="true"><use href="#t-file-export"/></svg></button><button class="tbb vcTasksBtn" title="Show or hide Recent Tasks" aria-label="Recent Tasks" aria-pressed="false"><svg class="ti" aria-hidden="true"><use href="#t-history"/></svg></button><button class="tbb vcReload" title="Refresh: load all again" aria-label="Refresh"><svg class="ti" aria-hidden="true"><use href="#t-refresh"/></svg></button></span>
+            <span class="btng" role="group" aria-label="Export, refresh"><button class="tbb vcExport" title="Export all VMs to CSV" aria-label="Export all VMs to CSV"><svg class="ti" aria-hidden="true"><use href="#t-file-export"/></svg></button><button class="tbb vcReload" title="Refresh: load all again" aria-label="Refresh"><svg class="ti" aria-hidden="true"><use href="#t-refresh"/></svg></button></span>
           </div>
           <p class="vcEmpty empty" hidden>No vCenter in this environment yet. Use “+” to add one.</p>
           <table class="grid" id="vcTable">
@@ -117,6 +118,7 @@
             <tbody id="vcRows"></tbody>
           </table>
           </div>
+          <footer class="vcFoot"><button type="button" class="linkbtn vcTasksBtn" title="Show or hide Recent Tasks" aria-pressed="false">Recent Tasks <span class="vcTasksArrow" aria-hidden="true">▸</span></button></footer>
           <section id="vcTasks" class="vctasks" aria-label="Recent Tasks" hidden></section>
         </div>
         <div id="scriptsView" hidden>
@@ -752,7 +754,16 @@
         <label class="row">Start <input name="start" type="number" min="0" value="1"></label>
         <label class="row">Parallel <input name="parallel" type="number" min="1" max="5" value="1"></label>
       </div></div>
-      <label><span>Folder</span><select name="folder"></select></label>
+      <label><span>Folder</span><select name="where"><option value="">Same folder as the source</option><option value="other">Another folder…</option></select></label>
+      <input type="hidden" name="folder">
+      <div class="vcPick" hidden>
+        <div class="vcPickBar">
+          <input class="vcPickQ" type="search" placeholder="Search folders…" spellcheck="false" aria-label="Search folders">
+          <select class="vcPickPower" aria-label="Folders with VMs in this state"><option value="">Any power state</option><option value="POWERED_ON">● Has powered on</option><option value="POWERED_OFF">● Has powered off</option><option value="SUSPENDED">○ Has suspended</option></select>
+          <button type="button" class="vcPickFav" title="Show favorite folders only" aria-label="Favorite folders only" aria-pressed="false"><svg class="ti" aria-hidden="true"><use href="#t-star"/></svg></button>
+        </div>
+        <div class="vcPickList" role="listbox" aria-label="Folders"></div>
+      </div>
       <label><span>Customization</span><select name="customize">
         <option value="auto">Unique identity (hostname, DHCP, SID)</option>
         <option value="spec">vCenter customization spec…</option>
@@ -906,6 +917,7 @@
       <header class="dlghead"><b>EranTerm &nbsp;Settings</b><button value="cancel" formnovalidate class="icon" title="Close without saving">✕</button></header>
       <nav class="stabs">
         <button type="button" data-tab="general">General</button>
+        <button type="button" data-tab="menu">Main menu</button>
         <button type="button" data-tab="appearance">Appearance</button>
         <button type="button" data-tab="terminal">Terminal</button>
         <button type="button" data-tab="keys">Keyboard</button>
@@ -933,15 +945,28 @@
       <label><span class="lt">File Manager opens on <span class="qhelp" tabindex="-1" data-tip="How folders and files open in the File Manager.">i</span></span>
         <select name="fmClick"><option value="single">Single click</option><option value="double">Double click</option></select>
       </label>
-      <label><span class="lt">All Servers menu <span class="qhelp" tabindex="-1" data-tip="How the side menu lists your servers. Tree view: groups and servers, folded; a click connects. Server list: every server, always shown; a click selects it, a double click connects. Single item: no servers in the menu.">i</span></span>
-        <select name="navMode"><option value="tree">Tree view</option><option value="list">Server list (double click connects)</option><option value="flat">Single item</option></select>
+      <label class="row"><input name="restoreTabs" type="checkbox"> Restore tabs <span class="qhelp" tabindex="-1" data-tip="Re-open your server tabs when the app starts.">i</span></label>
+      </section>
+      <section class="spane" data-pane="menu" hidden>
+      <h4>Show in the menu</h4>
+      <label class="row"><input name="menu_navFav" type="checkbox"> Favorites</label>
+      <label class="row"><input name="menu_navEnvs" type="checkbox"> Environments</label>
+      <label class="row"><input name="menu_navDeploy" type="checkbox"> Deployments</label>
+      <label class="row"><input name="menu_navScripts" type="checkbox"> Scripts</label>
+      <label class="row"><input name="menu_navVcenter" type="checkbox"> vCenter</label>
+      <h4>Behavior</h4>
+      <label><span class="lt">Menu on start</span>
+        <select name="menuStart"><option value="open">Open</option><option value="folded">Folded</option></select>
+      </label>
+      <label class="row"><input name="menuAuto" type="checkbox"> Auto hide <span class="qhelp" tabindex="-1" data-tip="Folds the menu to icons when the pointer has been away from it for this long. Point at it to open it again.">i</span> <input name="menuAutoSec" type="number" min="1" max="3600" step="1" class="num" aria-label="Seconds idle before hiding"> seconds idle</label>
+      <label><span class="lt">Servers menu <span class="qhelp" tabindex="-1" data-tip="How the side menu lists your servers. No Tree: one Servers item. Servers Tree: groups and servers under it, folded; a click connects.">i</span></span>
+        <select name="navMode"><option value="flat">No Tree (Single Item)</option><option value="tree">Servers Tree (Folded)</option></select>
       </label>
       <label class="row"><input name="navBg" type="checkbox"> Open in background <span class="qhelp" tabindex="-1" data-tip="A server selected in the side menu opens in a background tab.">i</span></label>
-      <label class="row"><input name="restoreTabs" type="checkbox"> Restore tabs <span class="qhelp" tabindex="-1" data-tip="Re-open your server tabs when the app starts.">i</span></label>
       </section>
       <section class="spane appear" data-pane="appearance" hidden>
       <h4>Mouse</h4>
-      <label><span class="lt">Mouse shape <span class="qhelp" tabindex="-1" data-tip="Mouse shape when hovering a clickable item (All Servers rows: environments, groups and servers).">i</span></span>
+      <label><span class="lt">Mouse shape <span class="qhelp" tabindex="-1" data-tip="Mouse shape when hovering a clickable item (Servers page rows: environments, groups and servers).">i</span></span>
         <select name="cursor"><option value="arrow">Arrow</option><option value="finger">Finger</option><option value="hand">Hand</option></select>
       </label>
       <h4>Terminal</h4>
@@ -1043,6 +1068,8 @@
       <span class="modelrow"><button type="button" id="logConsole">Open Log Console</button> <button type="button" id="actClear" title="Delete every Action Log entry">Clear Action Log</button></span>
       </section>
       <section class="spane" data-pane="ai" hidden>
+      <label class="row"><input name="aiOn" type="checkbox"> Enable AI features <span class="qhelp" tabindex="-1" data-tip="Off hides Ask AI everywhere: Terminal, Logs and the script editor. Saved keys are kept.">i</span></label>
+      <div id="aiOpts">
       <label><span class="lt">Provider <span class="qhelp" tabindex="-1" data-tip="Used by Ask AI in Terminal, Logs and the script editor. Each provider keeps its own key, encrypted with your macOS Keychain. Logs and terminal text are sent to the selected provider only when you click Ask AI.">i</span></span> <select name="aiProvider"></select></label>
       <p id="keyStatus" class="hint"></p>
       <label><span id="keyLabel">API key</span> <input name="apiKey" type="password" placeholder="blank = keep" autocomplete="off"></label>
@@ -1055,6 +1082,7 @@
         </span>
       </label>
       <datalist id="aiModelList"></datalist>
+      </div>
       </section>
       <section class="spane" data-pane="notify" hidden>
       <label class="row"><input name="notify" type="checkbox"> Desktop notifications <span class="qhelp" tabindex="-1" data-tip="Native OS popups: server down / back up, deployment finished, metric alerts.">i</span></label>

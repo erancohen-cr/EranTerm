@@ -106,3 +106,9 @@ test('renames a guest, and refuses names that do not fit', async t => {
   assert.match(started[0].body, /hostnamectl set-hostname web-01 &#38;&#38; shutdown -r \+1/);
   assert.match(started[0].body, /<password>s&#60;ecret<\/password>/);
 });
+
+test('renames a VM, with the name escaped', async t => {
+  const { vc, seen } = await fakeVcenter(t);
+  assert.deepStrictEqual(await run(vc, 'p&w', [{ id: 'vm-1', name: 'a', newName: 'b <2>' }], { action: 'renameVm' }, 1), [{ name: 'a', error: '' }]);
+  assert.match(seen.find(s => s.method === 'Rename_Task').body, /<_this type="VirtualMachine">vm-1<\/_this><newName>b &#60;2&#62;<\/newName>/);
+});

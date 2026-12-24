@@ -317,7 +317,30 @@ function moveId(ids, id, target, after) {
   return out;
 }
 
-if (typeof module !== 'undefined') module.exports = {
+// Right-click menus: one section order and one order inside each, for every menu. Callers list the items in any order;
+// separators are added here. A new item id goes into this table (an unlisted one lands at the bottom).
+const MENU_SECTIONS = [
+  ['copy', 'paste', 'script'],                                        // clipboard
+  ['open', 'fold', 'connect', 'bg', 'desktop', 'connectAll', 'reconnect', 'failed'], // open / connect
+  ['add', 'sub', 'tabs', 'tgNew', 'tg', 'tgOut', 'ungroup'],          // add / group
+  ['details', 'info', 'copyIp', 'copyName'],                          // information
+  ['fav', 'star', 'mute', 'muteGroup'],                               // favorite / notifications
+  ['edit', 'bulk', 'renameVm', 'host', 'refreshName', 'refreshNames', 'reload', 'byName'], // edit / refresh
+  ['start', 'stop', 'suspend', 'reset', 'shutdown', 'reboot'],        // power
+  ['snap', 'snaps', 'revertLast'],                                    // snapshots
+  ['clone', 'multi'],                                                 // clone
+  ['recStop', 'csv', 'appearance'],                                   // tools
+  ['close', 'all', 'others', 'right'],                                // close
+  ['del', 'delete', 'delServers'],                                    // delete, always last
+];
+const MENU_RANK = new Map(MENU_SECTIONS.flatMap((ids, s) => ids.map((id, i) => [id, [s, i]])));
+function menuOrder(items) {
+  const rank = it => MENU_RANK.get(it.id.split(':')[0]) || [MENU_SECTIONS.length, 0];
+  const sorted = items.filter(i => !i.sep).sort((a, b) => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1]);
+  return sorted.flatMap((it, i) => (i && rank(it)[0] !== rank(sorted[i - 1])[0] ? [{ sep: true }, it] : [it]));
+}
+
+if (typeof module !== 'undefined') module.exports = { menuOrder,
   arrange, moveId,
   cleanParents, groupPath, groupsUnder, groupTree,
   histPolicy, pruneHist,

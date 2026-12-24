@@ -1,5 +1,5 @@
-// What vCenter's REST API lacks, over its SOAP API (/sdk, same as pyVmomi): snapshots, recent tasks, and renaming a
-// guest's hostname through VMware Tools.
+// What vCenter's REST API lacks, over its SOAP API (/sdk, same as pyVmomi): snapshots, recent tasks, renaming a VM, and
+// renaming a guest's hostname through VMware Tools.
 // Connections are pinned to the approved certificate by vcenter.js.
 const http = require('node:http');
 const net = require('node:net');
@@ -185,6 +185,7 @@ const list = (vc, password, vm) => withSession(vc, password, api => readList(api
 const VM = 'VirtualMachine', SNAP = 'VirtualMachineSnapshot';
 const ACTIONS = {
   rename,
+  renameVm: async (api, vm, _o, item) => api.task(await api.call('Rename_Task', VM, vm, `<newName>${escape(item.newName)}</newName>`)),
   take: async (api, vm, o) => api.task(await api.call('CreateSnapshot_Task', VM, vm,
     `<name>${escape(o.name)}</name><description>${escape(o.description)}</description><memory>${!!o.memory}</memory><quiesce>false</quiesce>`)),
   revertLast: async (api, vm) => {

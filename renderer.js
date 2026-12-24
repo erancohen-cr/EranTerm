@@ -125,10 +125,11 @@ function showLessHelp(done) {
 }
 $('#lessManual').onclick = e => { e.preventDefault(); api.help.manual('logs'); };
 
-function askName(title) {
+function askName(title, value = '') {
   const dlg = $('#nameDlg');
   $('#nameTitle').textContent = title;
   $('#nameForm').reset();
+  $('#nameForm').elements.name.value = value;
   dlg.returnValue = '';
   dlg.showModal();
   return new Promise(resolve => dlg.addEventListener('close', () =>
@@ -170,7 +171,7 @@ const SHORTCUTS = [
   { id: 'nextTab', label: 'Next tab', note: 'Terminal sessions when a terminal has focus, otherwise the server tabs', def: 'Ctrl+Tab' },
   { id: 'prevTab', label: 'Previous tab', note: 'Same rule as Next tab', def: 'Ctrl+Shift+Tab' },
   { id: 'goTab', label: 'Go to tab number', note: 'Tab 1 is the left-most; a number past the last tab goes to the last one', def: IS_MAC ? 'Cmd+#' : 'Alt+#', digit: true },
-  { id: 'openTree', label: 'Open servers tree', note: 'Floating All Servers tree: on a server tab it opens at that server, elsewhere where you left it', def: IS_MAC ? 'Cmd+N' : 'Ctrl+N' },
+  { id: 'openTree', label: 'Open servers tree', note: 'Floating servers tree: on a server tab it opens at that server, elsewhere where you left it', def: IS_MAC ? 'Cmd+N' : 'Ctrl+N' },
   { id: 'pasteCode', label: 'Paste as a code block', note: 'In a terminal: pastes the clipboard wrapped in ``` lines', def: IS_MAC ? 'Shift+Cmd+V' : 'Ctrl+Alt+V' },
   { id: 'killLine', label: 'Delete the current line', note: 'In a terminal: clears what is typed at the prompt', def: IS_MAC ? 'Cmd+Backspace' : 'Ctrl+Backspace' },
 ];
@@ -392,7 +393,7 @@ async function tabGroupMenu(g) {
     reconnect: () => bad.forEach(reconnect),
     ungroup: () => setTabGroup(ids, null),
     close: () => closeTabs(ids),
-  })[await api.menu([
+  })[await api.menu(menuOrder([
     { id: 'fold', label: g.folded ? 'Expand' : 'Collapse' },
     { id: 'edit', label: 'Edit name and color…' },
     { sep: true },
@@ -400,7 +401,7 @@ async function tabGroupMenu(g) {
     { sep: true },
     { id: 'ungroup', label: 'Ungroup (keep the tabs)' },
     { id: 'close', label: `Close group (${ids.length} tab${ids.length === 1 ? '' : 's'})` },
-  ])]?.();
+  ]))]?.();
 }
 $('#groupTab').onclick = async () => {
   const list = featureOn('envs') ? envs.list.filter(e => serversOfEnv(e).length) : [];
@@ -572,23 +573,15 @@ function groupNames() {
   return [...groupTree(named, envs.parents), ...(servers.some(s => !s.group && inEnv(s)) ? [UNGROUPED] : [])];
 }
 
-// Side menu "All Servers" (Settings → General): 'tree' = groups -> servers, folded by default, a click connects;
-// 'list' = the same tree, unfolded, a click selects and a double click connects; 'flat' = one item, no tree.
-const navMode = () => { try { const m = localStorage.getItem('navMode'); return ['flat', 'list'].includes(m) ? m : 'tree'; } catch { return 'tree'; } };
+// Side menu "Servers" (Settings → Main menu): 'tree' = groups -> servers, folded by default, a click connects;
+// 'flat' = one item, no tree.
+const navMode = () => { try { const m = localStorage.getItem('navMode'); return m === 'flat' ? 'flat' : 'tree'; } catch { return 'tree'; } };
 const navBgOn = () => { try { return localStorage.getItem('navBg') !== 'off'; } catch { return true; } }; // tree: server click stays on this page
 let navOpen = false;
 const navOpenGroups = new Set();
-// 'list' starts unfolded, so it remembers what was folded (localStorage navShut; '' = the whole list).
-const navShut = new Set((() => { try { return JSON.parse(localStorage.getItem('navShut')) || []; } catch { return []; } })());
-const navIsOpen = () => (navMode() === 'list' ? !navShut.has('') : navOpen);
-const navGroupOpen = name => (navMode() === 'list' ? !navShut.has(name) : navOpenGroups.has(name));
 function navFold(name) { // a group, or '' for the whole tree
-  const flip = (set, k) => { if (!set.delete(k)) set.add(k); };
-  if (navMode() === 'list') {
-    flip(navShut, name);
-    try { localStorage.setItem('navShut', JSON.stringify([...navShut])); } catch { /* not remembered */ }
-  } else if (name) flip(navOpenGroups, name);
-  else navOpen = !navOpen;
+  if (!name) navOpen = !navOpen;
+  else if (!navOpenGroups.delete(name)) navOpenGroups.add(name);
   renderNavTree();
 }
 // Tree click on a server: open its tab but stay on the page we are on (the tree keeps the focus).
@@ -608,21 +601,14 @@ function openGroupInAll(name) {
   $('.content').scrollTop = 0;
 }
 function renderNavTree() {
-  const mode = navMode(), on = mode !== 'flat', shown = on && navIsOpen();
+  const mode = navMode(), on = mode !== 'flat', shown = on && navOpen;
   $('#navCaret').hidden = !on;
   $('#navCaret').textContent = shown ? '▾' : '▸';
   $('#navTree').hidden = !shown;
   if (!shown) return $('#navTree').replaceChildren();
   const srvRow = s => {
-    const acts = mode === 'list' ? {
-      title: `Click: select · Double click: connect (${s.host})`,
-      onclick: () => { selSrv = s.id; paintSrvPanel(); },
-      onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); openServer(s); } },
-    } : {
-      title: `Click: connect in the background · Double click: open and focus (${s.host})`,
-      onclick: e => { if (e.detail < 2) openInBackground(s); },
-    };
-    const b = el('button', { className: 'navitem tsrv', ...acts, ondblclick: () => openServer(s), // open (or just switch to it) and focus
+    const b = el('button', { className: 'navitem tsrv', title: `Click: connect in the background · Double click: open and focus (${s.host})`,
+      onclick: e => { if (e.detail < 2) openInBackground(s); }, ondblclick: () => openServer(s), // open (or just switch to it) and focus
       oncontextmenu: e => { e.preventDefault(); navServerMenu(s); } },
       avMark(s.id, 'server'), el('span', { className: 'lbl', textContent: s.name }));
     b.dataset.sid = s.id;
@@ -631,7 +617,7 @@ function renderNavTree() {
   const caret = open => el('span', { className: 'tcaret', textContent: open ? '▾' : '▸' });
   const groupRows = name => { // the group, its subgroups, its own servers
     const members = arrangeServers(membersOf(name).filter(inEnv).sort((a, b) => a.name.localeCompare(b.name))), kids = subGroups(name, envs.parents);
-    const open = navGroupOpen(name);
+    const open = navOpenGroups.has(name);
     const caretEl = caret(open);
     caretEl.onclick = e => { e.stopPropagation(); navFold(name); };
     const row = tintGroup(el('button', { className: 'navitem tgrp', title: `Open group ${name}`, onclick: () => openGroupInAll(name),
@@ -659,7 +645,7 @@ async function navServerMenu(s) {
     desktop: () => (rdp ? openRdp(s) : openDesktop(s)),
     delete: () => deleteServer(s),
     refreshName: () => refreshNames([s]),
-  })[await api.menu([
+  })[await api.menu(menuOrder([
     { id: 'connect', label: views.has(s.id) ? 'Open' : 'Connect' },
     { id: 'bg', label: 'Open in background', enabled: !views.has(s.id) },
     { sep: true },
@@ -671,7 +657,7 @@ async function navServerMenu(s) {
     { id: 'star', label: s.starred ? 'Unfavorite' : 'Favorite' },
     { id: 'desktop', label: rdpBusy(s.id) ? 'Show Remote Desktop' : rdp ? 'Open Remote Desktop' : 'Open desktop' },
     ...(canEdit(s) ? [{ sep: true }, { id: 'delete', label: 'Delete…' }] : []),
-  ])]?.();
+  ]))]?.();
 }
 // Servers with 'inherit host name': read each hostname now (connects briefly when no tab is open).
 async function refreshNames(list) {
@@ -681,7 +667,7 @@ async function refreshNames(list) {
   refreshServers();
 }
 async function navGroupMenu(name, members, inTable = false) {
-  const open = navGroupOpen(name), closed = members.filter(s => !views.has(s.id));
+  const open = navOpenGroups.has(name), closed = members.filter(s => !views.has(s.id));
   const ids = idsOfGroup(name), gm = allMuted(ids);
   const inherit = members.filter(s => s.autoName && canEdit(s));
   const arranged = [...new Set(members.map(orderKey))].filter(k => srvOrder[k]);
@@ -702,7 +688,7 @@ async function navGroupMenu(name, members, inTable = false) {
     refreshNames: () => refreshNames(inherit),
     bulk: () => bulkEdit(name, members),
     byName: () => { arranged.forEach(k => setSrvOrder(k, null)); repaintOrder(); },
-  })[await api.menu([
+  })[await api.menu(menuOrder([
     ...(inTable ? [] : [{ id: 'open', label: 'Open group' }, { id: 'fold', label: open ? 'Collapse' : 'Expand' }, { sep: true }]),
     { id: 'connectAll', label: `Connect all${closed.length ? ` (${closed.length})` : ''}`, enabled: !!closed.length },
     { id: 'add', label: 'Add server to group…' },
@@ -715,7 +701,7 @@ async function navGroupMenu(name, members, inTable = false) {
     { sep: true },
     ...(name === UNGROUPED ? [] : [{ id: 'edit', label: 'Edit group…' }, { id: 'del', label: 'Delete group…' }]),
     { id: 'delServers', label: `Delete all servers in ${name}…`, enabled: members.some(canEdit) },
-  ])]?.();
+  ]))]?.();
 }
 $('#navCaret').onclick = e => { e.stopPropagation(); navFold(''); };
 function setMode(mode) {
@@ -959,7 +945,7 @@ async function selectionMenu() {
     refreshNames: () => refreshNames(inherit),
     bulk: () => bulkEdit('selected', members),
     delServers: () => deleteGroupServers('', members),
-  })[await api.menu([
+  })[await api.menu(menuOrder([
     { id: 'connectAll', label: `Connect all${closed.length ? ` (${closed.length})` : ''}`, enabled: !!closed.length },
     { sep: true },
     { id: 'mute', label: gm ? 'Unmute selected servers' : 'Mute selected servers' },
@@ -967,14 +953,13 @@ async function selectionMenu() {
     { id: 'bulk', label: `Edit ${members.length} Servers (bulk)…` },
     { sep: true },
     { id: 'delServers', label: `Delete ${members.length} selected servers…`, enabled: members.some(canEdit) },
-  ])]?.();
+  ]))]?.();
 }
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && srvSel.size && !$('#serversView').hidden && !document.querySelector('dialog[open]')) { srvSel.clear(); paintSelection(); }
 });
 function paintSelection() {
   for (const tr of document.querySelectorAll('#serverRows tr.srow')) tr.classList.toggle('sel', tr.dataset.sid === selSrv || srvSel.has(tr.dataset.sid));
-  for (const b of document.querySelectorAll('#navTree .tsrv')) b.classList.toggle('active', navMode() === 'list' && b.dataset.sid === selSrv);
 }
 async function paintSrvPanel() {
   const box = $('#srvPanel'), id = selSrv;
@@ -1280,7 +1265,7 @@ function renderServers() {
     .filter(s => !q || [s.name, s.host, s.username, groupText(s), s.details || '', ...tagsOf(s)].some(x => x.toLowerCase().includes(q)))
     .sort(byStarName));
   $('#countBadge').textContent = `${list.length} server${list.length === 1 ? '' : 's'}`;
-  $('#homeTitle').textContent = g || (homeMode === 'fav' ? 'Favorites' : curEnv === 'all' ? 'All Servers' : envById(curEnv)?.name || 'All Servers');
+  $('#homeTitle').textContent = g || (homeMode === 'fav' ? 'Favorites' : curEnv === 'all' ? 'Servers' : envById(curEnv)?.name || 'Servers');
   const tree = srvView() === 'tree', nested = curEnv === 'all' && !g; // All environments: Environment → Group → Server
   $('#srvTable').classList.toggle('tree', tree);
   $('#srvTable').classList.toggle('nested', nested);
@@ -1934,12 +1919,12 @@ function syncBulkPw() {
   $('#bulkForm .bulk-pw').hidden = users.some(u => userText(u) === e.login.value);
 }
 $('#bulkForm').elements.login.oninput = syncBulkPw;
-const envMenu = async x => ({ tabs: () => newTabGroupFromEnv(x), bulk: () => bulkEdit(x.name, servers.filter(s => envOfServer(s) === x.id)), edit: () => editEnv(x.id) })[await api.menu([
+const envMenu = async x => ({ tabs: () => newTabGroupFromEnv(x), bulk: () => bulkEdit(x.name, servers.filter(s => envOfServer(s) === x.id)), edit: () => editEnv(x.id) })[await api.menu(menuOrder([
   { id: 'tabs', label: 'Open as a tab group…', enabled: serversOfEnv(x).length > 0 },
   { sep: true },
   { id: 'bulk', label: 'Edit Environment Servers (bulk)…', enabled: idsOfEnv(x.id).length > 0 },
   { id: 'edit', label: 'Edit environment…' },
-])]?.();
+]))]?.();
 
 async function deleteServer(s) {
   if (!confirm(`Delete ${s.name}? Its saved password and host key are removed too.`)) return;
@@ -2141,6 +2126,10 @@ async function openSettings(focusKey = false) {
     : aiSettings.rdp.installed ? 'FreeRDP is installed (Homebrew).'
     : aiSettings.rdp.brew ? 'Choosing FreeRDP installs it with Homebrew in the background (a few minutes).'
     : 'FreeRDP needs Homebrew (brew.sh), then: brew install freerdp';
+  for (const id of MENU_ITEMS) f.elements['menu_' + id].checked = !menuHidden().includes(id);
+  f.elements.menuStart.value = menuPref('menuStart') || (menuPref('sideFolded') === '1' ? 'folded' : 'open');
+  f.elements.menuAuto.checked = menuAutoOn();
+  f.elements.menuAutoSec.value = menuAutoSec();
   f.elements.navMode.value = navMode();
   f.elements.navBg.checked = navBgOn();
   f.elements.navBg.disabled = navMode() !== 'tree';
@@ -2150,6 +2139,8 @@ async function openSettings(focusKey = false) {
     .map(([value, d]) => el('option', { value, textContent: d.label + (d.hasKey ? '  ✓' : '') })));
   f.elements.aiProvider.value = aiSettings.aiProvider;
   showProvider(aiSettings.aiProvider);
+  f.elements.aiOn.checked = aiOn();
+  $('#aiOpts').hidden = !aiOn();
   settingsTab(focusKey ? 'ai' : 'general');
   $('#settingsDlg').returnValue = '';
   $('#settingsDlg').showModal();
@@ -2161,7 +2152,7 @@ function paintLh() {
   f.querySelector('.lhDays').hidden = !days; f.querySelector('.lhCount').hidden = days;
 }
 $('#settingsForm').elements.lhBy.onchange = paintLh;
-for (const k of ['lhCount', 'lhDays']) $('#settingsForm').elements[k].onchange = e => { // whole numbers in range: a bad value on a hidden tab would block Save
+for (const k of ['lhCount', 'lhDays', 'menuAutoSec']) $('#settingsForm').elements[k].onchange = e => { // whole numbers in range: a bad value on a hidden tab would block Save
   const i = e.currentTarget; i.value = Math.min(i.max, Math.max(1, Math.floor(i.value) || 1));
 };
 $('#lhClear').onclick = async () => {
@@ -2553,7 +2544,7 @@ $('#settingsForm').addEventListener('submit', async e => {
   const btn = e.submitter;
   btn.disabled = true;
   try {
-    await api.settings.setAi({
+    if (f.aiOn.checked) await api.settings.setAi({
       provider: f.aiProvider.value, model: f.aiModel.value,
       key: f.clearKey.checked ? null : f.apiKey.value.trim(),
     });
@@ -2576,9 +2567,13 @@ $('#settingsForm').addEventListener('submit', async e => {
       if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
     }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
-    try { localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav(); localStorage.setItem('appearance', JSON.stringify(readAppear(f))); } catch { /* ignore */ }
+    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
+      localStorage.setItem('menuHidden', JSON.stringify(MENU_ITEMS.filter(id => !f['menu_' + id].checked)));
+      localStorage.setItem('menuStart', f.menuStart.value); localStorage.setItem('menuAuto', f.menuAuto.checked ? 'on' : 'off'); localStorage.setItem('menuAutoSec', f.menuAutoSec.value);
+      applyMenu(); if (MENU_ITEMS.some(id => !f['menu_' + id].checked && $('#' + id).classList.contains('active'))) setMode('all');
+      localStorage.setItem('appearance', JSON.stringify(readAppear(f))); } catch { /* ignore */ }
     $('#settingsDlg').close('save');
-    toast(`Settings saved. AI: ${aiSettings.providers[f.aiProvider.value].label}`);
+    toast(`Settings saved. AI: ${f.aiOn.checked ? aiSettings.providers[f.aiProvider.value].label : 'off'}`);
   } catch (err) {
     aiMsg(aiNoKeyText(err), 'error');  } finally { btn.disabled = false; }
 });
@@ -2865,6 +2860,11 @@ function pushHist(serverId, cmd) {
   setSrvHist(serverId, [{ c: cmd, t: Date.now(), p: old.find(x => x.c === cmd)?.p }, ...old.filter(x => x.c !== cmd)]);
 }
 
+// Master AI switch (Settings → AI, localStorage aiOn): off hides every AI control (CSS body.noAi).
+const aiOn = () => { try { return localStorage.getItem('aiOn') !== 'off'; } catch { return true; } };
+const paintAi = () => document.body.classList.toggle('noAi', !aiOn());
+paintAi();
+$('#settingsForm').elements.aiOn.onchange = e => { $('#aiOpts').hidden = !e.target.checked; };
 // Terminal Ask AI bar: hidden/shown for all servers at once, remembered (localStorage termAi).
 const setTermAi = on => { document.body.classList.toggle('noTermAi', !on); try { localStorage.setItem('termAi', on ? 'on' : 'off'); } catch { /* not remembered */ } };
 try { document.body.classList.toggle('noTermAi', localStorage.getItem('termAi') === 'off'); } catch { /* shown */ }
@@ -3107,11 +3107,11 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   host.addEventListener('contextmenu', async e => {
     e.preventDefault();
     const sel = term.getSelection();
-    const pick = await api.menu([
+    const pick = await api.menu(menuOrder([
       { id: 'copy', label: 'Copy', enabled: !!sel },
       { id: 'paste', label: 'Paste' },
       { id: 'script', label: 'Paste as a script' },
-    ]);
+    ]));
     if (pick === 'copy') navigator.clipboard.writeText(sel);
     else if (pick === 'paste') navigator.clipboard.readText().then(x => x && term.paste(x));
     else if (pick === 'script') pasteAsScript(term);
@@ -3717,7 +3717,7 @@ const desktopLabel = s => (rdpBusy(s.id) ? 'Show Remote Desktop' : typeOf(s) ===
 async function tabMenu(sid) {
   const v = views.get(sid), s = servers.find(x => x.id === sid) || v.server;
   const ids = tabIds(), i = ids.indexOf(sid), failed = failedViews().length, tg = tabGroupOf(sid);
-  const pick = await api.menu([
+  const pick = await api.menu(menuOrder([
     { id: 'tgNew', label: 'New tab group…' },
     ...tabGroups.list.filter(g => g !== tg).map(g => ({ id: 'tg:' + g.id, label: `Move to tab group "${g.name}"` })),
     ...(tg ? [{ id: 'tgOut', label: `Remove from tab group "${tg.name}"` }] : []),
@@ -3744,7 +3744,7 @@ async function tabMenu(sid) {
     { id: 'right', label: 'Close tabs to the right', enabled: i < ids.length - 1 },
     { sep: true },
     { id: 'appearance', label: 'Appearance…' },
-  ]);
+  ]));
   if (pick?.startsWith('tg:')) return setTabGroup([sid], tabGroups.list.find(g => g.id === pick.slice(3)));
   ({
     tgNew: () => newTabGroupFromTabs(sid),
@@ -5600,11 +5600,43 @@ loadAcct().then(refreshServers).then(() => {
 });
 
 // ================= foldable side menus (one state for all menus) =================
+// Settings → Main menu. Auto hide folds the menu once the pointer has been away from it; pointing at it opens it again.
+const MENU_ITEMS = ['navFav', 'navEnvs', 'navDeploy', 'navScripts', 'navVcenter'];
+const menuPref = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const menuHidden = () => { try { return JSON.parse(menuPref('menuHidden')) || []; } catch { return []; } };
+const menuAutoOn = () => menuPref('menuAuto') === 'on';
+const menuAutoSec = () => Math.min(3600, Math.max(1, Math.floor(+menuPref('menuAutoSec')) || 10));
+let autoFolded = false, idleT; // autoFolded: only a menu that auto hide folded opens on hover
+function armAutoHide() {
+  clearTimeout(idleT);
+  if (menuAutoOn()) idleT = setTimeout(() => {
+    if (document.body.classList.contains('folded')) return;
+    autoFolded = true; document.body.classList.add('folded'); // not saved: the remembered state is the user's own
+  }, menuAutoSec() * 1000);
+}
+function applyMenu() {
+  const off = menuHidden();
+  for (const id of MENU_ITEMS) $('#' + id).classList.toggle('menuoff', off.includes(id));
+  if (autoFolded && !menuAutoOn()) { autoFolded = false; document.body.classList.remove('folded'); }
+  armAutoHide();
+}
+document.addEventListener('pointerover', e => {
+  if (!e.target.closest?.('.side')) return;
+  clearTimeout(idleT);
+  if (autoFolded) { autoFolded = false; document.body.classList.remove('folded'); }
+});
+document.addEventListener('pointerout', e => {
+  const side = e.target.closest?.('.side');
+  if (side && !side.contains(e.relatedTarget)) armAutoHide();
+});
 const setFolded = on => {
+  autoFolded = false;
   document.body.classList.toggle('folded', on);
   try { localStorage.setItem('sideFolded', on ? '1' : ''); } catch { /* storage unavailable: just don't remember */ }
 };
-try { setFolded(localStorage.getItem('sideFolded') === '1'); } catch { /* default: expanded */ }
+setFolded(menuPref('menuStart') ? menuPref('menuStart') === 'folded' : menuPref('sideFolded') === '1'); // no choice yet: as last left
+autoFolded = menuAutoOn() && document.body.classList.contains('folded');
+applyMenu();
 // Resizable side menus: drag the right edge (the .side::after strip); one width for all menus.
 const setSideW = w => document.body.style.setProperty('--side-w', Math.min(480, Math.max(160, w)) + 'px');
 try { const w = +localStorage.getItem('sideW'); if (w) setSideW(w); } catch { /* default width */ }
@@ -5880,6 +5912,7 @@ const FEATURES = [
   { id: 'docker', label: 'Docker', desc: 'Server page → Docker: the server\'s containers, their CPU / memory, logs and a shell.', on: true },
   { id: 'screens', label: 'Screens', desc: 'Server page → Screens: list, create, enter, rename and end GNU screen sessions.', on: true },
   { id: 'apps', label: 'Applications', desc: 'Define applications, bind to servers, health checks, app logs & alerts', on: false },
+  { id: 'vcenter', label: 'vCenter', desc: 'Side menu → vCenter: virtual machines, clones, snapshots and tasks.', on: true },
 ];
 const flagState = () => { try { return JSON.parse(localStorage.getItem('featureFlags')) || {}; } catch { return {}; } };
 // The EranTerm dev account sees the Feature Flags tab and gets every feature on by default (its own ticks still win).
@@ -5896,6 +5929,7 @@ function applyFeatures() {
   for (const e of document.querySelectorAll('[data-feature]')) e.hidden = !featureOn(e.dataset.feature);
   if (!featureOn('envs') && homeMode === 'envs') setMode('all');
   if (!featureOn('apps') && homeMode === 'apps') setMode('all');
+  if (!featureOn('vcenter') && homeMode === 'vcenter') setMode('all');
   api.apps?.setEnabled(featureOn('apps'));
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="sapps"]'); if (b) b.hidden = !featureOn('apps') || !!v.server.local; }
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="docker"]'); if (b) b.hidden = !featureOn('docker') || !!v.server.local; }
