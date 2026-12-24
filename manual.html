@@ -152,13 +152,21 @@
     <li><b>Delete All Snapshots</b> (folder or selection) deletes every snapshot of each VM and merges the changes into its disk.</li>
   </ul>
 
+  <p><b>Move to Folder…</b> (right-click a VM, a folder or a selection) opens the folder tree in its own window. Pick the destination, or make a new folder with <b>+</b>, then click <b>Move</b>. A folder moves with everything in it; a move stays within one datacenter.</p>
+
   <h3>Clone and Multi clone</h3>
   <ul>
     <li><b>Clone VM</b> makes one identical copy (same folder, compute and storage) named <code>name_clone_N</code> and powers it on. It keeps the hostname, IP settings and Windows SID, so a fixed IP will clash with the original.</li>
     <li><b>Multi clone VM…</b> makes many. Type names one per line, or leave them blank and set a prefix (default <code>name_</code>), how many, the first number, and how many to clone at once (up to 5). Names already taken are skipped.</li>
-    <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the tree. <b>+</b> on a folder makes a new folder under it.</li>
+    <li><b>Folder</b> starts as the source’s folder. Click it to open the folder tree in its own resizable window, with a search box, a power-state filter and a favorites (★) filter. Click a folder to pick it, or double-click to pick it and close the window. <b>+</b> on a folder makes a new folder under it.</li>
     <li><b>Customization</b>: <i>Unique identity</i> (hostname from the VM name, DHCP, new Windows SID; Windows also takes a GuestOS password for the Administrator account, typed in (not saved) or taken from a user in <b>Users</b>, and a time zone. <b>Power on after creation</b> stays greyed out until a Windows clone has a password; without one, the clones are made but not customized), a <i>customization spec</i> saved in vCenter, or <i>None</i>.</li>
     <li><b>Hide</b> on the progress window does not stop the cloning: progress moves to a panel on the right. If you close the panel too, the <b>Cloning 1/3</b> button on the toolbar brings it back. Save the report as CSV when it is done.</li>
+  </ul>
+
+  <h3>VM details</h3>
+  <ul>
+    <li>Click a VM to see its size, guest OS, address, what it was <b>cloned from</b> (VM or template) and whether it was <b>customized</b>. <b>What is identical</b> lists what the copy still shares with its source.</li>
+    <li>The clone history comes from vCenter's events, which it keeps for a limited time (30 days by default). Older VMs show <i>Not recorded</i>.</li>
   </ul>
 
   <h3>Customize Guest OS</h3>

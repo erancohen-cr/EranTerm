@@ -754,16 +754,8 @@
         <label class="row">Start <input name="start" type="number" min="0" value="1"></label>
         <label class="row">Parallel <input name="parallel" type="number" min="1" max="5" value="1"></label>
       </div></div>
-      <div class="vcrow"><span>Folder</span><button type="button" class="vcFolderBtn" aria-haspopup="listbox" aria-expanded="false"></button></div>
+      <div class="vcrow"><span>Folder</span><button type="button" class="vcFolderBtn" aria-haspopup="dialog"></button></div>
       <input type="hidden" name="folder">
-      <div class="vcPick" hidden>
-        <div class="vcPickBar">
-          <input class="vcPickQ" type="search" placeholder="Search folders…" spellcheck="false" aria-label="Search folders">
-          <select class="vcPickPower" aria-label="Folders with VMs in this state"><option value="">Any power state</option><option value="POWERED_ON">● Has powered on</option><option value="POWERED_OFF">● Has powered off</option><option value="SUSPENDED">○ Has suspended</option></select>
-          <button type="button" class="vcPickFav" title="Show favorite folders only" aria-label="Favorite folders only" aria-pressed="false"><svg class="ti" aria-hidden="true"><use href="#t-star"/></svg></button>
-        </div>
-        <div class="vcPickList" role="listbox" aria-label="Folders"></div>
-      </div>
       <label><span>Customization</span><select name="customize">
         <option value="auto">Unique identity (hostname, DHCP, SID)</option>
         <option value="spec">vCenter customization spec…</option>

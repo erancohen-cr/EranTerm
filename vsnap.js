@@ -13,9 +13,11 @@ const unescape = s => s.replace(/&(#x?[0-9a-f]+|lt|gt|amp|quot|apos);/gi, (m, e)
 // ponytail: reads vCenter's own well-formed replies only (no CDATA, no '>' inside attributes).
 function parseXml(xml) {
   const root = { tag: '', kids: [], text: '' }, stack = [root];
-  for (const [, close, open, , selfClose, text] of xml.matchAll(/<\?[^>]*\?>|<\/([^>\s]+)\s*>|<([^\s/>]+)([^>]*?)(\/?)>|([^<]+)/g)) {
+  for (const [, close, open, attrs, selfClose, text] of xml.matchAll(/<\?[^>]*\?>|<\/([^>\s]+)\s*>|<([^\s/>]+)([^>]*?)(\/?)>|([^<]+)/g)) {
     if (open) {
       const node = { tag: open.replace(/^.*:/, ''), kids: [], text: '' };
+      const type = /\bxsi:type="(?:\w+:)?(\w+)"/.exec(attrs);
+      if (type) node.type = type[1]; // which kind of event this is
       stack.at(-1).kids.push(node);
       if (!selfClose) stack.push(node);
     } else if (close) stack.pop();
@@ -173,6 +175,11 @@ async function rename(api, vm, o, item) {
   if (code !== 0) throw new Error(`The guest refused (exit code ${code}). The account needs ${windows ? 'administrator' : 'root'} rights.`);
 }
 
+// Moves VMs and folders ([{ id, folder }]) into `dest`, as one vCenter task.
+const moveInto = (vc, password, dest, items, pollMs) => withSession(vc, password, async api =>
+  api.task(await api.call('MoveIntoFolder_Task', 'Folder', dest,
+    items.map(i => `<list type="${i.folder ? 'Folder' : 'VirtualMachine'}">${escape(i.id)}</list>`).join(''))), pollMs);
+
 // A new VM folder under `parent` → its id.
 const createFolder = (vc, password, parent, name) => withSession(vc, password, async api =>
   str(await api.call('CreateFolder', 'Folder', parent, `<name>${escape(name)}</name>`), 'returnval'));
@@ -195,6 +202,26 @@ async function readList(api, vm) {
   return out;
 }
 const list = (vc, password, vm) => withSession(vc, password, api => readList(api, vm));
+
+// ---------- where a VM came from ----------
+const ORIGIN_EVENTS = ['VmClonedEvent', 'VmDeployedEvent', 'CustomizationSucceeded', 'CustomizationFailed'];
+// → { from: { kind: 'vm' | 'template', name } | null, custom: 'done' | 'failed' | 'pending' | 'none' }.
+// vCenter keeps events for a limited time (30 days by default): from is null for older or new-made VMs.
+const origin = (vc, password, vm) => withSession(vc, password, async api => {
+  const events = all(await api.call('QueryEvents', 'EventManager', 'EventManager',
+    `<filter><entity><entity type="VirtualMachine">${escape(vm)}</entity><recursion>self</recursion></entity>${ORIGIN_EVENTS.map(t => `<eventTypeId>${t}</eventTypeId>`).join('')}</filter>`), 'returnval')
+    .sort((a, b) => str(a, 'createdTime').localeCompare(str(b, 'createdTime')));
+  const made = events.find(e => e.type === 'VmClonedEvent' || e.type === 'VmDeployedEvent');
+  const from = made ? made.type === 'VmDeployedEvent'
+    ? { kind: 'template', name: str(made, 'srcTemplate', 'name') }
+    : { kind: 'vm', name: str(made, 'sourceVm', 'name') } : null;
+  const last = events.filter(e => e.type?.startsWith('Customization')).at(-1);
+  if (last) return { from, custom: last.type === 'CustomizationSucceeded' ? 'done' : 'failed' };
+  // set but not yet run: the guest record says so (vCenter 7.0U2 and later)
+  const status = str(await api.property('VirtualMachine', vm, 'guest'), 'customizationInfo', 'customizationStatus');
+  const custom = /SUCCEEDED/.test(status) ? 'done' : /FAILED/.test(status) ? 'failed' : /PENDING|RUNNING/.test(status) ? 'pending' : 'none';
+  return { from, custom };
+});
 
 const VM = 'VirtualMachine', SNAP = 'VirtualMachineSnapshot';
 const ACTIONS = {
@@ -231,4 +258,4 @@ async function run(vc, password, vms, options, pollMs) {
   }, pollMs);
 }
 
-module.exports = { createFolder, parseXml, list, run, recentTasks, closeFeeds, HOSTNAME };
+module.exports = { origin, createFolder, moveInto, parseXml, list, run, recentTasks, closeFeeds, HOSTNAME };

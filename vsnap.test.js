@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { fingerprint } = require('./vcenter');
-const { createFolder, parseXml, list, run, recentTasks, closeFeeds } = require('./vsnap');
+const { createFolder, moveInto, parseXml, list, run, recentTasks, closeFeeds } = require('./vsnap');
 
 const envelope = body => `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>`;
 const val = xml => envelope(`<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><obj type="x">1</obj><propSet><name>p</name><val>${xml}</val></propSet></objects></returnval></RetrievePropertiesExResponse>`);
@@ -130,4 +130,16 @@ test('creates a folder under a parent', async t => {
   const { vc, seen } = await fakeVcenter(t);
   assert.strictEqual(await createFolder(vc, 'p&w', 'group-v3', 'a & b'), 'task-1');
   assert.match(seen.find(s => s.method === 'CreateFolder').body, /<_this type="Folder">group-v3<\/_this><name>a &#38; b<\/name>/);
+});
+
+test('moves VMs and folders into a folder', async t => {
+  const { vc, seen } = await fakeVcenter(t);
+  await moveInto(vc, 'p&w', 'group-v3', [{ id: 'vm-1' }, { id: 'group-v9', folder: true }], 1);
+  assert.match(seen.find(s => s.method === 'MoveIntoFolder_Task').body,
+    /<_this type="Folder">group-v3<\/_this><list type="VirtualMachine">vm-1<\/list><list type="Folder">group-v9<\/list>/);
+});
+
+test('parseXml keeps the xsi:type that tells events apart', () => {
+  const [event] = parseXml('<returnval xsi:type="VmClonedEvent"><sourceVm><name>base</name></sourceVm></returnval>').kids;
+  assert.strictEqual(event.type, 'VmClonedEvent');
 });

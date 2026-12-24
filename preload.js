@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('api', {
     delete: id => ipcRenderer.invoke('vc:delete', id),
     tree: id => ipcRenderer.invoke('vc:tree', id), // datacenters → folders → VMs
     cloneNames: (id, prefix, count, start) => ipcRenderer.invoke('vc:cloneNames', id, prefix, count, start), // free <prefix>N names
+    move: (id, dest, items) => ipcRenderer.invoke('vc:move', id, dest, items), // items: [{ id, name, folder }]
     createFolder: (id, parent, name) => ipcRenderer.invoke('vc:createFolder', id, parent, name), // → new folder id
     snapshots: (id, vm) => ipcRenderer.invoke('vc:snapshots', id, vm), // [{ id, name, description, created, memory, current, depth }]
     bulk: (id, vms, opts) => ipcRenderer.invoke('vc:bulk', id, vms, opts), // opts: { action, snapshot, name, description, memory } → [{ name, error }]
@@ -40,6 +41,7 @@ contextBridge.exposeInMainWorld('api', {
     customize: (id, vms, opts) => ipcRenderer.invoke('vc:customize', id, vms, opts), // powered-off VMs; opts as clone → [{ name, error }]
     onCloneProgress: on('vc:cloneProgress'), // (name, percent)
     vmInfo: (id, vm) => ipcRenderer.invoke('vc:vmInfo', id, vm), // guest OS and IP
+    origin: (id, vm) => ipcRenderer.invoke('vc:origin', id, vm), // → { from: { kind, name } | null, custom }
     power: (id, vm, name, action) => ipcRenderer.invoke('vc:power', id, vm, name, action),
   },
   groups: {

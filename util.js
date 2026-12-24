@@ -325,7 +325,7 @@ const MENU_SECTIONS = [
   ['add', 'sub', 'tabs', 'tgNew', 'tg', 'tgOut', 'ungroup'],          // add / group
   ['details', 'info', 'copyIp', 'copyName'],                          // information
   ['fav', 'star', 'mute', 'muteGroup'],                               // favorite / notifications
-  ['edit', 'bulk', 'renameVm', 'host', 'refreshName', 'refreshNames', 'reload', 'byName'], // edit / refresh
+  ['edit', 'bulk', 'renameVm', 'move', 'host', 'refreshName', 'refreshNames', 'reload', 'byName'], // edit / refresh
   ['start', 'stop', 'suspend', 'reset', 'shutdown', 'reboot'],        // power
   ['snap', 'snaps', 'revertLast'],                                    // snapshots
   ['clone', 'multi'],                                                 // clone

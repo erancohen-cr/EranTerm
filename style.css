@@ -832,15 +832,16 @@ td.state .av[data-tip]:hover::after {
 .vcFolderBtn::after { content: '▾'; color: var(--muted); }
 .vcPickAdd { visibility: hidden; }
 .vcPickRow:hover .vcPickAdd, .vcPickRow.on .vcPickAdd, .vcPickAdd:focus-visible { visibility: visible; }
-.vcPick { margin: 0 0 8px 120px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.vcPick[hidden] { display: none; }
+body.vcPickWin { display: flex; flex-direction: column; height: 100vh; margin: 0; padding: 8px; box-sizing: border-box; background: var(--panel); color: var(--fg); }
+.vcPickField { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: var(--muted); }
+.vcPickWin menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
 .vcPickBar { display: flex; gap: 4px; padding: 4px; border-bottom: 1px solid var(--line); }
 .vcform .vcPickBar input { flex: 1; min-width: 0; }
 .vcform .vcPickBar select { width: auto; flex: none; }
 .vcPickFav { flex: none; padding: 2px 6px; }
 .vcPickFav.on { background: var(--accent-dim); color: var(--accent); }
 .vcPick .ti { width: 15px; height: 15px; }
-.vcPickList { max-height: 190px; overflow: auto; padding: 4px; font-size: 12px; }
+.vcPickList { flex: 1; min-height: 0; overflow: auto; padding: 4px; font-size: 12px; }
 .vcPickRow { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px calc(4px + var(--d, 0) * 16px); border-radius: 6px; cursor: pointer; }
 .vcPickRow:hover { background: var(--panel2); }
 .vcPickRow.on { background: var(--accent-dim); }
@@ -1178,6 +1179,21 @@ tr.srow { cursor: pointer; }
 .srvpanel .kv td:first-child { white-space: nowrap; }
 .srvpanel .kv td:last-child { word-break: break-word; }
 .srvpanel .spacts { display: flex; gap: 8px; margin-top: 16px; }
+/* VM details: header and the "what is identical" note */
+.vchead { display: flex; align-items: flex-start; gap: 12px; margin: -16px -18px 14px; padding: 16px 18px 14px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, var(--accent-dim), transparent); }
+.vchead-ico { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line2); border-radius: 10px; background: var(--panel2); color: var(--accent); }
+.vchead-ico svg { width: 20px; height: 20px; }
+.vchead-text { flex: 1; min-width: 0; }
+.vchead h2 { margin: 0 0 6px; font-size: 16px; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.vcstate { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; border: 1px solid var(--line2); border-radius: 999px; color: var(--muted); font-size: 11px; }
+.vcstate::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.vcstate.POWERED_ON { color: var(--accent); border-color: var(--accent); }
+.vcstate.SUSPENDED { color: var(--warn); border-color: var(--warn); }
+.vcsame { margin-top: 12px; font-size: 12px; }
+.vcsame summary { display: flex; align-items: center; gap: 4px; cursor: pointer; list-style: none; }
+.vcsame summary::-webkit-details-marker { display: none; }
+.vcsame summary .qhelp { margin: 0; cursor: pointer; }
+.vcsame ul { margin: 4px 0; padding-left: 18px; line-height: 1.6; }
 .srvpanel { order: 2; }
 
 /* server details (All Servers panel, tab menu dialog) */

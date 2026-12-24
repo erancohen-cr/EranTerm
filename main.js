@@ -1558,6 +1558,7 @@ function vcLogin(id) {
 }
 ipcMain.handle('vc:tree', (_e, id) => vcenter.loadTree(...vcLogin(id)));
 ipcMain.handle('vc:vmInfo', (_e, id, vm) => vcenter.vmInfo(...vcLogin(id), String(vm)));
+ipcMain.handle('vc:origin', (_e, id, vm) => vsnap.origin(...vcLogin(id), String(vm)));
 ipcMain.handle('vc:power', async (_e, id, vm, vmName, action) => {
   const rec = { action: `vcenter.${action}`, target: String(vmName), detail: vcById(id).name };
   try { await vcenter.power(...vcLogin(id), String(vm), action); }
@@ -1597,6 +1598,12 @@ const VC_POWER_ACTIONS = ['start', 'stop', 'reset', 'suspend', 'shutdown', 'rebo
 ipcMain.handle('vc:createFolder', async (_e, id, parent, name) => {
   const rec = { action: 'vcenter.createFolder', target: String(name), detail: vcById(id).name };
   try { const made = await vsnap.createFolder(...vcLogin(id), String(parent), String(name)); audit(rec); return made; }
+  catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
+});
+ipcMain.handle('vc:move', async (_e, id, dest, items) => {
+  const list = items.map(i => ({ id: String(i.id), name: String(i.name), folder: !!i.folder }));
+  const rec = { action: 'vcenter.move', target: list.map(i => i.name).join(', '), detail: vcById(id).name };
+  try { await vsnap.moveInto(...vcLogin(id), String(dest), list); audit(rec); }
   catch (e) { audit({ ...rec, ok: false, error: e.message }); throw e; }
 });
 ipcMain.handle('vc:snapshots', (_e, id, vm) => vsnap.list(...vcLogin(id), String(vm)));
