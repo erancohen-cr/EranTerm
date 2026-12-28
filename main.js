@@ -14,6 +14,8 @@ const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_M
 const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
+const sniffer = require('./sniffer');
+const pktmon = require('./pktmon');
 const parallels = require('./parallels');
 const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
@@ -263,6 +265,9 @@ const AUDIT = {
     detail: `${(locals || []).map(lp => { let n = null; try { n = localSize(lp); } catch {} return `${path.basename(lp)} (${fmtSize(n)})`; }).join(', ')} → ${dir}${resume ? ' (resumed)' : ''}` }),
   'sftp:download': (c, remote, _d, _x, resumeTo) => ({ action: 'file.download', target: connName(c), detail: remote + (resumeTo ? ' (resumed)' : '') }),
   'ssh:kill': (c, pid, force) => ({ action: 'process.kill', target: connName(c), detail: `PID ${pid}${force ? ' (force)' : ''}` }),
+  'sniff:start': (c, o) => ({ action: 'capture.start', target: connName(c), detail: `${o?.iface}${o?.filter ? ' · ' + o.filter : ''}` }),
+  'sniff:save': id => ({ action: 'capture.save', target: caps.get(id)?.name }),
+  'sniff:open': id => ({ action: 'capture.open', target: caps.get(id)?.name }),
   'maint:dropCaches': c => ({ action: 'maintenance.dropCaches', target: connName(c) }),
   'maint:cleanDisk': (c, ids) => ({ action: 'maintenance.cleanDisk', target: connName(c), detail: (ids || []).join(', ') }),
 };
@@ -277,7 +282,7 @@ ipcMain.handle = (ch, fn) => handle(ch, async (e, ...args) => {
   const timing = () => ({ at: new Date(t0).toISOString(), ms: Date.now() - t0 });
   try {
     const r = await fn(e, ...args);
-    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
+    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download' || ch === 'sniff:save') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
     return r;
   } catch (err) {
     if (rec) audit({ ...rec, ...timing(), ok: false, error: String(err.message || err).replace(/^NO_API_KEY:\s*/, '').slice(0, 300) });
@@ -457,7 +462,7 @@ function showVersion() {
   }).then(r => { if (r.response === 1) checkUpdates(true); });
 }
 // Plugins menu: optional features the user switches on. The renderer holds the choice and reports it here.
-const PLUGINS = [['vcenter', 'vCenter'], ['parallels', 'Parallels Desktop'], ['docker', 'Docker'], ['screens', 'GNU Screen'], ['apps', 'Applications']];
+const PLUGINS = [['vcenter', 'vCenter'], ['parallels', 'Parallels Desktop'], ['docker', 'Docker'], ['screens', 'GNU Screen'], ['sniffer', 'Sniffer'], ['apps', 'Applications']];
 let pluginsOn = {};
 ipcMain.on('plugins:state', (_e, on) => {
   if (PLUGINS.every(([id]) => !!on?.[id] === !!pluginsOn[id])) return;
@@ -1365,6 +1370,209 @@ const DOCKER_CPUS_CMD = 'docker info --format "{{.NCPU}}"';
 ipcMain.handle('docker:stats', async (_e, connId, sudo) => {
   const [st, cpus] = await Promise.all([dockerRun(connId, docker.STATS_CMD, !!sudo), dockerRun(connId, DOCKER_CPUS_CMD, !!sudo).catch(() => null)]);
   return docker.parseStats(st.out, parseInt(cpus?.out, 10));
+});
+// Sniffer (feature 'sniffer'): tcpdump on the server streams a pcap into a temporary file here; the page gets one decoded row
+// per packet and asks for a packet's details by number. Captures can hold passwords: readable by this user only, deleted
+// when the server tab closes, on quit, and (after a crash) at the next start.
+// Windows servers have no tcpdump: pktmon records there, and the packets come when the capture stops (startWinCap, pktmon.js).
+const caps = new Map(); // capture id -> { name (server), file, fd, index: [[offset, length]], link, bytes, reason, stop(reason), discard() }
+const capDir = () => dataFile('captures');
+function closeCap(id) {
+  const c = caps.get(id);
+  if (!c) return;
+  caps.delete(id);
+  (c.discard || c.stop)?.();
+  endLive(c);
+  try { fs.closeSync(c.fd); fs.rmSync(c.file, { force: true }); } catch (err) { console.warn(`Capture file not deleted: ${err.message}`); }
+}
+function sweepCaps() { // files a crash left behind; a day old, so another running copy of the app keeps its own
+  try { for (const f of fs.readdirSync(capDir())) { const p = path.join(capDir(), f); if (Date.now() - fs.statSync(p).mtimeMs > 864e5) fs.rmSync(p, { force: true }); } } catch { /* none yet */ }
+}
+app.on('will-quit', () => { for (const id of [...caps.keys()]) closeCap(id); });
+const getCap = id => { const c = caps.get(id); if (!c) throw new Error('This capture is no longer available.'); return c; };
+// Wireshark reading a running capture from its stdin. It gets what was captured so far, then each new piece.
+const wiresharkBin = () => (process.platform === 'darwin' ? ['/Applications/Wireshark.app/Contents/MacOS/Wireshark', path.join(os.homedir(), 'Applications/Wireshark.app/Contents/MacOS/Wireshark')]
+  : process.platform === 'win32' ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(d => path.join(d, 'Wireshark', 'Wireshark.exe'))
+    : ['/usr/bin/wireshark', '/usr/local/bin/wireshark']).find(f => fs.existsSync(f));
+function endLive(c) { for (const w of c.live || []) w.end(); c.live = null; }
+function startLive(c, bin) {
+  const child = spawn(bin, ['-k', '-i', '-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  const w = child.stdin, gone = () => c.live?.delete(w); // Wireshark was closed: the capture goes on
+  child.on('error', err => { gone(); console.warn(`Wireshark: ${err.message}`); });
+  child.unref();
+  w.on('error', gone);
+  const sofar = Buffer.alloc(c.bytes);
+  fs.readSync(c.fd, sofar, 0, sofar.length, 0);
+  w.write(sofar);
+  c.live.add(w);
+}
+function newCap(connId, id) {
+  fs.mkdirSync(capDir(), { recursive: true, mode: 0o700 });
+  const file = path.join(capDir(), `capture-${id.slice(0, 8)}.pcap`);
+  const c = { name: connName(connId), file, fd: fs.openSync(file, 'wx+', 0o600), index: [], link: 1, bytes: 0, reason: '' };
+  caps.set(id, c);
+  return c;
+}
+const sniffIfaces = async connId => {
+  return sniffer.parseIfaces(await exec(getConn(connId).conn, `sh -c ${shq(sniffer.IFACES_CMD)}`));
+};
+// How to run the capture as root: { pre, password } (see sudoExec). It must stream binary data, so sudo can't have a terminal here.
+// No root at hand: run it as the login user, who may be allowed to capture (setcap, or macOS's access_bpf group).
+async function captureRoot(connId) {
+  const c = getConn(connId);
+  if ((await exec(c.conn, 'id -u')).trim() === '0') return { pre: '' };
+  try { await exec(c.conn, 'sudo -n sh -c :', true); return { pre: 'sudo -n ' }; }
+  catch (err) {
+    if (/must have a tty|requiretty/i.test(err.message)) return { pre: '', why: 'This server\'s sudo works only in a terminal (requiretty), so the Sniffer can\'t use it. Connect as root, or turn requiretty off for this user.' };
+    const s = withCreds(servers().find(x => x.id === c.serverId));
+    if (!/password is required|a terminal is required|askpass|interactive authentication is required/i.test(err.message) || !s?.passwordEnc) return { pre: '' };
+    const password = dec(s.passwordEnc) + '\n';
+    try { await execInput(c.conn, "sudo -S -p '' sh -c :", password); } // checked first: a second prompt would wait for ever
+    catch (e) { return { pre: '', why: /incorrect password|try again/i.test(e.message) ? 'sudo rejected the saved password.' : e.message }; }
+    return { pre: "sudo -S -p '' ", password };
+  }
+}
+ipcMain.handle('sniff:ifaces', async (_e, connId) => {
+  if (await isWin(connId)) return { windows: true, ifaces: ['nics'], problem: pktmon.probeProblem(await exec(getConn(connId).conn, pktmon.PROBE_CMD, true)) };
+  const { ssh, ...r } = await sniffIfaces(connId);
+  return r;
+});
+async function startWinCap(connId, id, filter) {
+  const cmd = pktmon.recordCmd(pktmon.toFilters(filter)), { conn } = getConn(connId);
+  const c = newCap(connId, id);
+  const stream = await p(cb => conn.exec(cmd, cb)).catch(err => { closeCap(id); throw err; });
+  const feed = new pktmon.WinFeed(), ng = new pktmon.PcapngReader(), fresh = pktmon.deduper();
+  let own = null, errOut = '', failed = '', done = false, idleT = null, limitT = null;
+  const tell = drop => exec(conn, pktmon.stopCmd(drop)).catch(() => {}); // connection gone: the script notices by itself
+  // After Stop, converting and sending may take a while, but not two minutes without a byte.
+  const alive = () => { if (c.reason && !done) { clearTimeout(idleT); idleT = setTimeout(() => { failed = 'The server did not send the capture.'; stream.close(); }, 120e3); } };
+  c.stop = reason => { if (done || c.reason) return; c.reason = reason || 'stopped'; tell(false); alive(); };
+  c.discard = () => { clearTimeout(limitT); if (!done) tell(true); };
+  const write = b => { fs.writeSync(c.fd, b, 0, b.length, c.bytes); c.bytes += b.length; };
+  const take = k => { // one packet from the server
+    if (c.index.length >= sniffer.LIMITS.packets) { c.reason = 'packets'; return null; } // the rest is received and dropped, so the script ends normally
+    if (!c.index.length) { c.link = k.link; }
+    if (k.link !== c.link || !fresh(k)) return null;
+    const { layers, tcp, ...r } = sniffer.decode(k.data, k.link);
+    if (own(r)) return null;
+    if (!c.index.length) write(pktmon.pcapHeader(c.link));
+    c.index.push([c.bytes + 16, k.data.length]);
+    write(pktmon.pcapRecord(k));
+    return { ...r, isTcp: !!tcp, ts: k.ts, len: k.len };
+  };
+  return new Promise((resolve, reject) => {
+    stream.on('data', d => {
+      alive();
+      if (failed) return;
+      try {
+        const parts = feed.push(d.toString('latin1'));
+        if (feed.ssh != null && !own) {
+          own = pktmon.ownPacket(feed.ssh);
+          limitT = setTimeout(() => c.stop('time'), sniffer.LIMITS.ms);
+          resolve();
+        }
+        if (!caps.has(id)) return; // thrown away
+        const rows = parts.flatMap(b => ng.push(b)).map(take).filter(Boolean);
+        if (rows.length) send('sniff:data', id, rows);
+      } catch (err) { failed = err.message; }
+    });
+    stream.stderr.on('data', d => { errOut = (errOut + d).slice(-8192); });
+    stream.on('error', err => { failed ||= err.message; });
+    stream.on('close', code => {
+      done = true;
+      clearTimeout(idleT); clearTimeout(limitT);
+      if (!failed && !feed.ended && caps.has(id) && code != null) failed = pktmon.winError(errOut) || 'The capture ended without a result.';
+      if (!own) { closeCap(id); return reject(new Error(failed || 'The connection to the server was lost.')); }
+      send('sniff:end', id, { error: failed, dropped: 0, reason: feed.ended ? c.reason || 'time' : 'lost' });
+    });
+  });
+}
+ipcMain.handle('sniff:start', async (_e, connId, { id, iface, filter }) => {
+  if (!/^[0-9a-f-]{36}$/.test(id) || caps.has(id)) throw new Error('Bad capture id');
+  if (await isWin(connId)) return startWinCap(connId, id, filter);
+  const { conn, serverId } = getConn(connId);
+  const { ssh } = await sniffIfaces(connId);
+  const cmd = sniffer.captureCmd({ iface, filter: sniffer.buildFilter(filter, ssh, sshTarget(withCreds(servers().find(x => x.id === serverId))).port) });
+  const root = await captureRoot(connId);
+  const c = newCap(connId, id), reader = new sniffer.PcapReader();
+  c.live = new Set();
+  const stream = await p(cb => conn.exec(`${root.pre}sh -c ${shq(cmd)}`, cb)).catch(err => { closeCap(id); throw err; });
+  if (!caps.has(id)) { stream.close(); throw new Error('Cancelled'); } // the tab was closed meanwhile
+  if (root.password) stream.write(root.password);
+  let rows = [], flushT = null, killT = null, errOut = '', failed = '', done = false;
+  const flush = () => { clearTimeout(flushT); flushT = null; if (rows.length) { send('sniff:data', id, rows); rows = []; } };
+  // Closing stdin ends tcpdump (captureCmd), which then writes what it still holds; a server that doesn't react is cut off.
+  c.stop = reason => { if (done || killT) return; c.reason = reason || 'stopped'; stream.end(); killT = setTimeout(() => stream.close(), 3000); };
+  const limitT = setTimeout(() => c.stop('time'), sniffer.LIMITS.ms);
+  stream.on('data', d => {
+    if (failed || !caps.has(id)) return;
+    try {
+      const pkts = reader.push(d);
+      if (reader.head) c.link = reader.head.link;
+      fs.writeSync(c.fd, d, 0, d.length, c.bytes);
+      c.bytes += d.length;
+      for (const w of c.live) w.write(d);
+      for (const k of pkts) {
+        const { layers, tcp, ...r } = sniffer.decode(k.data, c.link);
+        c.index.push([k.off, k.cap]);
+        rows.push({ ...r, isTcp: !!tcp, ts: k.ts, len: k.len });
+      }
+    } catch (err) { failed = err.message; c.stop('error'); return; } // not a pcap, or the local disk is full
+    if (c.bytes >= sniffer.LIMITS.bytes) c.stop('size');
+    if (rows.length) flushT ??= setTimeout(flush, 100);
+  });
+  stream.stderr.on('data', d => { errOut = (errOut + d).slice(-8192); });
+  stream.on('error', err => { failed ||= err.message; });
+  stream.on('close', code => {
+    done = true;
+    endLive(c);
+    clearTimeout(killT); clearTimeout(limitT);
+    flush();
+    const { error, dropped } = sniffer.parseStderr(errOut);
+    if (!failed && code && !c.reason) {
+      failed = code === 127 ? 'tcpdump is not installed on this server.'
+        : /permission|not permitted/i.test(error) ? root.why || NEEDS_ROOT_MSG : error || `tcpdump ended with code ${code}.`;
+    }
+    const lost = code == null && !c.reason; // the connection went away
+    send('sniff:end', id, { error: failed, dropped, reason: c.reason || (lost ? 'lost' : c.index.length >= sniffer.LIMITS.packets ? 'packets' : 'ended') });
+  });
+});
+ipcMain.on('sniff:stop', (_e, id) => caps.get(id)?.stop());
+ipcMain.on('sniff:close', (_e, id) => closeCap(id));
+ipcMain.handle('sniff:packet', (_e, id, n) => {
+  const c = getCap(id), at = c.index[n];
+  if (!at) throw new Error('No such packet');
+  const b = Buffer.alloc(at[1]);
+  fs.readSync(c.fd, b, 0, b.length, at[0]);
+  return { layers: sniffer.decode(b, c.link).layers, hex: sniffer.hexDump(b) };
+});
+ipcMain.handle('sniff:stream', (_e, id, n, asHex) => {
+  const c = getCap(id), read = i => { const b = Buffer.alloc(c.index[i][1]); fs.readSync(c.fd, b, 0, b.length, c.index[i][0]); return sniffer.decode(b, c.link); };
+  if (!c.index[n]) throw new Error('No such packet');
+  const first = read(n);
+  if (!first.tcp) throw new Error('Not a TCP packet');
+  let from = null; // the side that spoke first in this capture is shown as the client
+  const all = [];
+  for (let i = 0; i < c.index.length; i++) {
+    const r = i === n ? first : read(i);
+    if (r.tcp && ((r.src === first.src && r.dst === first.dst) || (r.src === first.dst && r.dst === first.src))) { from ??= r; all.push(r); }
+  }
+  const s = new sniffer.StreamBuilder(from.src, from.dst);
+  for (const r of all) s.add(r);
+  return { client: from.src, server: from.dst, ...s.result(!!asHex) };
+});
+ipcMain.handle('sniff:save', async (_e, id) => {
+  const c = getCap(id), name = c.name.replace(/[^\w.-]+/g, '_');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('downloads'), `${name}-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.pcap`), filters: [{ name: 'Packet capture', extensions: ['pcap'] }] });
+  if (canceled || !filePath) return null;
+  fs.copyFileSync(getCap(id).file, filePath);
+  return filePath;
+});
+ipcMain.handle('sniff:open', async (_e, id) => {
+  const c = getCap(id), bin = c.live && wiresharkBin();
+  if (bin) { startLive(c, bin); return 'live'; }
+  if (await shell.openPath(c.file)) throw new Error('No app on this computer opens .pcap files. Install Wireshark, or use Save.');
 });
 // Parallels (feature 'parallels'): a Mac's VMs through prlctl. has: whether the Mac has any to manage.
 ipcMain.handle('parallels:has', async (_e, connId) => (await connOs(connId)) === 'macos'
@@ -2971,6 +3179,7 @@ ipcMain.handle('team:copyToPersonal', (_e, kind, id) => {
 ipcMain.handle('feedback:send', () => { throw new Error('Feedback is coming in the next version of EranTerm.'); });
 
 app.whenReady().then(async () => {
+  sweepCaps();
   powerMonitor.on('lock-screen', onScreenLock);
   powerMonitor.on('unlock-screen', stopAwake);
   const ls = logSettings();

@@ -228,6 +228,7 @@
           <button class="navitem" data-panel="docker" title="Docker: containers on this server"><i>🐳</i><span class="lbl">Docker</span></button>
           <button class="navitem" data-panel="prl" title="Parallels: virtual machines on this Mac" hidden><i>🖥</i><span class="lbl">Parallels</span></button>
           <button class="navitem" data-panel="screens" title="Screens: GNU screen sessions on this server"><i>❐</i><span class="lbl">Screens</span></button>
+          <button class="navitem" data-panel="sniff" title="Sniffer: capture network packets on this server" hidden><i>⇄</i><span class="lbl">Sniffer</span></button>
           <button class="navitem" data-panel="sapps" title="Applications: status, checks and notifications" hidden><i>🧩</i><span class="lbl">Applications</span></button>
           <button class="navitem histnav" title="History: actions and log lines for this server (docked at the bottom)"><i>🕘</i><span class="lbl">History</span></button>
         </aside>
@@ -480,6 +481,9 @@
             </table>
           </div>
         </div>
+
+        <!-- Sniffer (built by snifferpanel.js) -->
+        <div class="panel sniff" hidden></div>
 
         <div class="panel sapps" hidden>
           <div class="sahead"><b>Applications</b><small class="sacount muted"></small><span class="grow"></span><span class="btng sasize" role="group" aria-label="Card size"><button type="button" data-sz="compact" title="Compact cards">Compact</button><button type="button" data-sz="large" title="Large cards: more details">Large</button></span><button class="saassign sm" title="Bind this server to an application (this server only)">＋ Assign to application</button><button class="sacheck sm" title="Check every application on this server now">⟳ Check all</button></div>
@@ -1149,6 +1153,7 @@
   <script src="logview.js"></script>
   <script src="renderer.js"></script>
   <script src="prlpanel.js"></script>
+  <script src="snifferpanel.js"></script>
   <script src="deployments.js"></script>
   <script src="applications.js"></script>
   <script src="vctasks.js"></script>

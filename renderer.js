@@ -3977,6 +3977,16 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   };
   if (!s.local) { paintSys(); v.paintSys = paintSys; }
   q('.back').onclick = () => show('home');
+  // ---- Sniffer tab (feature 'sniffer', snifferpanel.js): tcpdump on the server, live ----
+  let sniffPanel;
+  v.paintSniffNav = () => {
+    const off = !featureOn('sniffer') || !!s.local;
+    q('.navitem[data-panel="sniff"]').hidden = off;
+    if (off) { sniffPanel?.dispose(); if (v.panel === 'sniff') pickPanel('term'); }
+  };
+  v.paintSniffNav();
+  function loadSniff() { (sniffPanel ||= initSniffer(q('.panel.sniff'), () => v.connId)).load(); }
+
   const setStatus = (text, cls) => { q('.status').textContent = text; q('.status').className = 'status ' + cls; };
 
   // ---- side menu ----
@@ -4002,6 +4012,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     if (name === 'docker') loadDocker(); // list every time the tab is opened
     if (name === 'screens') loadScreens();
     if (name === 'prl') loadPrl();
+    if (name === 'sniff') loadSniff();
   }
   root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => (b.onclick = () => pickPanel(b.dataset.panel)));
   root.querySelectorAll('.lsplit').forEach(b => (b.onclick = () => { v.lsplit = v.lsplit === b.dataset.split ? null : b.dataset.split; pickPanel('logs'); }));
@@ -5663,6 +5674,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   v.onShow = () => { requestAnimationFrame(syncHist); if (v.panel === 'term') active?.t.term.focus(); };
   v.disconnected = msg => {
     v.connId = null;
+    sniffPanel?.head(); // what was captured stays until the tab closes or reconnects
     stopTail();
     setStatus('DISCONNECTED — click to reconnect', 'err');
     v.failed = true;
@@ -5677,6 +5689,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     clearInterval(invTimer);
     clearInterval(dk.timer);
     prlPanel?.stop();
+    sniffPanel?.dispose();
     stopTail();
     sideTerm?.dispose();
     for (const x of [...sessions]) closeSession(x);
@@ -6125,10 +6138,11 @@ const FEATURES = [
   { id: 'docker', label: 'Docker', desc: 'Server page → Docker: the server\'s containers, their CPU / memory, logs and a shell.', on: false },
   { id: 'parallels', label: 'Parallels Desktop', desc: 'Plugins → Parallels Desktop: manage virtual machines on your Macs (server page and side menu).', on: false },
   { id: 'screens', label: 'Screens', desc: 'Server page → Screens: list, create, enter, rename and end GNU screen sessions.', on: false },
+  { id: 'sniffer', label: 'Sniffer', desc: 'Server page → Sniffer: capture network packets with the server\'s tcpdump, live.', on: false },
   { id: 'apps', label: 'Applications', desc: 'Define applications, bind to servers, health checks, app logs & alerts', on: false },
   { id: 'vcenter', label: 'vCenter', desc: 'Side menu → vCenter: virtual machines, clones, snapshots and tasks.', on: false },
 ];
-const PLUGINS = ['vcenter', 'parallels', 'docker', 'screens', 'apps']; // listed in the app menu (main.js PLUGINS)
+const PLUGINS = ['vcenter', 'parallels', 'docker', 'screens', 'sniffer', 'apps']; // listed in the app menu (main.js PLUGINS)
 const flagState = () => { try { return JSON.parse(localStorage.getItem('featureFlags')) || {}; } catch { return {}; } };
 // The EranTerm dev account sees the Feature Flags tab and gets every feature on by default (its own ticks still win).
 const DEV_ACCOUNT = 'eranterm@gmail.com';
@@ -6153,6 +6167,7 @@ function applyFeatures() {
   for (const v of views.values()) { const b = v.root.querySelector('.navitem[data-panel="docker"]'); if (b) b.hidden = !featureOn('docker') || !!v.server.local; }
   for (const v of views.values()) v.paintScreensNav?.();
   for (const v of views.values()) v.paintPrlNav?.();
+  for (const v of views.values()) v.paintSniffNav?.();
 }
 function setFeature(id, on) {
   try { localStorage.setItem('featureFlags', JSON.stringify({ ...flagState(), [id]: on })); } catch { /* not remembered */ }

@@ -173,6 +173,18 @@ contextBridge.exposeInMainWorld('api', {
     stats: (connId, sudo) => ipcRenderer.invoke('docker:stats', connId, sudo),
     action: (connId, action, name, sudo) => ipcRenderer.invoke('docker:action', connId, action, name, sudo),
   },
+  sniff: {
+    ifaces: connId => ipcRenderer.invoke('sniff:ifaces', connId),
+    start: (connId, opts) => ipcRenderer.invoke('sniff:start', connId, opts), // opts.id: picked by the page, so it listens before the first packet
+    stop: id => ipcRenderer.send('sniff:stop', id),
+    packet: (id, n) => ipcRenderer.invoke('sniff:packet', id, n),
+    stream: (id, n, hex) => ipcRenderer.invoke('sniff:stream', id, n, hex), // the whole TCP connection of packet n
+    save: id => ipcRenderer.invoke('sniff:save', id),
+    open: id => ipcRenderer.invoke('sniff:open', id),
+    close: id => ipcRenderer.send('sniff:close', id), // stops it and deletes its temporary file
+    onData: on('sniff:data'),
+    onEnd: on('sniff:end'),
+  },
   plugins: {
     state: on => ipcRenderer.send('plugins:state', on),
     onToggle: cb => ipcRenderer.on('ui:plugin', (_e, id, on) => cb(id, on)),
