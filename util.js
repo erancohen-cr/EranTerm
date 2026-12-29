@@ -11,7 +11,7 @@ const fmtSize = n => {
 // too; a record carries its own `type` where the name can't tell (vCenter move: VM or Folder).
 const ENTITY_TYPES = { server: 'Server', user: 'User', group: 'Group', env: 'Environment', script: 'Script', deployment: 'Deployment',
   settings: 'Settings', account: 'Account', team: 'Team', connect: 'Server', desktop: 'Server', maintenance: 'Server', file: 'File',
-  process: 'Process', log: 'Log', actions: 'Action Log', feedback: 'Feedback', vcenter: 'VM' };
+  process: 'Process', capture: 'Server', log: 'Log', actions: 'Action Log', feedback: 'Feedback', vcenter: 'VM' };
 function entityType({ action = '', type }) {
   const [cat, verb, sub] = action.split('.');
   if (type) return type;

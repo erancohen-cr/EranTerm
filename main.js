@@ -14,6 +14,8 @@ const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_M
 const winlogs = require('./winlogs');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
+const sniffer = require('./sniffer');
+const pktmon = require('./pktmon');
 const parallels = require('./parallels');
 const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
@@ -263,6 +265,9 @@ const AUDIT = {
     detail: `${(locals || []).map(lp => { let n = null; try { n = localSize(lp); } catch {} return `${path.basename(lp)} (${fmtSize(n)})`; }).join(', ')} → ${dir}${resume ? ' (resumed)' : ''}${permsNote(usablePerms(perms, process.platform))}` }),
   'sftp:download': (c, remote, _d, _x, resumeTo) => ({ action: 'file.download', target: connName(c), detail: remote + (resumeTo ? ' (resumed)' : '') }),
   'ssh:kill': (c, pid, force) => ({ action: 'process.kill', target: connName(c), detail: `PID ${pid}${force ? ' (force)' : ''}` }),
+  'sniff:start': (c, o) => ({ action: 'capture.start', target: connName(c), detail: `${o?.iface}${o?.filter ? ' · ' + o.filter : ''}` }),
+  'sniff:save': id => ({ action: 'capture.save', target: caps.get(id)?.name }),
+  'sniff:open': id => ({ action: 'capture.open', target: caps.get(id)?.name }),
   'maint:dropCaches': c => ({ action: 'maintenance.dropCaches', target: connName(c) }),
   'maint:cleanDisk': (c, ids) => ({ action: 'maintenance.cleanDisk', target: connName(c), detail: (ids || []).join(', ') }),
 };
@@ -450,15 +455,23 @@ ipcMain.handle('menu:popup', (e, items) => new Promise(res => {
     : { label: i.label, enabled: i.enabled !== false, click: () => { picked = i.id; } })))
     .popup({ window: BrowserWindow.fromWebContents(e.sender), callback: () => setImmediate(() => res(picked)) });
 }));
-function showVersion() {
-  dialog.showMessageBox(win, {
-    message: `EranTerm ${app.getVersion()}`,
-    detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome} · Node ${process.versions.node}`,
-    buttons: ['OK', 'Check for Updates…'],
-  }).then(r => { if (r.response === 1) checkUpdates(true); });
+// Help → Version and the after-upgrade splash: one window in the page. version.json is this computer's own
+// (not settings.json: nothing here belongs in the Google backup).
+let splash = null; // due on this start; handed to the page once
+function noteUpgrade() {
+  const seen = readJson('version.json', {}).seen || '';
+  const existing = ['servers.json', 'settings.json'].some(f => fs.existsSync(dataFile(f)));
+  splash = splashFor({ seen, existing, current: app.getVersion() });
+  if (seen !== app.getVersion()) try { writeJson('version.json', { seen: app.getVersion() }); } catch (e) { console.warn(`version.json: ${e.message}`); }
 }
+ipcMain.handle('notes:get', (_e, start) => {
+  const due = start ? splash : null;
+  if (start) splash = null;
+  const v = process.versions;
+  return { ...NOTES, splash: due, current: app.getVersion(), runtime: `Electron ${v.electron} · Chromium ${v.chrome} · Node ${v.node}` };
+});
 // Plugins menu: optional features the user switches on. The renderer holds the choice and reports it here.
-const PLUGINS = [['vcenter', 'vCenter'], ['parallels', 'Parallels Desktop'], ['docker', 'Docker'], ['screens', 'GNU Screen'], ['apps', 'Applications']];
+const PLUGINS = [['vcenter', 'vCenter'], ['parallels', 'Parallels Desktop'], ['docker', 'Docker'], ['screens', 'GNU Screen'], ['sniffer', 'Sniffer'], ['apps', 'Applications']];
 let pluginsOn = {};
 ipcMain.on('plugins:state', (_e, on) => {
   if (PLUGINS.every(([id]) => !!on?.[id] === !!pluginsOn[id])) return;
@@ -481,7 +494,7 @@ function buildMenu() {
     { label: 'Plugins', submenu: PLUGINS.map(([id, label]) => ({ id: `plugin-${id}`, label, type: 'checkbox', checked: !!pluginsOn[id], click: m => send('ui:plugin', id, m.checked) })) },
     { role: 'windowMenu' },
     { role: 'help', submenu: [
-      { label: `Version ${app.getVersion()}`, click: showVersion },
+      { label: `Version ${app.getVersion()}`, click: () => send('ui:version') },
       { label: 'User Manual', accelerator: 'F1', click: () => openManual() },
       { label: 'Privacy Policy', click: () => openManual('', 'privacy.html') },
       { label: 'Terms & Conditions', click: () => openManual('', 'terms.html') },
@@ -1366,6 +1379,209 @@ const DOCKER_CPUS_CMD = 'docker info --format "{{.NCPU}}"';
 ipcMain.handle('docker:stats', async (_e, connId, sudo) => {
   const [st, cpus] = await Promise.all([dockerRun(connId, docker.STATS_CMD, !!sudo), dockerRun(connId, DOCKER_CPUS_CMD, !!sudo).catch(() => null)]);
   return docker.parseStats(st.out, parseInt(cpus?.out, 10));
+});
+// Sniffer (feature 'sniffer'): tcpdump on the server streams a pcap into a temporary file here; the page gets one decoded row
+// per packet and asks for a packet's details by number. Captures can hold passwords: readable by this user only, deleted
+// when the server tab closes, on quit, and (after a crash) at the next start.
+// Windows servers have no tcpdump: pktmon records there, and the packets come when the capture stops (startWinCap, pktmon.js).
+const caps = new Map(); // capture id -> { name (server), file, fd, index: [[offset, length]], link, bytes, reason, stop(reason), discard() }
+const capDir = () => dataFile('captures');
+function closeCap(id) {
+  const c = caps.get(id);
+  if (!c) return;
+  caps.delete(id);
+  (c.discard || c.stop)?.();
+  endLive(c);
+  try { fs.closeSync(c.fd); fs.rmSync(c.file, { force: true }); } catch (err) { console.warn(`Capture file not deleted: ${err.message}`); }
+}
+function sweepCaps() { // files a crash left behind; a day old, so another running copy of the app keeps its own
+  try { for (const f of fs.readdirSync(capDir())) { const p = path.join(capDir(), f); if (Date.now() - fs.statSync(p).mtimeMs > 864e5) fs.rmSync(p, { force: true }); } } catch { /* none yet */ }
+}
+app.on('will-quit', () => { for (const id of [...caps.keys()]) closeCap(id); });
+const getCap = id => { const c = caps.get(id); if (!c) throw new Error('This capture is no longer available.'); return c; };
+// Wireshark reading a running capture from its stdin. It gets what was captured so far, then each new piece.
+const wiresharkBin = () => (process.platform === 'darwin' ? ['/Applications/Wireshark.app/Contents/MacOS/Wireshark', path.join(os.homedir(), 'Applications/Wireshark.app/Contents/MacOS/Wireshark')]
+  : process.platform === 'win32' ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map(d => path.join(d, 'Wireshark', 'Wireshark.exe'))
+    : ['/usr/bin/wireshark', '/usr/local/bin/wireshark']).find(f => fs.existsSync(f));
+function endLive(c) { for (const w of c.live || []) w.end(); c.live = null; }
+function startLive(c, bin) {
+  const child = spawn(bin, ['-k', '-i', '-'], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  const w = child.stdin, gone = () => c.live?.delete(w); // Wireshark was closed: the capture goes on
+  child.on('error', err => { gone(); console.warn(`Wireshark: ${err.message}`); });
+  child.unref();
+  w.on('error', gone);
+  const sofar = Buffer.alloc(c.bytes);
+  fs.readSync(c.fd, sofar, 0, sofar.length, 0);
+  w.write(sofar);
+  c.live.add(w);
+}
+function newCap(connId, id) {
+  fs.mkdirSync(capDir(), { recursive: true, mode: 0o700 });
+  const file = path.join(capDir(), `capture-${id.slice(0, 8)}.pcap`);
+  const c = { name: connName(connId), file, fd: fs.openSync(file, 'wx+', 0o600), index: [], link: 1, bytes: 0, reason: '' };
+  caps.set(id, c);
+  return c;
+}
+const sniffIfaces = async connId => {
+  return sniffer.parseIfaces(await exec(getConn(connId).conn, `sh -c ${shq(sniffer.IFACES_CMD)}`));
+};
+// How to run the capture as root: { pre, password } (see sudoExec). It must stream binary data, so sudo can't have a terminal here.
+// No root at hand: run it as the login user, who may be allowed to capture (setcap, or macOS's access_bpf group).
+async function captureRoot(connId) {
+  const c = getConn(connId);
+  if ((await exec(c.conn, 'id -u')).trim() === '0') return { pre: '' };
+  try { await exec(c.conn, 'sudo -n sh -c :', true); return { pre: 'sudo -n ' }; }
+  catch (err) {
+    if (/must have a tty|requiretty/i.test(err.message)) return { pre: '', why: 'This server\'s sudo works only in a terminal (requiretty), so the Sniffer can\'t use it. Connect as root, or turn requiretty off for this user.' };
+    const s = withCreds(servers().find(x => x.id === c.serverId));
+    if (!/password is required|a terminal is required|askpass|interactive authentication is required/i.test(err.message) || !s?.passwordEnc) return { pre: '' };
+    const password = dec(s.passwordEnc) + '\n';
+    try { await execInput(c.conn, "sudo -S -p '' sh -c :", password); } // checked first: a second prompt would wait for ever
+    catch (e) { return { pre: '', why: /incorrect password|try again/i.test(e.message) ? 'sudo rejected the saved password.' : e.message }; }
+    return { pre: "sudo -S -p '' ", password };
+  }
+}
+ipcMain.handle('sniff:ifaces', async (_e, connId) => {
+  if (await isWin(connId)) return { windows: true, ifaces: ['nics'], problem: pktmon.probeProblem(await exec(getConn(connId).conn, pktmon.PROBE_CMD, true)) };
+  const { ssh, ...r } = await sniffIfaces(connId);
+  return r;
+});
+async function startWinCap(connId, id, filter) {
+  const cmd = pktmon.recordCmd(pktmon.toFilters(filter)), { conn } = getConn(connId);
+  const c = newCap(connId, id);
+  const stream = await p(cb => conn.exec(cmd, cb)).catch(err => { closeCap(id); throw err; });
+  const feed = new pktmon.WinFeed(), ng = new pktmon.PcapngReader(), fresh = pktmon.deduper();
+  let own = null, errOut = '', failed = '', done = false, idleT = null, limitT = null;
+  const tell = drop => exec(conn, pktmon.stopCmd(drop)).catch(() => {}); // connection gone: the script notices by itself
+  // After Stop, converting and sending may take a while, but not two minutes without a byte.
+  const alive = () => { if (c.reason && !done) { clearTimeout(idleT); idleT = setTimeout(() => { failed = 'The server did not send the capture.'; stream.close(); }, 120e3); } };
+  c.stop = reason => { if (done || c.reason) return; c.reason = reason || 'stopped'; tell(false); alive(); };
+  c.discard = () => { clearTimeout(limitT); if (!done) tell(true); };
+  const write = b => { fs.writeSync(c.fd, b, 0, b.length, c.bytes); c.bytes += b.length; };
+  const take = k => { // one packet from the server
+    if (c.index.length >= sniffer.LIMITS.packets) { c.reason = 'packets'; return null; } // the rest is received and dropped, so the script ends normally
+    if (!c.index.length) { c.link = k.link; }
+    if (k.link !== c.link || !fresh(k)) return null;
+    const { layers, tcp, ...r } = sniffer.decode(k.data, k.link);
+    if (own(r)) return null;
+    if (!c.index.length) write(pktmon.pcapHeader(c.link));
+    c.index.push([c.bytes + 16, k.data.length]);
+    write(pktmon.pcapRecord(k));
+    return { ...r, isTcp: !!tcp, ts: k.ts, len: k.len };
+  };
+  return new Promise((resolve, reject) => {
+    stream.on('data', d => {
+      alive();
+      if (failed) return;
+      try {
+        const parts = feed.push(d.toString('latin1'));
+        if (feed.ssh != null && !own) {
+          own = pktmon.ownPacket(feed.ssh);
+          limitT = setTimeout(() => c.stop('time'), sniffer.LIMITS.ms);
+          resolve();
+        }
+        if (!caps.has(id)) return; // thrown away
+        const rows = parts.flatMap(b => ng.push(b)).map(take).filter(Boolean);
+        if (rows.length) send('sniff:data', id, rows);
+      } catch (err) { failed = err.message; }
+    });
+    stream.stderr.on('data', d => { errOut = (errOut + d).slice(-8192); });
+    stream.on('error', err => { failed ||= err.message; });
+    stream.on('close', code => {
+      done = true;
+      clearTimeout(idleT); clearTimeout(limitT);
+      if (!failed && !feed.ended && caps.has(id) && code != null) failed = pktmon.winError(errOut) || 'The capture ended without a result.';
+      if (!own) { closeCap(id); return reject(new Error(failed || 'The connection to the server was lost.')); }
+      send('sniff:end', id, { error: failed, dropped: 0, reason: feed.ended ? c.reason || 'time' : 'lost' });
+    });
+  });
+}
+ipcMain.handle('sniff:start', async (_e, connId, { id, iface, filter }) => {
+  if (!/^[0-9a-f-]{36}$/.test(id) || caps.has(id)) throw new Error('Bad capture id');
+  if (await isWin(connId)) return startWinCap(connId, id, filter);
+  const { conn, serverId } = getConn(connId);
+  const { ssh } = await sniffIfaces(connId);
+  const cmd = sniffer.captureCmd({ iface, filter: sniffer.buildFilter(filter, ssh, sshTarget(withCreds(servers().find(x => x.id === serverId))).port) });
+  const root = await captureRoot(connId);
+  const c = newCap(connId, id), reader = new sniffer.PcapReader();
+  c.live = new Set();
+  const stream = await p(cb => conn.exec(`${root.pre}sh -c ${shq(cmd)}`, cb)).catch(err => { closeCap(id); throw err; });
+  if (!caps.has(id)) { stream.close(); throw new Error('Cancelled'); } // the tab was closed meanwhile
+  if (root.password) stream.write(root.password);
+  let rows = [], flushT = null, killT = null, errOut = '', failed = '', done = false;
+  const flush = () => { clearTimeout(flushT); flushT = null; if (rows.length) { send('sniff:data', id, rows); rows = []; } };
+  // Closing stdin ends tcpdump (captureCmd), which then writes what it still holds; a server that doesn't react is cut off.
+  c.stop = reason => { if (done || killT) return; c.reason = reason || 'stopped'; stream.end(); killT = setTimeout(() => stream.close(), 3000); };
+  const limitT = setTimeout(() => c.stop('time'), sniffer.LIMITS.ms);
+  stream.on('data', d => {
+    if (failed || !caps.has(id)) return;
+    try {
+      const pkts = reader.push(d);
+      if (reader.head) c.link = reader.head.link;
+      fs.writeSync(c.fd, d, 0, d.length, c.bytes);
+      c.bytes += d.length;
+      for (const w of c.live) w.write(d);
+      for (const k of pkts) {
+        const { layers, tcp, ...r } = sniffer.decode(k.data, c.link);
+        c.index.push([k.off, k.cap]);
+        rows.push({ ...r, isTcp: !!tcp, ts: k.ts, len: k.len });
+      }
+    } catch (err) { failed = err.message; c.stop('error'); return; } // not a pcap, or the local disk is full
+    if (c.bytes >= sniffer.LIMITS.bytes) c.stop('size');
+    if (rows.length) flushT ??= setTimeout(flush, 100);
+  });
+  stream.stderr.on('data', d => { errOut = (errOut + d).slice(-8192); });
+  stream.on('error', err => { failed ||= err.message; });
+  stream.on('close', code => {
+    done = true;
+    endLive(c);
+    clearTimeout(killT); clearTimeout(limitT);
+    flush();
+    const { error, dropped } = sniffer.parseStderr(errOut);
+    if (!failed && code && !c.reason) {
+      failed = code === 127 ? 'tcpdump is not installed on this server.'
+        : /permission|not permitted/i.test(error) ? root.why || NEEDS_ROOT_MSG : error || `tcpdump ended with code ${code}.`;
+    }
+    const lost = code == null && !c.reason; // the connection went away
+    send('sniff:end', id, { error: failed, dropped, reason: c.reason || (lost ? 'lost' : c.index.length >= sniffer.LIMITS.packets ? 'packets' : 'ended') });
+  });
+});
+ipcMain.on('sniff:stop', (_e, id) => caps.get(id)?.stop());
+ipcMain.on('sniff:close', (_e, id) => closeCap(id));
+ipcMain.handle('sniff:packet', (_e, id, n) => {
+  const c = getCap(id), at = c.index[n];
+  if (!at) throw new Error('No such packet');
+  const b = Buffer.alloc(at[1]);
+  fs.readSync(c.fd, b, 0, b.length, at[0]);
+  return { layers: sniffer.decode(b, c.link).layers, hex: sniffer.hexDump(b) };
+});
+ipcMain.handle('sniff:stream', (_e, id, n, asHex) => {
+  const c = getCap(id), read = i => { const b = Buffer.alloc(c.index[i][1]); fs.readSync(c.fd, b, 0, b.length, c.index[i][0]); return sniffer.decode(b, c.link); };
+  if (!c.index[n]) throw new Error('No such packet');
+  const first = read(n);
+  if (!first.tcp) throw new Error('Not a TCP packet');
+  let from = null; // the side that spoke first in this capture is shown as the client
+  const all = [];
+  for (let i = 0; i < c.index.length; i++) {
+    const r = i === n ? first : read(i);
+    if (r.tcp && ((r.src === first.src && r.dst === first.dst) || (r.src === first.dst && r.dst === first.src))) { from ??= r; all.push(r); }
+  }
+  const s = new sniffer.StreamBuilder(from.src, from.dst);
+  for (const r of all) s.add(r);
+  return { client: from.src, server: from.dst, ...s.result(!!asHex) };
+});
+ipcMain.handle('sniff:save', async (_e, id) => {
+  const c = getCap(id), name = c.name.replace(/[^\w.-]+/g, '_');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('downloads'), `${name}-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.pcap`), filters: [{ name: 'Packet capture', extensions: ['pcap'] }] });
+  if (canceled || !filePath) return null;
+  fs.copyFileSync(getCap(id).file, filePath);
+  return filePath;
+});
+ipcMain.handle('sniff:open', async (_e, id) => {
+  const c = getCap(id), bin = c.live && wiresharkBin();
+  if (bin) { startLive(c, bin); return 'live'; }
+  if (await shell.openPath(c.file)) throw new Error('No app on this computer opens .pcap files. Install Wireshark, or use Save.');
 });
 // Parallels (feature 'parallels'): a Mac's VMs through prlctl. has: whether the Mac has any to manage.
 ipcMain.handle('parallels:has', async (_e, connId) => (await connOs(connId)) === 'macos'
@@ -2414,17 +2630,17 @@ ipcMain.handle('logs:attach', (_e, tailId, viewId) => {
 });
 
 // ---------- Applications: checks, scheduler, background log tails ----------
-// Servers map straight to an Application (stored in types: serverIds / listId / rules / familyId).
+// Servers map straight to an Application (stored in types: serverIds / listId / rules).
 // `apps` is derived here, one per Application with the same id, so checks / logs / scheduler work on it unchanged.
 // One-time migration: the old per-app "assign sets" fold into their Application (servers merged; overrides dropped).
 function appsData() {
-  const raw = { types: [], families: [], lists: [], ...readJson('applications.json', {}) };
+  const raw = { types: [], lists: [], ...readJson('applications.json', {}) };
   if (raw.apps?.length) {
     const own = a => (a.listId ? raw.lists.find(l => l.id === a.listId)?.serverIds : a.serverIds) || [];
     raw.types = raw.types.map(t => {
       const sets = raw.apps.filter(a => a.typeId === t.id);
       if (!sets.length || t.serverIds) return t;
-      return { ...t, serverIds: [...new Set(sets.flatMap(own))], familyId: t.familyId || sets.find(a => a.familyId)?.familyId || '',
+      return { ...t, serverIds: [...new Set(sets.flatMap(own))],
         ...(sets.find(a => a.rules)?.rules ? { rules: sets.find(a => a.rules).rules } : {}) };
     });
     delete raw.apps;
@@ -2433,7 +2649,7 @@ function appsData() {
   }
   delete raw.apps;
   raw.types = raw.types.map(apps.upgradeType); // name / version sources: one row per OS
-  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, familyId: t.familyId || '', serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
+  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
 }
 // An app's servers: its own (direct) or those of the Servers List it uses.
 // list: a servers() snapshot when calling it in a loop (servers() reads and merges files on every call).
@@ -2572,7 +2788,7 @@ ipcMain.handle('apps:matchRules', (_e, rules) => servers().filter(s => s.type !=
 // bound is dropped, and open server pages re-read their app logs (apps:changed -> connectLogs resyncs the tails).
 const noIds = ({ serverIds, listId, rules, matched, ...rest } = {}) => rest; // what a check runs, without who it runs on
 const cfgSig = (doc, a) => JSON.stringify([noIds(doc.types.find(t => t.id === a.typeId)), noIds(a)]);
-ipcMain.handle('apps:save', (_e, next) => {
+function saveApps(next) {
   const prev = appsData();
   const { apps: _derived, ...store } = next; // apps (and their matched) are derived, never stored
   writeApps(store);
@@ -2594,6 +2810,41 @@ ipcMain.handle('apps:save', (_e, next) => {
   if (pruned) writeServers(kept); // one write, not one per server
   setImmediate(() => { appsTick().catch(() => {}); send('apps:changed'); }); // answer the save first
   return withMatched(doc, all);
+}
+ipcMain.handle('apps:save', (_e, next) => saveApps(next));
+// Export / import of the application definitions (no servers), see apps.js.
+const APPS_FILTERS = [{ name: 'EranTerm applications', extensions: ['json'] }];
+ipcMain.handle('apps:export', async () => {
+  const { types } = appsData();
+  if (!types.length) throw new Error('No applications to export.');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), 'eranterm-applications.json'), filters: APPS_FILTERS });
+  if (canceled) return null;
+  fs.writeFileSync(filePath, JSON.stringify(apps.appsFile(types), null, 2));
+  return filePath;
+});
+ipcMain.handle('apps:import', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: APPS_FILTERS });
+  if (r.canceled) return null;
+  const file = apps.readAppsFile(fs.readFileSync(r.filePaths[0], 'utf8'));
+  const ask = async o => (await dialog.showMessageBox(win, { type: 'warning', defaultId: 0, cancelId: o.buttons.length - 1, ...o })).response;
+  if ((file.newer || file.dropped.length) && await ask({
+    message: file.newer ? 'This file was made by a newer version of EranTerm.' : 'This file holds settings this version does not know.',
+    detail: `Convert it to this version and import?${file.dropped.length ? ` These settings are left out: ${file.dropped.join(', ')}.` : ' Settings this version does not know may be lost.'}`,
+    buttons: ['Convert and import', 'Cancel'],
+  }) !== 0) return null;
+  // A file from someone else must not start running commands on your servers on its own.
+  const auto = file.types.filter(t => apps.hasRules(t.rules) && apps.commandsOf(t).length);
+  if (auto.length) {
+    const answer = await ask({
+      message: 'These applications assign servers automatically and run commands on them.',
+      detail: auto.map(t => `${t.name}:\n${apps.commandsOf(t).map(c => `  ${c}`).join('\n')}`).join('\n').slice(0, 2000),
+      buttons: ['Import without automatic assignment', 'Keep automatic assignment', 'Cancel'],
+    });
+    if (answer === 2) return null;
+    if (answer === 0) for (const t of auto) delete t.rules;
+  }
+  const doc = appsData(), m = apps.mergeTypes(doc.types, file.types, () => crypto.randomUUID());
+  return { doc: m.added ? saveApps({ ...doc, types: m.types }) : withMatched(doc), added: m.added, skipped: m.skipped };
 });
 ipcMain.handle('apps:known', () => apps.KNOWN_OS);
 ipcMain.handle('apps:matching', (_e, when, ids) => (ids || []).filter(id => { const s = servers().find(x => x.id === id); return s && apps.appliesTo(when, sysOfServer(s)); }));
@@ -3006,6 +3257,8 @@ ipcMain.handle('team:copyToPersonal', (_e, kind, id) => {
 ipcMain.handle('feedback:send', () => { throw new Error('Feedback is coming in the next version of EranTerm.'); });
 
 app.whenReady().then(async () => {
+  noteUpgrade(); // first, before anything writes settings.json on a fresh install
+  sweepCaps();
   powerMonitor.on('lock-screen', onScreenLock);
   powerMonitor.on('unlock-screen', stopAwake);
   const ls = logSettings();

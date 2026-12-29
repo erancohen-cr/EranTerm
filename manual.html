@@ -69,6 +69,7 @@
     <a href="#docker">Docker</a>
     <a href="#parallels">Parallels</a>
     <a href="#screens">Screens</a>
+    <a href="#sniffer">Sniffer</a>
     <a href="#deploy">Deployments</a>
     <a href="#ai">AI assistant</a>
     <a href="#settings">Settings &amp; updates</a>
@@ -332,7 +333,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
 
   <h2 id="parallels">Parallels</h2>
   <ul>
-    <li>Switch it on with <b>Plugins → Parallels Desktop</b> in the application menu. The same menu switches vCenter, Docker, GNU Screen and Applications. All plugins are off until you tick them; your choice is kept across upgrades.</li>
+    <li>Switch it on with <b>Plugins → Parallels Desktop</b> in the application menu. The same menu switches vCenter, Docker, GNU Screen, Sniffer and Applications. All plugins are off until you tick them; your choice is kept across upgrades.</li>
     <li>On the home page each Mac has its own <b>refresh</b> button, and the <b>trash</b> button removes it from view (the server stays). <b>Add server</b> above the list brings it back, or adds another Mac that has Parallels. <b>Click a row</b> to open the VM's information (with <b>Copy all</b>); click it again to close. ⌘ / Ctrl / Shift click selects several. A number on a virtual machine's <b>snapshots</b> button says how many it has. <b>Right-click</b> a virtual machine for every action, including <b>Server info</b> (copy it all for a bug report), copying addresses and <b>Edit description</b> (Parallels' own Description field, no restart needed). The <b>screen</b> button opens that Mac's remote desktop.</li>
     <li><b>Settings → General → Mac desktop client</b> picks what opens a Mac's screen: Screen Sharing on macOS. Windows has no built-in VNC viewer, so install TigerVNC or RealVNC Viewer (found automatically) or choose another program, and on the Mac allow VNC viewers to control the screen with a password.</li>
     <li>It needs Parallels Desktop <b>Pro or Business</b> on the Mac (they include <code>prlctl</code>), Remote Login, and a server entry for the macOS user who owns the virtual machines.</li>
@@ -363,6 +364,24 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li><b>❐ Screens ▾</b> next to the terminal session tabs switches between screens, or creates one, without leaving the terminal.</li>
     <li>To leave a screen running, press <kbd>Ctrl</kbd>+<kbd>A</kbd> then <kbd>D</kbd>, or just close the session. <b>⏏ Detach</b> disconnects every terminal from a screen, for example one left open on another computer.</li>
     <li><b>✎ Rename</b> changes the name only. <b>✕ End</b> asks first, then stops the screen and every program in it. A screen marked <i>Dead</i> crashed or was killed: <b>Remove</b> clears what is left of it.</li>
+  </ul>
+
+  <h2 id="sniffer">Sniffer</h2>
+  <p>Captures the network packets of a server with the server's own tools: <code>tcpdump</code> on Linux and macOS, shown live, or <code>pktmon</code> on Windows, shown when you stop. Switch it on with <b>Plugins → Sniffer</b>.</p>
+  <ul>
+    <li><b>⇄ Sniffer</b> in a server's side menu: pick a network interface, type a capture filter if you want one (<code>port 443 and host 10.0.0.5</code>, or choose from <b>Presets…</b>) and press <b>▶ Start</b>. Only matching packets are captured. EranTerm's own SSH connection is always left out.</li>
+    <li>Click a packet, or move with the arrow keys, to see its decoded headers and its bytes. <b>Find in captured packets…</b> narrows the list without changing the capture. TCP resets and ICMP errors are red.</li>
+    <li><b>MQTT</b> (port 1883, versions 3.1 to 5) is decoded: client IDs and user names, subscriptions, and each published message with its topic and the start of its payload, so <b>Find</b> also finds topics. A message longer than one packet shows its first part. Encrypted MQTT (usually port 8883) and MQTT over WebSockets are not decoded.</li>
+    <li>To hide packets you don't care about, right-click one and hide its protocol, its conversation or one of its addresses, or type text in <b>Hide packets containing…</b> and press <kbd>Enter</kbd>. Click a rule under <b>Hidden:</b> to show those packets again. This changes only what is on screen: the capture, <b>Save…</b> and Wireshark keep every packet.</li>
+    <li>Click <b>▾ Minimize</b> on the <b>Packet details</b> bar to shrink the details to that bar, and <b>▴ Show details</b> to bring them back. The whole bar is clickable, and EranTerm remembers the choice.</li>
+    <li><b>Server protocols</b> are decoded on their usual ports: PostgreSQL (5432), MySQL and MariaDB (3306), Redis (6379), MongoDB (27017), SMTP (25, 587), FTP (21), LDAP (389, 3268), Kerberos (88), SMB (445, 139), RDP (3389), SNMP (161, 162), Syslog (514, 601), SSH (22) and DHCP. The list shows the query, command, name or result, and errors are red, so <b>Find</b> can search them. A message longer than one packet shows its first part. Encrypted traffic is not decoded. Passwords sent in sign-in commands are hidden in the list and the fields, but they are still in the packet's bytes, in <b>Follow TCP stream</b> and in saved files.</li>
+    <li>Double-click a TCP packet, or right-click it and choose <b>Follow TCP stream</b>, to read everything both sides sent in that connection (up to 1 MB), as text or hex. Encrypted connections stay unreadable.</li>
+    <li><b>Top talkers</b> lists the addresses, conversations or protocols with the most data among the packets shown.</li>
+    <li><b>Save…</b> writes a <code>.pcap</code> file. <b>Open in Wireshark</b> during a capture on a Linux or macOS server opens Wireshark and keeps feeding it new packets until you stop. Otherwise it opens the captured packets in the app this computer uses for <code>.pcap</code> files.</li>
+    <li>A capture stops by itself after 50,000 packets, 100 MB or 10 minutes.</li>
+    <li><b>Windows servers</b>: packets show after you press <b>■ Stop</b>. You need an administrator login and Windows 10 version 2004, Windows Server 2022 or newer. A filter can use <code>port</code>, <code>tcp port</code>, <code>udp port</code>, <code>host</code>, <code>net</code>, <code>tcp</code>, <code>udp</code>, <code>icmp</code>, <code>icmp6</code>, <code>arp</code> and <code>tcp syn</code>, joined with <code>and</code> / <code>or</code>. Traffic inside the server (localhost) is not captured. A recording keeps the newest 100 MB. The Sniffer replaces filters set with <code>pktmon filter</code> on that server, and refuses to start while someone else's <code>pktmon</code> is recording.</li>
+    <li>On Linux and macOS, capturing needs root: log in as root, allow passwordless <code>sudo</code>, or save the user's password. A login user who may capture without root works too. Servers where <code>sudo</code> requires a terminal (<code>requiretty</code>) are not supported.</li>
+    <li>Captures can contain passwords and other private data. EranTerm keeps an unsaved one in a temporary file only you can read, and deletes it when you close or reconnect the server tab, or quit. Nothing is sent to the AI assistant. The Action Log records who was captured and with which filter, never the packets. Capture only where you are allowed to.</li>
   </ul>
 
   <h2 id="deploy">Deployments</h2>
@@ -439,7 +458,7 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li>Desktop (OS) notifications for: a server going down or coming back up, a deployment finishing, and metric alerts. On by default.</li>
   </ul>
   <ul>
-    <li><b>Help → Version</b> shows your version. <b>Help → Check for Updates…</b> checks right away. <b>Help → User Manual</b> (<kbd>F1</kbd>) opens this page.</li>
+    <li><b>Help → Version</b> shows your version and what's new in it; the same list appears once, on the first start after an upgrade. <b>Help → Check for Updates…</b> checks right away. <b>Help → User Manual</b> (<kbd>F1</kbd>) opens this page.</li>
   </ul>
 
   <h2 id="account">Google account &amp; backup</h2>

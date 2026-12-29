@@ -173,6 +173,18 @@ contextBridge.exposeInMainWorld('api', {
     stats: (connId, sudo) => ipcRenderer.invoke('docker:stats', connId, sudo),
     action: (connId, action, name, sudo) => ipcRenderer.invoke('docker:action', connId, action, name, sudo),
   },
+  sniff: {
+    ifaces: connId => ipcRenderer.invoke('sniff:ifaces', connId),
+    start: (connId, opts) => ipcRenderer.invoke('sniff:start', connId, opts), // opts.id: picked by the page, so it listens before the first packet
+    stop: id => ipcRenderer.send('sniff:stop', id),
+    packet: (id, n) => ipcRenderer.invoke('sniff:packet', id, n),
+    stream: (id, n, hex) => ipcRenderer.invoke('sniff:stream', id, n, hex), // the whole TCP connection of packet n
+    save: id => ipcRenderer.invoke('sniff:save', id),
+    open: id => ipcRenderer.invoke('sniff:open', id),
+    close: id => ipcRenderer.send('sniff:close', id), // stops it and deletes its temporary file
+    onData: on('sniff:data'),
+    onEnd: on('sniff:end'),
+  },
   plugins: {
     state: on => ipcRenderer.send('plugins:state', on),
     onToggle: cb => ipcRenderer.on('ui:plugin', (_e, id, on) => cb(id, on)),
@@ -227,6 +239,7 @@ contextBridge.exposeInMainWorld('api', {
     setGlobals: v => ipcRenderer.invoke('scripts:setGlobals', v),
   },
   help: { manual: hash => ipcRenderer.invoke('help:manual', hash) },
+  notes: { get: start => ipcRenderer.invoke('notes:get', start), onOpen: on('ui:version') }, // What's new / Help → Version
   deploy: {
     list: () => ipcRenderer.invoke('deploy:list'),
     save: d => ipcRenderer.invoke('deploy:save', d),
@@ -239,6 +252,8 @@ contextBridge.exposeInMainWorld('api', {
   apps: {
     list: () => ipcRenderer.invoke('apps:list'),
     save: doc => ipcRenderer.invoke('apps:save', doc),
+    exportFile: () => ipcRenderer.invoke('apps:export'), // -> path, or null if cancelled
+    importFile: () => ipcRenderer.invoke('apps:import'), // -> { doc, added, skipped }, or null if cancelled
     known: () => ipcRenderer.invoke('apps:known'),
     matching: (when, ids) => ipcRenderer.invoke('apps:matching', when, ids),
     check: (appId, serverId) => ipcRenderer.invoke('apps:check', appId, serverId),

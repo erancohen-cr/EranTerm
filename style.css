@@ -236,6 +236,14 @@ dialog label { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8
 dialog label.row { flex-direction: row; align-items: center; gap: 6px; }
 dialog label.row input { width: auto; }
 dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; margin: 12px 0 0; }
+dialog#notesDlg { width: 520px; }
+#notesDlg h3 { margin: 0 0 4px; }
+#notesDlg .hint { margin: 0 0 8px; }
+#notesDlg .note { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+#notesDlg .note p { margin: 2px 0 0; color: var(--dim); line-height: 1.45; }
+#notesDlg .ni { color: var(--accent); font-size: 18px; width: 20px; text-align: center; flex: none; }
+#notesDlg .new { color: var(--accent); background: var(--accent-dim); border-radius: 6px; padding: 1px 7px; margin-left: 6px; font-size: 11px; }
+#notesLeft { margin-right: auto; }
 
 /* ---------- foldable side menus ---------- */
 .side { position: relative; z-index: 2; transition: width .15s ease; width: var(--side-w, 220px); }
@@ -396,6 +404,7 @@ body.folded .navitem .gedit { display: none; }
 .tchip small { color: var(--dimmer); }
 .tchip.on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .tchip.on small { color: var(--accent); }
+.tchip.os { border-color: var(--accent); } /* matches the server's OS */
 .tchip.clear { border-style: dashed; }
 .sc-hint:empty { display: none; }
 .sc-tagrow { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -431,6 +440,47 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 /* ---------- inventory tab ---------- */
 .panel.inv { overflow: auto; }
 .panel.docker { overflow: auto; }
+/* ---------- sniffer tab ---------- */
+.panel.sniff { overflow: hidden; }
+.snfwrap { min-height: 0; gap: 10px; }
+.snfwrap .sthead { flex-wrap: wrap; }
+.snfFilter { flex: 1; min-width: 200px; }
+.snfIf { max-width: 180px; }
+.snfFind { width: 190px; }
+.snfmsg.dkerr { color: var(--error); user-select: text; }
+.snflist { flex: 1; min-height: 90px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--console); outline: none; }
+.snflist:focus-visible { border-color: var(--accent); }
+.snfspace { position: relative; min-width: 100%; }
+.snfwin { position: absolute; left: 0; right: 0; }
+.snfrow { display: grid; grid-template-columns: 96px minmax(110px, 190px) minmax(110px, 190px) 78px 56px minmax(0, 1fr); gap: 10px; height: 22px; line-height: 22px; padding: 0 10px; font-size: 12px; cursor: default; }
+.snfrow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snfwin .snfrow:hover { background: var(--panel2); }
+.snfrow.bad { color: var(--error); }
+.snfwin .snfrow.on { background: var(--accent-dim); }
+.snfhead { color: var(--muted); margin-bottom: -10px; }
+.snfbox { flex: none; height: 38%; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; }
+.snfbox.folded { height: auto; }
+.snffold { all: unset; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 10px; font-size: 12px; background: var(--panel2); border-radius: 5px 5px 0 0; }
+.snfbox.folded .snffold { border-radius: 5px; }
+.snffoldsum { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snffoldbtn { flex: none; padding: 2px 9px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); }
+.snffold:hover .snffoldbtn { border-color: var(--accent); color: var(--accent); }
+.snffold:focus-visible { outline: 1px solid var(--accent); border-radius: 6px; }
+.snfdetail { flex: 1; min-height: 0; display: flex; gap: 14px; padding: 8px 10px 10px; user-select: text; }
+.snfdlg { width: min(1000px, 90vw); height: 80vh; }
+.snfdlg[open] { display: flex; flex-direction: column; gap: 10px; }
+.snfdlg .sthead h3 { white-space: nowrap; }
+.snfdlg .sthead select { width: auto; }
+.snfstream { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--console); padding: 8px 10px; font-size: 12px; user-select: text; }
+.snfstream pre { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.snfcl { color: var(--blue); }
+.snfsv { color: var(--accent); }
+.snfchips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.snfbox[hidden], .snfdetail[hidden], .snfchips[hidden], .snfmsg[hidden] { display: none; }
+.snflayers { flex: 1; min-width: 0; overflow: auto; font-size: 12px; }
+.snflayers summary { cursor: pointer; font-weight: 600; padding: 2px 0; }
+.snff { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; padding: 1px 0 1px 16px; overflow-wrap: anywhere; }
+.snfhex { flex: none; max-width: 60%; margin: 0; overflow: auto; font-size: 11.5px; line-height: 1.5; }
 .dkFilter { width: 200px; }
 .dkAllLbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); white-space: nowrap; }
 .dksum:empty, .dkmsg:empty { display: none; }
@@ -1781,6 +1831,7 @@ button.icon.star.on .ti { fill: currentColor; }
 .apps-rows, .apps-list { display: flex; flex-direction: column; gap: 6px; }
 .apps-row, .apps-item { display: flex; align-items: flex-start; gap: 8px; }
 .apps-row > input, .apps-card { flex: 1; min-width: 0; }
+.apps-feat[data-feat=path] .apps-row > input { width: 560px; } /* the card is fit-content: this sets how long the folder field is */
 .apps-all { width: 70px; flex: none; padding-top: 6px; }
 .apps-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .apps-line { flex-direction: row; align-items: center; }
@@ -2070,8 +2121,9 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 .sacards.big footer { font-size: 11.5px; }
 
 /* Applications editor: floating Save/Cancel bar, row labels, foldable sections */
-.apps-body > .deditor { overflow: visible; flex: none; } /* the scroller is .apps-root, so the sticky bar sticks there */
-.apps-body > .deditor > .dhead { top: -4px; background: var(--panel); padding: 8px 6px; margin: 0 -4px; box-shadow: 0 3px 8px #0006; border-radius: 0 0 8px 8px; z-index: 5; }
+.apps-body > .deditor { overflow: visible; flex: none; }
+.apps-root:has(.deditor) { overflow: visible; } /* the page (.content) scrolls: any scroll box in between would stop the Save / Cancel bar sticking */
+.apps-body > .deditor > .dhead { top: -28px; background: var(--panel); padding: 8px 6px; margin: 0 -4px; box-shadow: 0 3px 8px #0006; border-radius: 0 0 8px 8px; z-index: 5; }
 .apps-fh { cursor: pointer; user-select: none; }
 .apps-chev { width: 14px; flex: none; color: var(--muted); text-align: center; }
 .apps-fsum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-left: 22px; }

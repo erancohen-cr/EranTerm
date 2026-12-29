@@ -62,8 +62,8 @@ const type = {
   path: [{ when: [{ os: 'windows' }], value: 'C:\\MyApp' }, { value: '/opt/myapp' }],
   version: { command: [{ value: '{app}/bin/myapp --version' }], regex: '(\\d+(\\.\\d+)+)' },
   logs: [
-    { id: 'l1', name: 'Server log', path: [{ when: [{ os: 'windows' }], value: '{app}\\logs\\s.log' }, { value: '{app}/logs/s.log' }], mode: 'tail', alert: { pattern: 'ERROR', level: 'error' } },
-    { id: 'l2', name: 'Win only', path: [{ value: '{app}/w.log' }], when: [{ os: 'windows' }] },
+    { id: 'l1', name: 's.log', path: [{ when: [{ os: 'windows' }], value: '{app}\\logs' }, { value: '{app}/logs' }], mode: 'tail', alert: { pattern: 'ERROR', level: 'error' } },
+    { id: 'l2', name: 'w.log', path: [{ value: '{app}' }], when: [{ os: 'windows' }] },
   ],
   processes: [{ id: 'p1', name: 'Worker', cmdMatch: 'myapp-worker', min: 2 }, { id: 'p2', name: 'Deb', cmdMatch: 'x', when: [{ os: 'linux', flavors: ['~debian'] }] }],
 };
@@ -75,11 +75,11 @@ test('resolve: {app} expansion and OS filtering', () => {
   assert.deepEqual(c.processes.map(p => p.id), ['p1']);
   const w = A.resolve({}, type, winSrv);
   assert.equal(w.path, 'C:\\MyApp');
-  assert.deepEqual(w.logs.map(l => l.path), ['C:\\MyApp\\logs\\s.log', 'C:\\MyApp/w.log']);
+  assert.deepEqual(w.logs.map(l => l.path), ['C:\\MyApp\\logs\\s.log', 'C:\\MyApp\\w.log']);
   assert.deepEqual(A.resolve({}, type, ubuntu).processes.map(p => p.id), ['p1', 'p2']);
 });
 test('resolve: overrides merge, lists replace whole', () => {
-  const c = A.resolve({ overrides: { port: 9090, path: [{ value: '/srv/x' }], logs: [{ id: 'z', name: 'Z', path: [{ value: '{app}/z.log' }] }] } }, type, amzn);
+  const c = A.resolve({ overrides: { port: 9090, path: [{ value: '/srv/x' }], logs: [{ id: 'z', name: 'z.log', path: [{ value: '{app}' }] }] } }, type, amzn);
   assert.equal(c.port, 9090);
   assert.equal(c.path, '/srv/x');
   assert.equal(c.versionCmd, '/srv/x/bin/myapp --version');
@@ -93,7 +93,7 @@ test('parseCheck: POSIX output', () => {
   const r = A.parseCheck(out, cfg);
   assert.deepEqual([r.port, r.httpCode, r.httpOk, r.version, r.processes], [true, 200, true, '2.4.1', { p1: 3 }]);
   assert.deepEqual(r.offsets, { '/opt/myapp/logs/s.log': 1234 });
-  assert.deepEqual(r.logHits, [{ logId: 'l1', name: 'Server log', level: 'error', lines: ['ERROR boom', 'ERROR bang'] }]);
+  assert.deepEqual(r.logHits, [{ logId: 'l1', name: 's.log', level: 'error', lines: ['ERROR boom', 'ERROR bang'] }]);
 });
 test('parseCheck: Windows output (CRLF), http failures, body regex', () => {
   const cfg = A.resolve({}, type, winSrv);
@@ -155,7 +155,7 @@ test('evaluate: status, first evaluation, transitions only', () => {
   const up = A.evaluate(down.info, R(), cfg);
   assert.deepEqual(up.events.map(e => e.title), ['Recovered', 'Process Worker recovered']);
   assert.equal(A.evaluate(first.info, R({ version: '1.1' }), cfg).events[0].body, '1.0 → 1.1');
-  const hit = A.evaluate(first.info, R({ logHits: [{ logId: 'l1', name: 'Server log', level: 'error', lines: ['ERROR a'] }] }), cfg);
+  const hit = A.evaluate(first.info, R({ logHits: [{ logId: 'l1', name: 's.log', level: 'error', lines: ['ERROR a'] }] }), cfg);
   assert.equal(hit.events.length, 1); assert.equal(hit.events[0].level, 'error');
 });
 test('matchLine', () => {
@@ -166,9 +166,9 @@ test('matchLine', () => {
   assert.equal(A.matchLine('x', { pattern: '(' }), null);
 });
 
-test('a log path that is a folder gets the log name as its file', () => {
-  const t = { logs: [{ id: 'f', name: 'Console.log', path: [{ value: '/opt/x/Logs/' }] }, { id: 'w', name: 'a.log', path: [{ value: 'c:\\x\\logs\\' }] }, { id: 'p', name: 'Main', path: [{ value: '/var/log/m.log' }] }] };
-  assert.deepEqual(A.resolve({}, t, amzn).logs.map(l => l.path), ['/opt/x/Logs/Console.log', 'c:\\x\\logs\\a.log', '/var/log/m.log']);
+test('a log path is a folder and the log name is the file in it', () => {
+  const t = { logs: [{ id: 'f', name: 'Console.log', path: [{ value: '/opt/x/Logs/' }] }, { id: 'w', name: 'a.log', path: [{ value: 'c:\\x\\logs\\' }] }, { id: 'p', name: 'm.log', path: [{ value: '/var/log' }] }, { id: 'o', name: 'o.log', path: [{ value: '/var/log/o.log' }] }, { id: 'e', name: 'System', path: [{ value: 'eventlog:System' }] }] };
+  assert.deepEqual(A.resolve({}, t, amzn).logs.map(l => l.path), ['/opt/x/Logs/Console.log', 'c:\\x\\logs\\a.log', '/var/log/m.log', '/var/log/o.log', 'eventlog:System']);
 });
 
 test('services: parse, down status, transition events', () => {
@@ -268,4 +268,17 @@ test('version per OS: every source takes its row for the server; earlier shapes 
   const old = A.upgradeType({ version: { command: [{ value: 'c' }], regex: 'x', reg: { key: 'HKLM\\A', value: 'Build' }, url: { url: 'http://u', regex: 'u' } } }).version;
   assert.deepEqual(old, { command: [{ value: 'c', regex: 'x' }], reg: [{ value: 'HKLM\\A\\Build' }], url: [{ value: 'http://u', regex: 'u' }] });
   assert.deepEqual(A.upgradeType({ version: old }).version, old); // twice is the same
+});
+
+test('applications file: round trip, version conversion, no overwrite', () => {
+  const t = { id: 'a', name: 'Web', serverIds: ['s1'], listId: 'l', version: { command: [{ value: 'nginx -v' }] } };
+  const read = A.readAppsFile(JSON.stringify(A.appsFile([t])));
+  assert.deepStrictEqual(read, { types: [{ name: 'Web', version: t.version }], newer: false, dropped: [] });
+  assert.deepStrictEqual(A.readAppsFile(JSON.stringify({ types: [{ name: 'Old', version: { command: 'x -v' } }] })).types[0].version.command, [{ value: 'x -v' }]);
+  const newer = A.readAppsFile(JSON.stringify({ type: 'eranterm-applications', format: 2, applications: [{ name: 'N', shiny: 1 }] }));
+  assert.deepStrictEqual([newer.newer, newer.dropped], [true, ['shiny']]);
+  for (const bad of ['{', '{"servers":[]}', '{"types":[{"name":"x","logs":5}]}']) assert.throws(() => A.readAppsFile(bad), Error, bad);
+  assert.deepStrictEqual(A.mergeTypes([t], read.types, () => 'n').skipped, 1);
+  const m = A.mergeTypes([t], [{ name: 'web' }], () => 'n');
+  assert.deepStrictEqual([m.types[1].name, m.types[1].serverIds, m.types[0]], ['web (imported)', [], t]);
 });
