@@ -2310,6 +2310,7 @@ async function openSettings(focusKey = false) {
   const vh = aiSettings.vcHist;
   f.elements.vcHistOn.checked = vh.on; f.elements.vcHistBy.value = vh.by; f.elements.vcHistCount.value = vh.count; f.elements.vcHistDays.value = vh.days;
   paintVcHist();
+  f.elements.termTimes.value = termTimes();
   f.elements.fmClick.value = fmSingleClick() ? 'single' : 'double';
   f.elements.upPerms.value = uploadPerms(); $('#upPermsRow').hidden = IS_WIN;
   f.elements.rdpClient.value = aiSettings.rdp.client;
@@ -3085,6 +3086,52 @@ try { document.body.classList.toggle('noLogSrc', localStorage.getItem('logSrc') 
 document.addEventListener('click', e => { if (e.target.closest('.lsrcHide')) setLogSrc(false); else if (e.target.closest('.lsrcShow')) setLogSrc(true); });
 const pasteAsScript = term => navigator.clipboard.readText().then(t => t && term.paste('```\n' + t.replace(/\n+$/, '') + '\n```')); // paste() goes through onData: Broadcast gets it too
 
+// Remembers when each line arrived and shows it at the right: never (the default), while the pointer is on the scrollbar, or always (Settings → General).
+function lineTimes(term, host) {
+  const lt = new LineTimes(), buf = term.buffer.normal; // full-screen programs (the alternate screen) have no scrollback
+  const col = el('div', { className: 'ltimes', hidden: true });
+  host.append(col);
+  const wrapped = y => !!buf.getLine(y)?.isWrapped;
+  const cursor = () => buf.baseY + buf.cursorY;
+  // xterm doesn't tell how many lines left a full scrollback; a marker moves up with them. It sits just above the screen,
+  // because clearing the screen removes the markers on it.
+  let pin = null, pinRow = 0, pinBase = 0;
+  const repin = () => { pin?.dispose(); pinBase = buf.baseY; pinRow = Math.max(0, buf.baseY - 1); pin = term.registerMarker(pinRow - cursor()); };
+  const sync = () => {
+    if (!pin) return;
+    if (pin.line >= 0) { if (pin.line < pinRow) lt.drop(pinRow - pin.line); } else if (pinBase) lt.drop(pinBase); // the whole scrollback was cleared
+  };
+  term.onWriteParsed(() => {
+    if (term.buffer.active.type !== 'normal') return;
+    sync(); lt.add(cursor(), Date.now(), !buf.getLine(cursor())?.translateToString(true)); repin();
+  });
+  let over = false;
+  const paint = () => {
+    const mode = termTimes(), on = (mode === 'always' || (mode === 'hover' && over)) && term.buffer.active.type === 'normal' && term.options.fontSize !== MINI_FONT;
+    col.hidden = !on;
+    if (!on) return;
+    const hr = host.getBoundingClientRect(), sr = term.element.querySelector('.xterm-screen').getBoundingClientRect(), ch = sr.height / term.rows, end = cursor(), now = Date.now();
+    col.style.cssText = `top:${sr.top - hr.top}px;font-size:${term.options.fontSize - 1}px;line-height:${ch}px`;
+    col.replaceChildren(...Array.from({ length: term.rows }, (_, i) => {
+      const y = buf.viewportY + i, t = y <= end ? lt.at(y) : null;
+      return el('div', { textContent: t ? lineTimeText(t, now) : '', style: `height:${ch}px` });
+    }));
+  };
+  const hover = on => { if (on !== over) { over = on; paint(); } };
+  host.addEventListener('pointermove', e => { if (!e.buttons) hover(e.clientX >= host.getBoundingClientRect().right - 20); }); // a drag that began on the scrollbar keeps them
+  host.addEventListener('pointerleave', () => hover(false));
+  term.onRender(() => { if (!col.hidden || termTimes() === 'always') paint(); }); // new output, scrolling, resizing
+  return {
+    rewrap(resize) {
+      sync();
+      const packed = lt.pack(wrapped, cursor());
+      resize();
+      lt.unpack(packed, wrapped, cursor());
+      if (term.buffer.active.type === 'normal') repin();
+      else { pinRow = Math.max(0, pin?.line ?? 0); pinBase = pin?.line >= 0 ? buf.baseY : 0; } // markers can't be set now; this one was moved along
+    },
+  };
+}
 // opts.input(data): where typed keys go (Broadcast sends them to many shells); default: this shell.
 function makeTerm(host, connId, cwd, serverId, opts = {}) {
   const term = new Terminal({
@@ -3098,7 +3145,12 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   term.open(host);
   const t = { term, id: null };
   const send = d => (opts.input ? opts.input(d) : api.ssh.write(t.id, d));
-  const refit = () => { if (host.offsetParent) fit.fit(); };
+  const refit = () => {
+    if (!host.offsetParent) return;
+    const cols = fit.proposeDimensions()?.cols;
+    if (cols && cols !== term.cols) times.rewrap(() => fit.fit()); else fit.fit();
+  };
+  const times = lineTimes(term, host);
   const ro = new ResizeObserver(refit); // handles window resize and hidden->shown
   ro.observe(host);
   refit();

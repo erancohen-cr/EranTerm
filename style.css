@@ -1185,6 +1185,9 @@ body.folded .navgrp.closed { display: flex; } /* icon-only menu keeps every icon
 .srule { position: absolute; top: 0; bottom: 0; right: 0; width: 14px; pointer-events: none; z-index: 5; }
 .srule i { position: absolute; left: 1px; right: 1px; height: 2px; background: #ff3b30; }
 
+.ltimes { position: absolute; right: 20px; pointer-events: none; z-index: 4; text-align: right; font-family: Menlo, monospace; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ltimes[hidden] { display: none; }
+.ltimes div:not(:empty) { padding: 0 6px; background: var(--panel2); }
 .shl { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .shl i { position: absolute; background: rgba(255, 211, 61, .45); outline: 1px solid #ffd33d; border-radius: 2px; }
 .shl i.cur { background: rgba(255, 140, 0, .55); outline-color: #ff8c00; }
