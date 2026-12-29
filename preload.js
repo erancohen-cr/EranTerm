@@ -251,6 +251,8 @@ contextBridge.exposeInMainWorld('api', {
   apps: {
     list: () => ipcRenderer.invoke('apps:list'),
     save: doc => ipcRenderer.invoke('apps:save', doc),
+    exportFile: () => ipcRenderer.invoke('apps:export'), // -> path, or null if cancelled
+    importFile: () => ipcRenderer.invoke('apps:import'), // -> { doc, added, skipped }, or null if cancelled
     known: () => ipcRenderer.invoke('apps:known'),
     matching: (when, ids) => ipcRenderer.invoke('apps:matching', when, ids),
     check: (appId, serverId) => ipcRenderer.invoke('apps:check', appId, serverId),

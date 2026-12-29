@@ -3298,7 +3298,7 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
 // ================= scripts panel (server Terminal, home Scripts module, Broadcast) =================
 // box: a clone of #scriptsTpl. run(keys): types a script into a terminal; without it there is no Run button.
 let globalVars = {}; // shared by all scripts; a script's own (local) variable of the same name wins
-function makeScriptsPanel(box, { run } = {}) {
+function makeScriptsPanel(box, { run, targets = () => [] } = {}) { // targets(): the servers it runs on
   const q = sel => box.querySelector(sel);
   let scripts = [], dragId = null;
   const activeTags = new Set();
@@ -3307,11 +3307,18 @@ function makeScriptsPanel(box, { run } = {}) {
   let sortMode = pref('scriptSort', 'manual');
   q('.sc-sort').value = sortMode;
   q('.sc-tagmode').value = pref('scriptTagMode', 'or');
-  q('.sc-hidebuiltin').checked = pref('scriptHideBuiltin', '') === '1';
-  q('.sc-hidebuiltin').onchange = () => { setPref('scriptHideBuiltin', q('.sc-hidebuiltin').checked ? '1' : ''); render(); };
+  q('.sc-builtin').checked = pref('scriptShowBuiltin', '') === '1'; // off by default
+  q('.sc-builtin').onchange = () => { setPref('scriptShowBuiltin', q('.sc-builtin').checked ? '1' : ''); render(); };
+  q('.sc-osonly').checked = pref('scriptOsOnly', '1') === '1'; // on by default
+  q('.sc-osonly').onchange = () => { setPref('scriptOsOnly', q('.sc-osonly').checked ? '1' : '0'); render(); };
   q('.sc-tagmode').onchange = () => { setPref('scriptTagMode', q('.sc-tagmode').value); render(); };
   // built-ins carry the 'built-in' tag; removing that tag makes one count as the user's
-  const shown = () => (q('.sc-hidebuiltin').checked ? scripts.filter(x => !(x.tags || []).includes('built-in')) : scripts);
+  let osTags = null; // tags matching the targets' OS; null = unknown
+  const shown = () => {
+    const only = q('.sc-osonly').checked && osTags;
+    return scripts.filter(x => (q('.sc-builtin').checked || !(x.tags || []).includes('built-in'))
+      && (!only || (x.tags || []).some(t => osTags.has(t))));
+  };
   const lastRun = () => { try { return JSON.parse(localStorage.getItem('scriptLastRun')) || {}; } catch { return {}; } };
   const tagMatch = x => !activeTags.size || [...activeTags][q('.sc-tagmode').value === 'and' ? 'every' : 'some'](t => (x.tags || []).includes(t));
 
@@ -3328,12 +3335,13 @@ function makeScriptsPanel(box, { run } = {}) {
     q('.sc-tagmode').hidden = activeTags.size < 2; // AND/OR only matters with two or more tags picked
     q('.sc-tags').replaceChildren(
       ...[...counts.keys()].sort().map(t => el('button', {
-        className: 'tchip' + (activeTags.has(t) ? ' on' : ''), onclick: () => toggleTag(t),
+        className: 'tchip' + (activeTags.has(t) ? ' on' : '') + (osTags?.has(t) ? ' os' : ''), onclick: () => toggleTag(t),
       }, t, el('small', { textContent: counts.get(t) }))),
       ...(activeTags.size ? [el('button', { className: 'tchip clear', textContent: '✕ Clear', onclick: () => { activeTags.clear(); render(); } })] : []));
   }
 
   function render() {
+    osTags = osScriptTags(targets());
     renderTags();
     const f = q('.sc-filter').value.toLowerCase();
     let list = shown()
@@ -3515,7 +3523,7 @@ function makeScriptsPanel(box, { run } = {}) {
     try { const f = await api.scripts.export(); if (f) toast(`Exported to ${f}`); }
     catch (e) { toast(cleanErr(e), true); }
   };
-  return { load };
+  return { load, render };
 }
 
 // ================= home: Scripts module =================
@@ -3566,6 +3574,7 @@ function paintBcast() {
   $('#bcastConn').replaceChildren(...(n ? [el('span', { className: 'ok', textContent: `● ${up} connected` }), ' · ', el('span', { className: up < n ? 'error' : 'muted', textContent: `● ${n - up} disconnected` })] : []));
   $('#bcastGrid').querySelector('.empty').hidden = n > 0;
   $('#bcastAll').checked = n > 0 && on === n;
+  if (bcast.scripts && !bcast.scripts.box.hidden) bcast.scripts.panel.render(); // the OS filter follows the checked terminals
   const bad = bcast.panes.filter(p => p.failed).length;
   $('#bcastReconn').hidden = !bad;
   $('#bcastReconn').replaceChildren(el('span', { className: 'reic', textContent: '⟳' }), ` Reconnect all (${bad})`);
@@ -3743,7 +3752,7 @@ $('#bcastScripts').onclick = () => {
     const box = $('#scriptsTpl').content.firstElementChild.cloneNode(true);
     $('#bcastView .bcbody').append(box);
     box.querySelector('.sc-close').onclick = () => { box.hidden = true; $('#bcastScripts').classList.remove('on'); };
-    bcast.scripts = { box, panel: makeScriptsPanel(box, { run: keys => {
+    bcast.scripts = { box, panel: makeScriptsPanel(box, { targets: () => bcastTargets().map(p => servers.find(x => x.id === p.s.id) || p.s), run: keys => {
       const list = bcastTargets();
       if (!list.length) return toast('No checked terminal is connected.', true);
       for (const p of list) api.ssh.write(p.t.id, keys(p.s?.id));
@@ -3797,6 +3806,12 @@ const appMeta = i => [i.version && 'v' + i.version, i.port === true && 'port ope
   i.processes && Object.entries(i.processes).map(([n, c]) => `${n} (${c})`).join(' '),
   i.services && Object.entries(i.services).map(([n, st]) => `${n} ${st}`).join(' '),
   i.installed === null ? 'not installed' : i.installed && `${i.installed.name} ${i.installed.version}`].filter(Boolean).join(' · ');
+// Event time: relative within the hour, then the clock time and dd/mm.
+const noteWhen = at => {
+  if (Date.now() - at < 3600000) return agoShort(at) === 'now' ? 'just now' : `${agoShort(at)} ago`;
+  const d = new Date(at), p = n => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())} ${p(d.getDate())}/${p(d.getMonth() + 1)}`;
+};
 // One line per app: status pill, name, what was found, age; optional Check now.
 function appStatusRows(s, names, onCheck) {
   return Object.entries(s.appInfo || {}).map(([id, i]) => el('div', { className: 'arow', title: [i.path && `Path: ${i.path}`, i.at && `Checked ${new Date(i.at).toLocaleString()}`].filter(Boolean).join('\n') },
@@ -4196,7 +4211,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   const scBox = $('#scriptsTpl').content.firstElementChild.cloneNode(true);
   scBox.hidden = true;
   q('.panel.term').append(scBox);
-  const scPanel = makeScriptsPanel(scBox, { run: keys => runInTerminal(keys(s.id)) });
+  const scPanel = makeScriptsPanel(scBox, { run: keys => runInTerminal(keys(s.id)), targets: () => [servers.find(x => x.id === s.id) || s] });
   q('.tscripts').onclick = () => {
     scBox.hidden = !scBox.hidden;
     q('.tscripts').classList.toggle('on', !scBox.hidden);
@@ -4593,7 +4608,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
       return el('section', { className: 'sacard ' + (i.status || 'none') },
         el('header', {},
           el('span', { className: 'sadot' }),
-          el('div', { className: 'satitle' }, el('b', { textContent: a.name }), el('small', { textContent: [(doc.families || []).find(f => f.id === a.familyId)?.name, i.os && (APP_OS_NAME[i.os] || i.os)].filter(Boolean).join(' · ') })),
+          el('div', { className: 'satitle' }, el('b', { textContent: a.name }), el('small', { textContent: i.os ? APP_OS_NAME[i.os] || i.os : '' })),
           el('span', { className: 'apill ' + (i.status || 'none'), textContent: i.status || 'not checked' }),
           iconBtn('⟳', 'Check now', () => checkApps([a.id]), 'icon saref')),
         issues.length ? el('div', { className: 'saissues' }, ...issues.map(t => el('span', { textContent: t }))) : null,
@@ -4604,7 +4619,8 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
           has.port ? tile('Port', i.port === true ? 'Open' : i.port === false ? 'Closed' : null, i.port === true ? 'ok' : i.port === false ? 'bad' : '') : null,
           has.http ? tile('HTTP', http, http == null ? '' : httpOk ? 'ok' : 'warn') : null,
           has.processes ? tile('Processes', procs.length ? procs.map(([, c]) => c).reduce((x, y) => x + y, 0) : null, procs.length ? (lowProc ? 'bad' : 'ok') : '') : null,
-          has.services ? tile('Services', `${svcs.filter(([, st]) => st === 'running').length}/${svcs.length}`, svcs.every(([, st]) => st === 'running') ? 'ok' : 'bad') : null) : null,
+          has.services ? Object.assign(tile('Services', `${svcs.filter(([, st]) => st === 'running').length}/${svcs.length}`,
+            !svcs.length ? '' : svcs.every(([, st]) => st === 'running') ? 'ok' : 'bad'), { title: svcs.length ? '' : 'None for this OS' }) : null) : null,
         i.at ? el('div', { className: 'sadets' },
           row('Path', i.path),
           row('Installed', i.installed === null ? 'not found' : i.installed && `${i.installed.name} ${i.installed.version} · ${i.installed.source}`),
@@ -4620,7 +4636,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
         regSection(a.id, i.registry),
         i.at ? null : el('p', { className: 'saempty', textContent: 'Not checked yet — press ⟳ to check it now.' }),
         appNotes.length ? el('div', { className: 'sarecent' }, el('span', { textContent: 'Recent events' }), ...appNotes.map(n => el('div', { className: 'sanote ' + n.level, title: n.body || '' },
-          el('i'), el('b', { textContent: n.title }), el('small', { textContent: agoShort(n.at) === 'now' ? 'just now' : `${agoShort(n.at)} ago` })))) : null,
+          el('i'), el('b', { textContent: n.title }), el('small', { textContent: noteWhen(n.at) })))) : null,
         logs.length ? el('div', { className: 'salogs' }, ...logs.map(l => el('button', { className: 'salog ' + l.mode, title: l.path,
           onclick: () => { pickPanel('logs'); selectLog(`app:${l.appId}:${l.logId}`); } }, el('i', { textContent: { tail: '●', record: '⏺' }[l.mode] || '≡' }), l.name))) : null,
         el('footer', { title: i.at ? new Date(i.at).toLocaleString() : '' , textContent: !i.at ? '' : (agoShort(i.at) === 'now' ? 'Checked just now' : `Checked ${agoShort(i.at)} ago`) + (big ? ` · ${new Date(i.at).toLocaleString()}` : '') }));

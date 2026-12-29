@@ -386,7 +386,19 @@ function menuOrder(items) {
   return sorted.flatMap((it, i) => (i && rank(it)[0] !== rank(sorted[i - 1])[0] ? [{ sep: true }, it] : [it]));
 }
 
-if (typeof module !== 'undefined') module.exports = { menuOrder,
+// Scripts panel "Show only OS-related": the tags that fit these servers' OS. null = an OS is unknown, so show all.
+const LINUX_DISTROS = ['ubuntu', 'debian', 'rhel', 'redhat', 'centos', 'rocky', 'almalinux', 'fedora', 'amzn', 'ol', 'sles', 'suse', 'opensuse', 'alpine', 'arch'];
+const OS_SCRIPT_TAGS = { linux: ['linux'], windows: ['windows', 'win'], macos: ['mac', 'macos', 'osx', 'darwin'] };
+function osScriptTags(list) {
+  if (!list.length || !list.every(s => OS_SCRIPT_TAGS[s?.os])) return null;
+  return new Set(list.flatMap(s => {
+    if (s.os !== 'linux') return OS_SCRIPT_TAGS[s.os];
+    // its own distro and the ones it is like; a distro not detected yet matches any
+    const own = `${s.osFlavor || ''} ${s.osLike || ''}`.toLowerCase().split(/\s+/).filter(Boolean);
+    return ['linux', ...(own.length ? own : LINUX_DISTROS)];
+  }));
+}
+if (typeof module !== 'undefined') module.exports = { menuOrder, osScriptTags,
   arrange, moveId,
   cleanParents, groupPath, groupsUnder, groupTree,
   histPolicy, pruneHist, mergeVcHist, histRows, histView, histCsv,

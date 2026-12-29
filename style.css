@@ -396,6 +396,7 @@ body.folded .navitem .gedit { display: none; }
 .tchip small { color: var(--dimmer); }
 .tchip.on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .tchip.on small { color: var(--accent); }
+.tchip.os { border-color: var(--accent); } /* matches the server's OS */
 .tchip.clear { border-style: dashed; }
 .sc-hint:empty { display: none; }
 .sc-tagrow { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -1813,6 +1814,7 @@ button.icon.star.on .ti { fill: currentColor; }
 .apps-rows, .apps-list { display: flex; flex-direction: column; gap: 6px; }
 .apps-row, .apps-item { display: flex; align-items: flex-start; gap: 8px; }
 .apps-row > input, .apps-card { flex: 1; min-width: 0; }
+.apps-feat[data-feat=path] .apps-row > input { width: 560px; } /* the card is fit-content: this sets how long the folder field is */
 .apps-all { width: 70px; flex: none; padding-top: 6px; }
 .apps-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
 .apps-line { flex-direction: row; align-items: center; }
@@ -2102,8 +2104,9 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 .sacards.big footer { font-size: 11.5px; }
 
 /* Applications editor: floating Save/Cancel bar, row labels, foldable sections */
-.apps-body > .deditor { overflow: visible; flex: none; } /* the scroller is .apps-root, so the sticky bar sticks there */
-.apps-body > .deditor > .dhead { top: -4px; background: var(--panel); padding: 8px 6px; margin: 0 -4px; box-shadow: 0 3px 8px #0006; border-radius: 0 0 8px 8px; z-index: 5; }
+.apps-body > .deditor { overflow: visible; flex: none; }
+.apps-root:has(.deditor) { overflow: visible; } /* the page (.content) scrolls: any scroll box in between would stop the Save / Cancel bar sticking */
+.apps-body > .deditor > .dhead { top: -28px; background: var(--panel); padding: 8px 6px; margin: 0 -4px; box-shadow: 0 3px 8px #0006; border-radius: 0 0 8px 8px; z-index: 5; }
 .apps-fh { cursor: pointer; user-select: none; }
 .apps-chev { width: 14px; flex: none; color: var(--muted); text-align: center; }
 .apps-fsum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-left: 22px; }

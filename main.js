@@ -2587,17 +2587,17 @@ ipcMain.handle('logs:attach', (_e, tailId, viewId) => {
 });
 
 // ---------- Applications: checks, scheduler, background log tails ----------
-// Servers map straight to an Application (stored in types: serverIds / listId / rules / familyId).
+// Servers map straight to an Application (stored in types: serverIds / listId / rules).
 // `apps` is derived here, one per Application with the same id, so checks / logs / scheduler work on it unchanged.
 // One-time migration: the old per-app "assign sets" fold into their Application (servers merged; overrides dropped).
 function appsData() {
-  const raw = { types: [], families: [], lists: [], ...readJson('applications.json', {}) };
+  const raw = { types: [], lists: [], ...readJson('applications.json', {}) };
   if (raw.apps?.length) {
     const own = a => (a.listId ? raw.lists.find(l => l.id === a.listId)?.serverIds : a.serverIds) || [];
     raw.types = raw.types.map(t => {
       const sets = raw.apps.filter(a => a.typeId === t.id);
       if (!sets.length || t.serverIds) return t;
-      return { ...t, serverIds: [...new Set(sets.flatMap(own))], familyId: t.familyId || sets.find(a => a.familyId)?.familyId || '',
+      return { ...t, serverIds: [...new Set(sets.flatMap(own))],
         ...(sets.find(a => a.rules)?.rules ? { rules: sets.find(a => a.rules).rules } : {}) };
     });
     delete raw.apps;
@@ -2606,7 +2606,7 @@ function appsData() {
   }
   delete raw.apps;
   raw.types = raw.types.map(apps.upgradeType); // name / version sources: one row per OS
-  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, familyId: t.familyId || '', serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
+  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
 }
 // An app's servers: its own (direct) or those of the Servers List it uses.
 // list: a servers() snapshot when calling it in a loop (servers() reads and merges files on every call).
@@ -2745,7 +2745,7 @@ ipcMain.handle('apps:matchRules', (_e, rules) => servers().filter(s => s.type !=
 // bound is dropped, and open server pages re-read their app logs (apps:changed -> connectLogs resyncs the tails).
 const noIds = ({ serverIds, listId, rules, matched, ...rest } = {}) => rest; // what a check runs, without who it runs on
 const cfgSig = (doc, a) => JSON.stringify([noIds(doc.types.find(t => t.id === a.typeId)), noIds(a)]);
-ipcMain.handle('apps:save', (_e, next) => {
+function saveApps(next) {
   const prev = appsData();
   const { apps: _derived, ...store } = next; // apps (and their matched) are derived, never stored
   writeApps(store);
@@ -2767,6 +2767,41 @@ ipcMain.handle('apps:save', (_e, next) => {
   if (pruned) writeServers(kept); // one write, not one per server
   setImmediate(() => { appsTick().catch(() => {}); send('apps:changed'); }); // answer the save first
   return withMatched(doc, all);
+}
+ipcMain.handle('apps:save', (_e, next) => saveApps(next));
+// Export / import of the application definitions (no servers), see apps.js.
+const APPS_FILTERS = [{ name: 'EranTerm applications', extensions: ['json'] }];
+ipcMain.handle('apps:export', async () => {
+  const { types } = appsData();
+  if (!types.length) throw new Error('No applications to export.');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('downloads'), 'eranterm-applications.json'), filters: APPS_FILTERS });
+  if (canceled) return null;
+  fs.writeFileSync(filePath, JSON.stringify(apps.appsFile(types), null, 2));
+  return filePath;
+});
+ipcMain.handle('apps:import', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: APPS_FILTERS });
+  if (r.canceled) return null;
+  const file = apps.readAppsFile(fs.readFileSync(r.filePaths[0], 'utf8'));
+  const ask = async o => (await dialog.showMessageBox(win, { type: 'warning', defaultId: 0, cancelId: o.buttons.length - 1, ...o })).response;
+  if ((file.newer || file.dropped.length) && await ask({
+    message: file.newer ? 'This file was made by a newer version of EranTerm.' : 'This file holds settings this version does not know.',
+    detail: `Convert it to this version and import?${file.dropped.length ? ` These settings are left out: ${file.dropped.join(', ')}.` : ' Settings this version does not know may be lost.'}`,
+    buttons: ['Convert and import', 'Cancel'],
+  }) !== 0) return null;
+  // A file from someone else must not start running commands on your servers on its own.
+  const auto = file.types.filter(t => apps.hasRules(t.rules) && apps.commandsOf(t).length);
+  if (auto.length) {
+    const answer = await ask({
+      message: 'These applications assign servers automatically and run commands on them.',
+      detail: auto.map(t => `${t.name}:\n${apps.commandsOf(t).map(c => `  ${c}`).join('\n')}`).join('\n').slice(0, 2000),
+      buttons: ['Import without automatic assignment', 'Keep automatic assignment', 'Cancel'],
+    });
+    if (answer === 2) return null;
+    if (answer === 0) for (const t of auto) delete t.rules;
+  }
+  const doc = appsData(), m = apps.mergeTypes(doc.types, file.types, () => crypto.randomUUID());
+  return { doc: m.added ? saveApps({ ...doc, types: m.types }) : withMatched(doc), added: m.added, skipped: m.skipped };
 });
 ipcMain.handle('apps:known', () => apps.KNOWN_OS);
 ipcMain.handle('apps:matching', (_e, when, ids) => (ids || []).filter(id => { const s = servers().find(x => x.id === id); return s && apps.appliesTo(when, sysOfServer(s)); }));

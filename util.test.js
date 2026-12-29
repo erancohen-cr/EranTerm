@@ -262,3 +262,13 @@ test('mergeVcHist: a task seen again replaces itself, newest first, kept by coun
   assert.deepStrictEqual(mergeVcHist(old, rows, { by: 'count', count: 2 }, now).map(r => [r.k, r.status]), [['c', undefined], ['b', 'Completed']]);
   assert.deepStrictEqual(mergeVcHist(old, rows, { by: 'days', days: 3 }, now).map(r => r.k), ['c', 'b']);
 });
+
+test('script OS tags', () => {
+  const { osScriptTags } = require('./util');
+  assert.strictEqual(osScriptTags([]), null);
+  assert.strictEqual(osScriptTags([{ os: 'linux' }, { os: '' }]), null);
+  const u = osScriptTags([{ os: 'linux', osFlavor: 'ubuntu', osLike: 'debian' }]);
+  assert.ok(u.has('linux') && u.has('ubuntu') && u.has('debian') && !u.has('rhel') && !u.has('windows'));
+  assert.ok(osScriptTags([{ os: 'linux' }]).has('ubuntu'));
+  assert.ok(osScriptTags([{ os: 'windows' }]).has('windows'));
+});

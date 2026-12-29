@@ -52,8 +52,13 @@ function parseOsFacts(out, os) {
     : { osFlavor: f.ID || (os === 'macos' ? 'macos' : ''), osLike: f.ID_LIKE || '', osVersion: f.VERSION_ID || '' };
 }
 
-// A log path ending in / or \ is a folder: the log's name is the file in it.
-const logFile = (p, name) => (p && name && /[\\/]$/.test(p) ? p + name : p);
+// A log's path rows are folders: the log's name is the file in it.
+function logFile(dir, name) {
+  if (!dir || !name || /^eventlog:/i.test(dir)) return dir; // Windows event logs have no folder
+  const d = dir.replace(/[\\/]+$/, '');
+  if (d.split(/[\\/]/).pop() === name) return d; // saved when the field still took the whole file path
+  return d + (d.includes('\\') ? '\\' : '/') + name;
+}
 // ---- Windows registry ----
 const HIVES = { HKLM: 'HKEY_LOCAL_MACHINE', HKCU: 'HKEY_CURRENT_USER', HKCR: 'HKEY_CLASSES_ROOT', HKU: 'HKEY_USERS', HKCC: 'HKEY_CURRENT_CONFIG' };
 // Accepts what people paste: "Computer\HKEY_…" (regedit's Copy), "HKLM\…", "HKLM:\…".
@@ -336,4 +341,60 @@ const assignedIds = (doc, a, servers) => [...new Set([
 // Live tails: the alert level if the line matches, else null.
 const matchLine = (line, alert) => { try { return alert?.pattern && new RegExp(alert.pattern).test(line) ? alert.level || 'error' : null; } catch { return null; } };
 
-module.exports = { upgradeType, ipMatch, ruleMatch, assignedIds, KNOWN_OS, appliesTo, pick, osFactsCmd, osFactsWinCmd, parseOsFacts, resolve, checkScript, parseCheck, evaluate, matchLine };
+// ---- export / import file ----
+// Bump FILE_FORMAT when the shape of a definition changes, and upgrade older files in readAppsFile.
+const FILE_TYPE = 'eranterm-applications', FILE_FORMAT = 1;
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isList = v => Array.isArray(v) && v.every(isObj);
+const isRows = v => typeof v === 'string' || isList(v);
+// What a definition may hold. Servers (serverIds / listId) belong to one installation, so they are not listed.
+const FIELDS = {
+  name: v => typeof v === 'string', intervalSec: v => v === '' || Number.isFinite(v), port: v => v === '' || Number.isFinite(v),
+  path: isRows, osName: isRows, http: isObj, appName: isObj, version: isObj,
+  logs: isList, processes: isList, services: isList, registry: isList,
+  rules: v => isObj(v) && ['names', 'when'].every(k => v[k] === undefined || isList(v[k])) && (v.ips === undefined || (Array.isArray(v.ips) && v.ips.every(x => typeof x === 'string'))),
+};
+const LOCAL_FIELDS = ['id', 'serverIds', 'listId', 'matched', 'familyId'];
+const portable = t => Object.fromEntries(Object.entries(t).filter(([k]) => k in FIELDS));
+const appsFile = types => ({ type: FILE_TYPE, format: FILE_FORMAT, applications: types.map(portable) });
+// -> { types, newer, dropped }. newer / dropped mean something would be lost: ask before importing.
+// A plain applications.json ({ types }) is the older layout and converts silently.
+function readAppsFile(text) {
+  let data;
+  try { data = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { throw new Error('This file is not valid JSON.'); }
+  const ours = data?.type === FILE_TYPE, list = ours ? data.applications : data?.types;
+  if (!isList(list) || !list.length) throw new Error('This is not an EranTerm applications file, or it holds no applications.');
+  const dropped = new Set();
+  const types = list.map(t => {
+    for (const [k, v] of Object.entries(t)) {
+      if (LOCAL_FIELDS.includes(k)) continue;
+      if (!FIELDS[k]) dropped.add(k);
+      else if (!FIELDS[k](v)) throw new Error(`The file is damaged: "${k}" of "${t.name}" has the wrong form.`);
+    }
+    if (!String(t.name || '').trim()) throw new Error('The file is damaged: an application has no name.');
+    return upgradeType(portable(t));
+  });
+  return { types, newer: ours && !(data.format <= FILE_FORMAT), dropped: [...dropped] };
+}
+// Commands the application runs on its servers (shown before an import that assigns servers by itself).
+const commandsOf = t => [t.appName, t.version].flatMap(v => (typeof v?.command === 'string' ? [v.command] : (v?.command || []).map(r => r.value))).filter(Boolean);
+const hasRules = r => !!(r?.when?.length || r?.names?.length || r?.ips?.length);
+// Nothing existing is overwritten: an identical definition is skipped, a different one with a taken name is renamed.
+const sig = v => JSON.stringify(v, (_k, x) => (isObj(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+function mergeTypes(have, incoming, newId) {
+  const all = [...have], added = [];
+  const find = n => all.find(t => String(t.name).toLowerCase() === n.toLowerCase());
+  for (const t of incoming) {
+    let name = t.name, same = false, hit;
+    for (let i = 1; !same && (hit = find(name)); i++) {
+      same = sig(portable(upgradeType(hit))) === sig({ ...t, name: hit.name });
+      if (!same) name = `${t.name} (imported${i > 1 ? ` ${i}` : ''})`;
+    }
+    if (same) continue;
+    const n = { ...t, name, id: newId(), serverIds: [] };
+    all.push(n); added.push(n);
+  }
+  return { types: all, added: added.length, skipped: incoming.length - added.length };
+}
+
+module.exports = { appsFile, readAppsFile, mergeTypes, commandsOf, hasRules, upgradeType, ipMatch, ruleMatch, assignedIds, KNOWN_OS, appliesTo, pick, osFactsCmd, osFactsWinCmd, parseOsFacts, resolve, checkScript, parseCheck, evaluate, matchLine };

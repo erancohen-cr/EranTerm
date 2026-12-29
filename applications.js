@@ -1,10 +1,10 @@
-/* global api, el, $, iconBtn, toast, cleanErr, servers, envs, envOfServer, envIcon, groupOf, tintGroup, avMark, avail, tagsOf, groupNames, UNGROUPED, under, above, groupTree, subGroups, groupText */
-// Applications panel: Apps (bound to servers, with status), Types (templates), Families (groups).
+/* global api, el, $, iconBtn, tiBtn, toast, cleanErr, servers, envs, envOfServer, envIcon, groupOf, tintGroup, avMark, avail, tagsOf, groupNames, UNGROUPED, under, above, groupTree, subGroups, groupText */
+// Applications panel: Apps (bound to servers, with status), Types (templates).
 // Checks run in main (apps.js); this file edits applications.json and shows status from server.appInfo.
 // ponytail: no dirty tracking: each editor has Save / Cancel; the whole doc is saved on Save.
 
 const APP_OS = { linux: 'Linux', macos: 'macOS', windows: 'Windows' };
-const APP_TABS = { apps: 'Application - Servers', types: 'Applications', families: 'Applications Families' };
+const APP_TABS = { apps: 'Application - Servers', types: 'Applications' };
 const uid = () => Math.random().toString(36).slice(2, 10);
 // Optional features of an application, in the order the ＋ buttons show them. blank() = what "＋" adds.
 const APP_FEATS = {
@@ -34,7 +34,7 @@ const blankType = () => ({ id: '', name: '', intervalSec: 300, path: [] });
 const ageOf = at => { const s = Math.round((Date.now() - at) / 1000); return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
 
 function initApplications(panel) {
-  let doc = { types: [], families: [], apps: [], lists: [] }, known = {}, tab = 'apps';
+  let doc = { types: [], apps: [], lists: [] }, known = {}, tab = 'apps';
   let cur = null; // { kind: 'apps'|'types', item } while an editor is open
   // Editor UI state lives here (not in the DOM): sections left open, rows/items shown as labels. Reset by open().
   // ponytail: labels keyed by the row object itself (WeakSet), so no ids are added to the saved data.
@@ -58,7 +58,7 @@ function initApplications(panel) {
     return e;
   };
   const lbl = (text, ...kids) => el('label', { className: 'apps-f' }, el('small', { className: 'muted', textContent: text }), ...kids);
-  const flavorLabel = (os, key) => [...(known[os]?.families || []), ...(known[os]?.flavors || [])].find(f => f.key === key)?.label || key;
+  const flavorLabel = (os, key) => [...(known[os]?.families || []), ...(known[os]?.flavors || [])].find(f => f.key === key)?.label || `⚠ ${key} (unknown distro)`;
   const tLabel = t => [APP_OS[t.os] || t.os, ...(t.flavors?.length ? [t.flavors.map(f => flavorLabel(t.os, f)).join(', ')] : []),
     ...(t.version ? [t.version.replace('>=', '≥').replace('<=', '≤')] : [])].join(' · ');
 
@@ -71,7 +71,7 @@ function initApplications(panel) {
       const osS = el('select', {}, ...Object.keys(known).map(v => el('option', { value: v, textContent: APP_OS[v] || v })));
       const t = { os: '', flavors: [] }; // the target being built; flavors come from the same dropdown as Application path rows
       const flavBox = el('span', {});
-      const other = el('input', { placeholder: 'Other… (distro IDs, space separated)' });
+      const other = el('input', { placeholder: 'Other distro ID (not a service name), e.g. nixos' });
       const ver = el('input', { placeholder: 'Version: 9, 22.04, >=8, >=8 <10' });
       const fill = () => { t.os = osS.value; t.flavors = []; flavBox.replaceChildren(flavorsDd(t, () => {})); };
       osS.onchange = fill; fill();
@@ -80,7 +80,7 @@ function initApplications(panel) {
         draw();
       } }));
       box.replaceChildren(el('div', { className: 'drow' },
-        ...(w.length ? w.map((t, i) => el('span', { className: 'apps-tag' }, tLabel(t), iconBtn('✕', 'Remove', () => { w.splice(i, 1); draw(); }, 'linkbtn')))
+        ...(w.length ? w.map((t, i) => el('span', { className: 'apps-tag' }, tLabel(t), tiBtn('trash', 'Remove', () => { w.splice(i, 1); draw(); }, 'linkbtn')))
           : [el('span', { className: 'muted', textContent: 'All OSes' })]),
         el('button', { className: 'linkbtn', textContent: '+ Target', onclick: () => { form.hidden = !form.hidden; } })), form, hint);
       const ids = hintIds();
@@ -125,7 +125,7 @@ function initApplications(panel) {
           inp(r, 'value', { className: 'mono', placeholder }),
           rx ? inp(r, 'regex', { className: 'mono apps-rx', placeholder: rx, title: 'Regex (optional)' }) : null,
           iconBtn('✓', 'Done', () => { if (filled(r)) { editing.delete(r); draw(); } }, 'icon'),
-          iconBtn('✕', 'Remove', () => { l.splice(l.indexOf(r), 1); draw(); }, 'icon danger'));
+          tiBtn('trash', 'Remove', () => { l.splice(l.indexOf(r), 1); draw(); }, 'icon danger'));
       }), el('button', { className: 'linkbtn', textContent: addLabel, onclick: () => {
         fold(l);
         const os = l.at(-1)?.when?.[0]?.os; // same OS as the last row; nothing else carried over
@@ -143,7 +143,7 @@ function initApplications(panel) {
   // ---------- type fields; for an app, `o` is its overrides and `base` the type (each group is opt-in) ----------
   function fields(o, base, redraw) {
     const tag = (key, sec) => { sec.dataset.feat = key; return sec; };
-    // Type (base = null): Path always; every other feature only once added (＋ buttons, like Deployments' steps), ✕ removes it.
+    // Type (base = null): Path always; every other feature only once added (＋ buttons, like Deployments' steps), the trash button removes it.
     // App (base = its type): only the features the type has, each with an "override" tick.
     const group = (key, title, body) => {
       const f = APP_FEATS[key], ic = f ? el('span', { className: 'apps-ficon', textContent: f.icon }) : null;
@@ -153,16 +153,16 @@ function initApplications(panel) {
         return tag(key, foldable(key, [cb, ic, el('b', { textContent: title })], key in o && body, 'dcard apps-feat'));
       }
       return tag(key, foldable(key, [ic, el('b', { textContent: title }), f?.hint ? el('small', { className: 'muted', textContent: f.hint }) : null, el('span', { className: 'grow' }),
-        f ? iconBtn('✕', `Remove ${title}`, () => { delete o[key]; redraw(); }, 'icon danger') : null], body, 'dcard apps-feat'));
+        f ? tiBtn('trash', `Remove ${title}`, () => { delete o[key]; redraw(); }, 'icon danger') : null], body, 'dcard apps-feat'));
     };
     // dup(x): the copy inserted right below x (a Duplicate button per item when given).
     const list = (arr, add, card, dup, key) => el('div', { className: 'apps-list' }, ...arr.map((x, i) => !editing.has(x) && filled(x)
       ? el('div', { className: 'apps-item apps-lab', title: 'Click to edit', onclick: e => { if (e.target.closest('button')) return; editing.add(x); redraw(); } },
-        el('div', { className: 'grow' }, featKids(o)[key][i]), iconBtn('✕', 'Remove', () => { arr.splice(i, 1); redraw(); }, 'icon danger'))
+        el('div', { className: 'grow' }, featKids(o)[key][i]), tiBtn('trash', 'Remove', () => { arr.splice(i, 1); redraw(); }, 'icon danger'))
       : el('div', { className: 'apps-item' }, card(x), el('div', { className: 'apps-itemacts' },
         iconBtn('✓', 'Done', () => { if (filled(x)) { editing.delete(x); redraw(); } }, 'icon'),
         dup ? iconBtn('⧉', 'Duplicate (same settings, no name)', () => { const n = dup(x); editing.add(n); arr.splice(i + 1, 0, n); redraw(); }, 'icon') : null,
-        iconBtn('✕', 'Remove', () => { arr.splice(i, 1); redraw(); }, 'icon danger')))),
+        tiBtn('trash', 'Remove', () => { arr.splice(i, 1); redraw(); }, 'icon danger')))),
     el('button', { className: 'linkbtn', textContent: '＋ Add', onclick: () => { fold(arr); const n = add(); editing.add(n); arr.push(n); redraw(); } }));
     const has = k => (base ? k in base : k in o);
     const svcCard = v => el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, inp(v, 'name', { placeholder: 'Name (optional), e.g. Web server' }),
@@ -178,7 +178,7 @@ function initApplications(panel) {
         const grip = el('span', { className: 'apps-grip', textContent: '⠿', title: 'Drag to reorder' });
         const row = el('div', { className: 'drow' }, grip, inp(v, 'value', { className: 'mono', placeholder: 'Value name, or (Default)' }),
           inp(v, 'alias', { placeholder: 'Alias (optional)' }), op, expect,
-          iconBtn('✕', 'Remove', () => { g.values.splice(i, 1); paint(); }, 'icon danger'));
+          tiBtn('trash', 'Remove', () => { g.values.splice(i, 1); paint(); }, 'icon danger'));
         grip.onmousedown = () => { row.draggable = true; }; // only the grip drags, so text in the inputs stays selectable
         grip.onmouseup = () => { row.draggable = false; };
         row.ondragstart = e => { from = i; e.dataTransfer.effectAllowed = 'move'; };
@@ -205,12 +205,13 @@ function initApplications(panel) {
         url: ['URL', () => [rows(v, 'url', `http://localhost:8080/${what.toLowerCase()}`, '+ URL', rx), note('Read on the server.')]],
       };
       const filledSrc = verSources(v);
+      const shownSrc = k => filledSrc[k] || openSecs.has(`${feat}:${k}`); // a source holding a value is always shown
       return el('div', { className: 'apps-ver' },
         el('div', { className: 'drow' }, ...Object.entries(sources).map(([k, [text]]) => el('button', {
-          className: 'apps-src' + (openSecs.has(`${feat}:${k}`) ? ' on' : ''), textContent: `${openSecs.has(`${feat}:${k}`) ? '▾' : '▸'} ${text}${filledSrc[k] ? ' •' : ''}`,
+          className: 'apps-src' + (shownSrc(k) ? ' on' : ''), textContent: `${shownSrc(k) ? '▾' : '▸'} ${text}${filledSrc[k] ? ' •' : ''}`,
           onclick: () => { openSecs[openSecs.has(`${feat}:${k}`) ? 'delete' : 'add'](`${feat}:${k}`); render(); } }))),
-        ...Object.entries(sources).filter(([k]) => openSecs.has(`${feat}:${k}`)).map(([k, [text, body]]) => el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, el('b', { textContent: text }), el('span', { className: 'grow' }),
-          iconBtn('✓', 'Done', () => { openSecs.delete(`${feat}:${k}`); render(); }, 'icon')), ...body())),
+        ...Object.entries(sources).filter(([k]) => shownSrc(k)).map(([k, [text, body]]) => el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, el('b', { textContent: text }), el('span', { className: 'grow' }),
+          filledSrc[k] ? null : iconBtn('✓', 'Done', () => { openSecs.delete(`${feat}:${k}`); render(); }, 'icon')), ...body())),
         v.regex ? lbl('Regex over the HTTP check\'s body', inp(v, 'regex', { className: 'mono' })) : null,
         el('small', { className: 'muted', textContent: 'Each source takes its first row that fits the server\'s OS. With several sources, the first that answers wins, in this order.' }));
     };
@@ -226,11 +227,11 @@ function initApplications(panel) {
       has('version') && group('version', 'Version', () => verForm(o.version, 'version', 'Version')),
       has('logs') && group('logs', 'Logs', () => list(o.logs, () => ({ id: uid(), name: '', path: [], when: [], mode: 'load', alert: { pattern: '', level: 'error' } }), l => {
         l.alert ||= { pattern: '', level: 'error' };
-        return el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, inp(l, 'name', { placeholder: 'Name, e.g. Server log', required: true }),
+        return el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, inp(l, 'name', { placeholder: 'File name, e.g. server.log', required: true }),
           sel(l, 'mode', { none: 'None', load: 'Load on connect', tail: 'Tail on connect', record: 'Record in background' }),
           inp(l.alert, 'pattern', { className: 'mono', placeholder: 'Alert pattern, e.g. ERROR|FATAL' }),
           sel(l.alert, 'level', { info: 'info', warn: 'warn', error: 'error' })),
-        rows(l, 'path', '{app}/logs/server.log', '+ Log path'), lbl('Only on', osSel(l, 'when')));
+        rows(l, 'path', 'Logs folder, e.g. {app}/logs', '+ Logs folder'), lbl('Only on', osSel(l, 'when')));
       }, l => ({ ...structuredClone(l), id: uid(), name: '' }), 'logs')),
       has('processes') && group('processes', 'Processes', () => list(o.processes, () => ({ id: uid(), name: '', cmdMatch: '', when: [], min: 1 }), p =>
         el('div', { className: 'apps-card' }, el('div', { className: 'drow' }, inp(p, 'name', { placeholder: 'Name' }),
@@ -283,8 +284,7 @@ function initApplications(panel) {
   };
   async function remove(kind, item) {
     if (!confirm(`Delete "${item.name}"?`)) return;
-    persist({ ...doc, [kind]: doc[kind].filter(x => x.id !== item.id),
-      ...(kind === 'families' ? { types: doc.types.map(t => (t.familyId === item.id ? { ...t, familyId: '' } : t)) } : {}) });
+    persist({ ...doc, [kind]: doc[kind].filter(x => x.id !== item.id) });
   }
   const bar = (item, kind, extra) => el('div', { className: 'dhead' }, el('span', { className: 'grow' }), extra,
     el('button', { className: 'primary', textContent: 'Save', onclick: () => { if (!String(item.name).trim()) return toast('Give it a name.', true);
@@ -292,11 +292,26 @@ function initApplications(panel) {
       if (item.rules) { item.rules.names = (item.rules.names || []).filter(x => String(x.value || '').trim()); if (!item.rules.when?.length) delete item.rules.when; } persist(upsert(kind, item)); } }),
     el('button', { textContent: 'Cancel', onclick: () => { cur = null; render(); } }));
 
+  // ---------- export / import ----------
+  async function exportApps() {
+    try { const p = await api.apps.exportFile(); if (p) toast(`Exported to ${p}`); } catch (e) { toast(cleanErr(e), true); }
+  }
+  async function importApps() {
+    try {
+      const r = await api.apps.importFile();
+      if (!r) return;
+      doc = { lists: [], ...r.doc }; render();
+      toast(`Imported ${r.added} application${r.added === 1 ? '' : 's'}${r.skipped ? `, ${r.skipped} already here` : ''}.`);
+    } catch (e) { toast(cleanErr(e), true); }
+  }
+  const fileBtns = () => [el('button', { textContent: 'Import…', title: 'Add applications from a file', onclick: importApps }),
+    el('button', { textContent: 'Export…', title: 'Save all applications to a file (without their servers)', onclick: exportApps })];
+
   // ---------- render ----------
   function render() {
     const tabs = el('nav', { className: 'apps-tabs' }, ...Object.entries(APP_TABS).map(([k, t]) =>
       el('button', { className: 'apps-tab' + (k === tab ? ' on' : ''), textContent: t, onclick: () => { tab = k; cur = null; render(); } })));
-    const body = cur ? typeEditor() : tab === 'apps' ? appsTab() : tab === 'types' ? typesTab() : familiesTab();
+    const body = cur ? typeEditor() : tab === 'apps' ? appsTab() : typesTab();
     root.replaceChildren(tabs, el('div', { className: 'apps-body' }, body));
   }
   const open = (kind, item) => { openSecs.clear(); if (!item.id) openSecs.add('head').add('path'); cur = { kind, item: kind === 'types' ? pruneFeats(structuredClone(item)) : structuredClone(item) }; render(); };
@@ -385,7 +400,7 @@ function initApplications(panel) {
   const grpsOf = list => [...groupTree([...new Set(list.map(s => s.group).filter(Boolean))], envs.parents), ...(list.some(s => !s.group) ? [UNG] : [])]; // their groups in tree order
 
   function appsTab() {
-    const appHit = a => !ui.q || [a.name, doc.families.find(f => f.id === a.familyId)?.name].join(' ').toLowerCase().includes(ui.q);
+    const appHit = a => !ui.q || a.name.toLowerCase().includes(ui.q);
     const srvOf = a => idsOf(a).map(id => servers.find(s => s.id === id)).filter(Boolean);
     const shownSrv = a => srvOf(a).filter(s => stateOk(s) && (appHit(a) || srvHit(s)));
     const list = doc.types.filter(a => appHit(a) || (ui.q && srvOf(a).some(srvHit))).sort((x, y) => x.name.localeCompare(y.name));
@@ -409,7 +424,7 @@ function initApplications(panel) {
       el('small', { className: 'cnt', textContent: String(srvOf(x).length) }), el('span', { className: 'chev', textContent: '›' }),
       acts(iconBtn('⟳', 'Check now', () => check(x)), iconBtn('✎', 'Edit', () => open('types', x)), iconBtn('⧉', 'Duplicate (no servers)', () => duplicate('types', x)),
         iconBtn('🗑', 'Delete', () => remove('types', x), 'icon danger'))],
-    () => { ui.app = x.id; ui.env = ui.group = null; render(); }, `${doc.families.find(f => f.id === x.familyId)?.name || 'No family'} · ${srvOf(x).length} servers`));
+    () => { ui.app = x.id; ui.env = ui.group = null; render(); }, `${srvOf(x).length} servers`));
     const col2 = envIds.map(id => { const e = envs.list.find(x => x.id === id), ids = mine.filter(s => envOfServer(s) === id).map(s => s.id);
       return item('envit' + (id === ui.env ? ' on' : ''), [el('span', { className: 'dot', style: `background:${e.color || 'var(--muted)'}` }),
         el('span', { className: 'g', textContent: `${envIcon(e)} ${e.name}` }), el('small', { className: 'cnt', textContent: String(ids.length) }),
@@ -434,7 +449,7 @@ function initApplications(panel) {
       .map(([value, textContent]) => el('option', { value, textContent })));
     st.value = ui.state; st.onchange = () => { ui.state = st.value; render(); };
     return el('div', { className: 'apps-srvtab' },
-      el('div', { className: 'dhead' }, q, st, el('span', { className: 'grow' }),
+      el('div', { className: 'dhead' }, q, st, el('span', { className: 'grow' }), ...fileBtns(),
         el('button', { className: 'primary', textContent: '＋ New application', onclick: () => open('types', blankType()) })),
       el('div', { className: 'envcols appcols' },
         el('div', { className: 'col' }, hd('Applications'), ...(col1.length ? col1 : [empty('No applications yet: ＋ New application.')])),
@@ -494,7 +509,7 @@ function initApplications(panel) {
 
 
   function typesTab() {
-    return el('div', {}, el('div', { className: 'dhead' }, el('button', { className: 'primary', textContent: '＋ New application', onclick: () => open('types', blankType()) })),
+    return el('div', {}, el('div', { className: 'dhead' }, el('button', { className: 'primary', textContent: '＋ New application', onclick: () => open('types', blankType()) }), el('span', { className: 'grow' }), ...fileBtns()),
       ...doc.types.map(t => el('div', { className: 'dcard' },
         el('div', { className: 'apps-line apps-click', title: 'Show / hide the configuration', onclick: e => { if (!e.target.closest('button')) toggle(t.id); } },
           el('b', { textContent: t.name }),
@@ -514,7 +529,7 @@ function initApplications(panel) {
       a.matched = ids; // preview only (main strips it on save)
       const names = ids.map(id => servers.find(x => x.id === id)?.name).filter(Boolean);
       preview.replaceChildren(el('b', { textContent: `${ids.length} server${ids.length === 1 ? '' : 's'} match now` }),
-        ...names.slice(0, 12).map(n => el('span', { className: 'apps-sbadge', textContent: n })), names.length > 12 ? el('small', { className: 'muted', textContent: `+${names.length - 12} more` }) : null);
+        ...names.slice(0, 12).map(n => el('span', { className: 'apps-sbadge', textContent: n })), ...(names.length > 12 ? [el('small', { className: 'muted', textContent: `+${names.length - 12} more` })] : []));
     }).catch(() => {});
     const nameRows = el('div', { className: 'apps-rlist' });
     const paintNames = () => nameRows.replaceChildren(...r.names.map((x, i) => !editing.has(x) && filled(x)
@@ -522,7 +537,7 @@ function initApplications(panel) {
       : el('div', { className: 'apps-row' },
       sel(x, 'mode', { contains: 'Name contains', exact: 'Exact name' }), inp(x, 'value', { placeholder: 'e.g. web-' }),
       iconBtn('✓', 'Done', () => { if (filled(x)) { editing.delete(x); paintNames(); } }, 'icon'),
-      iconBtn('✕', 'Remove', () => { r.names.splice(i, 1); paintNames(); refresh(); }, 'icon danger'))),
+      tiBtn('trash', 'Remove', () => { r.names.splice(i, 1); paintNames(); refresh(); }, 'icon danger'))),
     el('button', { className: 'linkbtn', textContent: '+ Name rule', onclick: () => { fold(r.names); const n = { mode: 'contains', value: '' }; editing.add(n); r.names.push(n); paintNames(); } }));
     paintNames();
     nameRows.addEventListener('input', refresh); nameRows.addEventListener('change', refresh);
@@ -532,13 +547,11 @@ function initApplications(panel) {
     os.addEventListener('click', () => setTimeout(refresh, 0)); // chips added / removed
     refresh();
 
-    const fam = doc.families.find(x => x.id === t.familyId);
-    const headSum = () => el('div', { className: 'apps-fsum' }, el('b', { textContent: t.name || '(no name)' }), badge(`⏱ every ${t.intervalSec || 300}s`), badge(fam ? `Family: ${fam.name}` : 'No family'),
+    const headSum = () => el('div', { className: 'apps-fsum' }, el('b', { textContent: t.name || '(no name)' }), badge(`⏱ every ${t.intervalSec || 300}s`),
       badge(`${ownIds(t).length} server${ownIds(t).length === 1 ? '' : 's'} by hand`));
     return el('div', { className: 'deditor' }, bar(t, 'types'),
       foldable('head', [el('span', { className: 'apps-ficon', textContent: '🧩' }), el('b', { textContent: 'Application' })], () => el('div', { className: 'apps-fbody' }, edLine('head', t.name, [...headSum().children], el('div', { className: 'drow' }, lbl('Name', inp(t, 'name', { placeholder: 'e.g. Java service' })),
-        lbl('Check every (s)', inp(t, 'intervalSec', { type: 'number', min: 10, className: 'num' })),
-        lbl('Family', sel(t, 'familyId', { '': '— none —', ...Object.fromEntries(doc.families.map(x => [x.id, x.name])) })))),
+        lbl('Check every (s)', inp(t, 'intervalSec', { type: 'number', min: 10, className: 'num' })))),
         el('small', { className: 'muted', textContent: `${ownIds(t).length} servers picked by hand: add or remove them in Application - Servers (＋ Add servers).` })), 'dcard'),
       ...fields(t, null, render),
       foldable('rules', [el('span', { className: 'apps-ficon', textContent: '🎯' }), el('b', { textContent: 'Assign servers automatically' }),
@@ -546,13 +559,6 @@ function initApplications(panel) {
         lbl('OS type', os), el('div', { className: 'apps-f' }, el('small', { className: 'muted', textContent: 'Server name' }), nameRows),
         edLine('ips', r.ips.length, [el('small', { className: 'muted', textContent: 'IP' }), ...r.ips.map(x => el('code', { textContent: x }))],
           lbl('IP — one per line: an address, a CIDR (10.0.0.0/24) or a range (10.0.0.10-10.0.0.40)', ips)), preview), 'dcard apps-feat'));
-  }
-  function familiesTab() {
-    const fam = structuredClone(doc.families);
-    return el('div', { className: 'dcard' }, ...fam.map((f, i) => el('div', { className: 'drow' }, inp(f, 'name', { placeholder: 'Family name' }),
-      iconBtn('✕', 'Remove', () => remove('families', doc.families[i]), 'icon danger'))),
-    el('div', { className: 'drow' }, el('button', { textContent: '＋ Add family', onclick: () => { fam.push({ id: uid(), name: '' }); persist({ ...doc, families: fam }); } }),
-      el('button', { className: 'primary', textContent: 'Save', onclick: () => persist({ ...doc, families: fam.filter(f => f.name.trim()) }) })));
   }
 
   let paintQueued = false;
