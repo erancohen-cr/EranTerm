@@ -189,6 +189,39 @@ function buildRdp({ host, port, username, domain }) {
 }
 
 // Remote directory as a shell word: "~" / "~/x" expand to $HOME, everything else is quoted literally.
+// ---- upload permissions (file manager, non-Windows servers) ----
+// perms: null (server defaults), { keep: true } (the local permissions) or { mode: '644' } (these, as octal).
+const permMode = perms => (perms && /^[0-7]{3}$/.test(perms.mode) ? parseInt(perms.mode, 8) : null);
+// Folders get x wherever r is set, so a chosen 644 still lets you open them (755); like chmod's X.
+const dirMode = m => m | ((m & 0o444) >> 2);
+// Windows has no Unix modes: Node reports every file there as 0666, so "keep" would make uploads writable by everyone.
+const usablePerms = (perms, platform) => (platform === 'win32' && perms?.keep ? null : perms);
+// Remote command that unpacks a folder upload (tar.gz on stdin) into dir. { mode } is applied afterwards, see chmodCmd.
+function untarCmd(dir, perms) {
+  const d = remoteDir(dir);
+  return `mkdir -p ${d} && tar ${perms?.keep ? 'xzpf' : 'xzf'} - -C ${d}`; // p: the local permissions, not the server's umask
+}
+// What a folder upload contains, as paths from its parent ('./dist/a.js'), so only these get the chosen mode and not
+// files the server already had in that folder. Symlinks are left out: chmod would change the file they point to.
+// Folders come deepest first, so a mode that locks a folder can't block the ones inside it.
+function uploadEntries(local) {
+  const fs = require('fs'), path = require('path');
+  const files = [], dirs = [];
+  const walk = (abs, rel) => {
+    dirs.unshift(rel);
+    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(path.join(abs, e.name), `${rel}/${e.name}`);
+      else if (e.isFile()) files.push(`${rel}/${e.name}`);
+    }
+  };
+  if (fs.lstatSync(local).isDirectory()) walk(local, `./${path.basename(local)}`);
+  return { files, dirs };
+}
+// Remote command that sets mode on the paths (relative to dir) it reads from stdin, separated by NUL.
+const chmodCmd = (dir, mode) => `cd ${remoteDir(dir)} && xargs -0 chmod ${mode.toString(8).padStart(3, '0')}`;
+// Action Log wording.
+const permsNote = perms => (perms?.keep ? ' (permissions kept)' : permMode(perms) !== null ? ` (permissions ${perms.mode})` : '');
+
 function remoteDir(d) {
   d = String(d ?? '').trim() || '~';
   if (d === '~') return '"$HOME"';
@@ -386,19 +419,7 @@ function menuOrder(items) {
   return sorted.flatMap((it, i) => (i && rank(it)[0] !== rank(sorted[i - 1])[0] ? [{ sep: true }, it] : [it]));
 }
 
-// Scripts panel "Show only OS-related": the tags that fit these servers' OS. null = an OS is unknown, so show all.
-const LINUX_DISTROS = ['ubuntu', 'debian', 'rhel', 'redhat', 'centos', 'rocky', 'almalinux', 'fedora', 'amzn', 'ol', 'sles', 'suse', 'opensuse', 'alpine', 'arch'];
-const OS_SCRIPT_TAGS = { linux: ['linux'], windows: ['windows', 'win'], macos: ['mac', 'macos', 'osx', 'darwin'] };
-function osScriptTags(list) {
-  if (!list.length || !list.every(s => OS_SCRIPT_TAGS[s?.os])) return null;
-  return new Set(list.flatMap(s => {
-    if (s.os !== 'linux') return OS_SCRIPT_TAGS[s.os];
-    // its own distro and the ones it is like; a distro not detected yet matches any
-    const own = `${s.osFlavor || ''} ${s.osLike || ''}`.toLowerCase().split(/\s+/).filter(Boolean);
-    return ['linux', ...(own.length ? own : LINUX_DISTROS)];
-  }));
-}
-if (typeof module !== 'undefined') module.exports = { menuOrder, osScriptTags,
+if (typeof module !== 'undefined') module.exports = { permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, menuOrder,
   arrange, moveId,
   cleanParents, groupPath, groupsUnder, groupTree,
   histPolicy, pruneHist, mergeVcHist, histRows, histView, histCsv,
