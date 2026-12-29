@@ -21,6 +21,7 @@ const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
 const { shq, buildRdp, remoteDir, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
+const { NOTES, splashFor } = require('./releasenotes');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
 const vcenter = require('./vcenter');
@@ -454,13 +455,21 @@ ipcMain.handle('menu:popup', (e, items) => new Promise(res => {
     : { label: i.label, enabled: i.enabled !== false, click: () => { picked = i.id; } })))
     .popup({ window: BrowserWindow.fromWebContents(e.sender), callback: () => setImmediate(() => res(picked)) });
 }));
-function showVersion() {
-  dialog.showMessageBox(win, {
-    message: `EranTerm ${app.getVersion()}`,
-    detail: `Electron ${process.versions.electron} · Chromium ${process.versions.chrome} · Node ${process.versions.node}`,
-    buttons: ['OK', 'Check for Updates…'],
-  }).then(r => { if (r.response === 1) checkUpdates(true); });
+// Help → Version and the after-upgrade splash: one window in the page. version.json is this computer's own
+// (not settings.json: nothing here belongs in the Google backup).
+let splash = null; // due on this start; handed to the page once
+function noteUpgrade() {
+  const seen = readJson('version.json', {}).seen || '';
+  const existing = ['servers.json', 'settings.json'].some(f => fs.existsSync(dataFile(f)));
+  splash = splashFor({ seen, existing, current: app.getVersion() });
+  if (seen !== app.getVersion()) try { writeJson('version.json', { seen: app.getVersion() }); } catch (e) { console.warn(`version.json: ${e.message}`); }
 }
+ipcMain.handle('notes:get', (_e, start) => {
+  const due = start ? splash : null;
+  if (start) splash = null;
+  const v = process.versions;
+  return { ...NOTES, splash: due, current: app.getVersion(), runtime: `Electron ${v.electron} · Chromium ${v.chrome} · Node ${v.node}` };
+});
 // Plugins menu: optional features the user switches on. The renderer holds the choice and reports it here.
 const PLUGINS = [['vcenter', 'vCenter'], ['parallels', 'Parallels Desktop'], ['docker', 'Docker'], ['screens', 'GNU Screen'], ['sniffer', 'Sniffer'], ['apps', 'Applications']];
 let pluginsOn = {};
@@ -485,7 +494,7 @@ function buildMenu() {
     { label: 'Plugins', submenu: PLUGINS.map(([id, label]) => ({ id: `plugin-${id}`, label, type: 'checkbox', checked: !!pluginsOn[id], click: m => send('ui:plugin', id, m.checked) })) },
     { role: 'windowMenu' },
     { role: 'help', submenu: [
-      { label: `Version ${app.getVersion()}`, click: showVersion },
+      { label: `Version ${app.getVersion()}`, click: () => send('ui:version') },
       { label: 'User Manual', accelerator: 'F1', click: () => openManual() },
       { label: 'Privacy Policy', click: () => openManual('', 'privacy.html') },
       { label: 'Terms & Conditions', click: () => openManual('', 'terms.html') },
@@ -3214,6 +3223,7 @@ ipcMain.handle('team:copyToPersonal', (_e, kind, id) => {
 ipcMain.handle('feedback:send', () => { throw new Error('Feedback is coming in the next version of EranTerm.'); });
 
 app.whenReady().then(async () => {
+  noteUpgrade(); // first, before anything writes settings.json on a fresh install
   sweepCaps();
   powerMonitor.on('lock-screen', onScreenLock);
   powerMonitor.on('unlock-screen', stopAwake);

@@ -239,6 +239,7 @@ contextBridge.exposeInMainWorld('api', {
     setGlobals: v => ipcRenderer.invoke('scripts:setGlobals', v),
   },
   help: { manual: hash => ipcRenderer.invoke('help:manual', hash) },
+  notes: { get: start => ipcRenderer.invoke('notes:get', start), onOpen: on('ui:version') }, // What's new / Help → Version
   deploy: {
     list: () => ipcRenderer.invoke('deploy:list'),
     save: d => ipcRenderer.invoke('deploy:save', d),

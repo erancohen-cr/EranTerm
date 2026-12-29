@@ -1,0 +1,17 @@
+// What's new: shown once on the first open after an upgrade, and in Help → Version.
+// Update `version` (the release being prepared = package.json + 1 patch) and `items` with every release worth
+// announcing; a release that leaves them alone shows no splash.
+const NOTES = {
+  version: '0.1.34',
+  items: [
+    { icon: '⇄', isNew: true, title: 'Sniffer plugin', text: "Capture a server's packets from its tab. Decodes common protocols, follows TCP streams, saves .pcap or opens in Wireshark. Turn on in Plugins > Sniffer." },
+    { icon: '▦', title: 'Applications: import and export', text: "Share application definitions as a JSON file. Nothing existing is overwritten. Log paths are folders now, and the editor's Save bar stays on top." },
+    { icon: '≡', title: 'Scripts filtered by OS', text: '"Show only OS-related" matches scripts to your servers. Built-in scripts are now off until you tick them.' },
+  ],
+};
+const newer = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
+// seen: the version that last ran here ('' = not recorded); existing: this computer already had EranTerm data.
+// Returns { from } when the splash is due, else null. Never on a fresh install.
+const splashFor = ({ seen, existing, current, notes = NOTES.version }) =>
+  (seen || existing) && !newer(notes, current) && (!seen || newer(notes, seen)) ? { from: seen } : null;
+module.exports = { NOTES, splashFor };

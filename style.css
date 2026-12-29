@@ -236,6 +236,14 @@ dialog label { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8
 dialog label.row { flex-direction: row; align-items: center; gap: 6px; }
 dialog label.row input { width: auto; }
 dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; margin: 12px 0 0; }
+dialog#notesDlg { width: 520px; }
+#notesDlg h3 { margin: 0 0 4px; }
+#notesDlg .hint { margin: 0 0 8px; }
+#notesDlg .note { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+#notesDlg .note p { margin: 2px 0 0; color: var(--dim); line-height: 1.45; }
+#notesDlg .ni { color: var(--accent); font-size: 18px; width: 20px; text-align: center; flex: none; }
+#notesDlg .new { color: var(--accent); background: var(--accent-dim); border-radius: 6px; padding: 1px 7px; margin-left: 6px; font-size: 11px; }
+#notesLeft { margin-right: auto; }
 
 /* ---------- foldable side menus ---------- */
 .side { position: relative; z-index: 2; transition: width .15s ease; width: var(--side-w, 220px); }

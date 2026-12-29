@@ -112,6 +112,28 @@ function toast(msg, isErr = false, links = []) {
   $('#ftUpd').onclick = () => api.update.offer();
 }
 
+// What's new: the splash on the first open after an upgrade, and Help → Version (same list).
+async function showNotes(start) {
+  const n = await api.notes.get(start);
+  const dlg = $('#notesDlg');
+  if ((start && !n.splash) || dlg.open) return;
+  $('#notesTitle').textContent = start ? `What's new in EranTerm ${n.version}` : `EranTerm ${n.current}`;
+  $('#notesSub').textContent = !start ? n.runtime : n.splash.from ? `You upgraded from ${n.splash.from}` : '';
+  $('#notesSub').hidden = !$('#notesSub').textContent;
+  $('#notesHead').hidden = start;
+  $('#notesHead').textContent = n.version === n.current ? "What's new in this version" : `What's new in ${n.version}`;
+  $('#notesList').replaceChildren(...n.items.map(i => el('div', { className: 'note' },
+    el('span', { className: 'ni', textContent: i.icon }),
+    el('div', {}, el('b', { textContent: i.title }), i.isNew ? el('span', { className: 'new', textContent: 'New' }) : '',
+      el('p', { textContent: i.text })))));
+  $('#notesLeft').textContent = start ? 'User manual' : 'Check for Updates…';
+  $('#notesLeft').onclick = () => (start ? api.help.manual('') : api.update.check());
+  $('#notesOk').textContent = start ? 'Got it' : 'OK';
+  dlg.showModal();
+}
+api.notes.onOpen(() => showNotes(false));
+showNotes(true);
+
 // Less mode: a how-to the first times (until "Don't show me again"); everything is also in the manual.
 function showLessHelp(done) {
   try { if (localStorage.getItem('lessHelp') === 'off') return; } catch { /* shown */ }
