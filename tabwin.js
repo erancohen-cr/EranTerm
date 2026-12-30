@@ -22,11 +22,19 @@ for (const node of [document.documentElement, document.body]) mirror.observe(nod
 
 const refitView = v => { for (const [term, refit] of allTerms) if (v.root.contains(term.element)) refit(); };
 
+// With more than one window, each is named after its first tab: that tells them apart in the Dock menu / taskbar.
+function retitle() {
+  const title = ids => (frames.length && ids.length ? `EranTerm — ${views.get(ids[0])?.server.name}` : 'EranTerm');
+  document.title = title([...$('#tabs').querySelectorAll('.tab[data-sid]')].map(t => t.dataset.sid));
+  for (const f of frames) f.doc.title = title(frameTabIds(f));
+}
+const titles = new MutationObserver(retitle); // tabs added, closed, moved or reordered
+titles.observe($('#tabs'), { childList: true });
+
 function newFrame(x, y) {
   const win = window.open('', `srvwin${++frameNo}`, `width=1200,height=760,left=${Math.round(x)},top=${Math.round(y)},resizable=yes`);
   if (!win) return null;
   const doc = win.document;
-  doc.title = 'EranTerm';
   // ready: a terminal moved in before the styles would be fitted to a few columns, which wrecks its screen
   const ready = Promise.all([...document.querySelectorAll('link[rel="stylesheet"]')].map(({ href }) => new Promise(done => {
     doc.head.append(el('link', { rel: 'stylesheet', href, onload: done, onerror: done }));
@@ -39,6 +47,7 @@ function newFrame(x, y) {
   popDocs.add(doc);
   frames.push(f);
   dragReorder(strip, '.tab', saveTabs);
+  titles.observe(strip, { childList: true });
   win.addEventListener('resize', () => frameTabIds(f).forEach(sid => refitView(views.get(sid))));
   // Closing the window puts its tabs back in the main one; nothing disconnects.
   win.addEventListener('pagehide', () => {
