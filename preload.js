@@ -98,7 +98,7 @@ contextBridge.exposeInMainWorld('api', {
     publish: (kind, id) => ipcRenderer.invoke('team:publish', kind, id), // kind: server|script|deployment|vars
     copyToPersonal: (kind, id) => ipcRenderer.invoke('team:copyToPersonal', kind, id),
   },
-  update: { get: () => ipcRenderer.invoke('update:get'), check: () => ipcRenderer.invoke('update:check'), offer: () => ipcRenderer.invoke('update:offer'), onAvailable: on('update:available') }, // newer version found: { version, downloaded }
+  update: { get: () => ipcRenderer.invoke('update:get'), check: () => ipcRenderer.invoke('update:check'), cancel: () => ipcRenderer.invoke('update:cancel'), install: () => ipcRenderer.invoke('update:install'), download: () => ipcRenderer.invoke('update:download'), onState: on('update:state'), onOpen: on('ui:update') }, // state: see updater.js
   mute: { list: () => ipcRenderer.invoke('mute:list'), set: (ids, on) => ipcRenderer.invoke('mute:set', ids, on) }, // per-server notification mute
   chist: { // command History panel undocked into its own window (cmdhist.html); key: LOCAL or a server id
     open: (key, title, bounds) => ipcRenderer.invoke('chist:open', key, title, bounds),

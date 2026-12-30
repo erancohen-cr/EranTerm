@@ -46,6 +46,10 @@ test('pick: first match wins', () => {
   assert.equal(A.pick(list, winSrv), 'c');
   assert.equal(A.pick([{ when: [{ os: 'macos' }], value: 'x' }], amzn), undefined);
 });
+test('foldLists: an app on a shared list gets those servers itself', () => {
+  const out = require('./apps').foldLists({ lists: [{ id: 'l', serverIds: ['s2'] }], types: [{ id: 'a', listId: 'l', serverIds: ['old'] }, { id: 'b', listId: null, serverIds: ['s1'] }] });
+  assert.deepStrictEqual(out, { types: [{ id: 'a', serverIds: ['s2'] }, { id: 'b', serverIds: ['s1'] }] });
+});
 test('KNOWN_OS lists', () => {
   assert.ok(A.KNOWN_OS.linux.families.some(f => f.key === '~rhel'));
   assert.ok(A.KNOWN_OS.linux.flavors.some(f => f.key === 'amzn'));

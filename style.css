@@ -237,6 +237,13 @@ dialog label.row { flex-direction: row; align-items: center; gap: 6px; }
 dialog label.row input { width: auto; }
 dialog menu { display: flex; justify-content: flex-end; gap: 6px; padding: 0; margin: 12px 0 0; }
 dialog#notesDlg { width: 520px; }
+dialog#updDlg { width: 460px; }
+#updDlg h3 { margin: 0 0 4px; }
+#updBar { width: 100%; accent-color: var(--accent); }
+#updSteps { color: var(--muted); padding-left: 20px; line-height: 1.7; }
+#updSteps .now { color: var(--fg); font-weight: 600; }
+#updSteps .done::after { content: " ✓"; color: var(--accent); }
+#updCancel { margin-right: auto; }
 #notesDlg h3 { margin: 0 0 4px; }
 #notesDlg .hint { margin: 0 0 8px; }
 #notesDlg .note { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -638,6 +645,7 @@ td.state .av { width: 10px; height: 10px; vertical-align: middle; }
 .hotv { color: var(--warn); font-weight: 600; }
 .pkill { color: var(--error); border-color: #f0525255; padding: 3px 7px; }
 #actDlg { width: 460px; }
+#actDlg .actOk:disabled { opacity: .4; cursor: default; }
 .actBody .actcmd { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; word-break: break-all; }
 .actBody input.num { width: 80px; }
 .yamlsrc { display: flex; gap: 8px; }
@@ -1907,7 +1915,6 @@ button.icon.star.on .ti { fill: currentColor; }
 .appcols .srvit .apps-chip { flex: none; }
 .appcols .srvit .ip { flex: none; }
 .appcols .pad { padding: 4px 8px; }
-.apps-lbadge { color: var(--accent) !important; }
 .apps-src { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .apps-src label.row { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 .apps-src input:not([type]) { width: 180px; }

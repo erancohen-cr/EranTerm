@@ -271,7 +271,7 @@ function initApplications(panel) {
 
   // ---------- load / save ----------
   async function load() {
-    try { [doc, known] = await Promise.all([api.apps.list(), api.apps.known()]); doc.lists ||= []; } catch (e) { toast(cleanErr(e), true); }
+    try { [doc, known] = await Promise.all([api.apps.list(), api.apps.known()]); } catch (e) { toast(cleanErr(e), true); }
     render();
   }
   async function persist(next) {
@@ -376,20 +376,15 @@ function initApplications(panel) {
       tiles.length ? el('div', { className: 'apps-stiles' }, ...tiles) : el('p', { className: 'muted', textContent: 'Nothing configured yet — Edit to add features.' }));
   }
   // Duplicate: same settings, new id, "<name> - copy"; an app copy is bound to no servers.
-  const duplicate = (kind, item) => persist(upsert(kind, { ...structuredClone(item), id: '', name: `${item.name} - copy`, ...(kind === 'types' ? { serverIds: [], listId: '', rules: {} } : {}) }));
+  const duplicate = (kind, item) => persist(upsert(kind, { ...structuredClone(item), id: '', name: `${item.name} - copy`, ...(kind === 'types' ? { serverIds: [], rules: {} } : {}) }));
 
   // ---------- Application - Servers: Applications › Environments › Groups › Servers (like the Environments page) ----------
-  // An app's servers are its own (direct) or an Servers List shared by several apps (app.listId).
   const ui = { app: null, env: null, group: null, q: '', state: 'all' };
-  // own = picked by hand (or its Servers List); idsOf = own + the servers its rules match now (a.matched, computed in main).
-  const ownIds = a => (a.listId ? doc.lists.find(l => l.id === a.listId)?.serverIds : a.serverIds) || [];
+  // own = picked by hand; idsOf = own + the servers its rules match now (a.matched, computed in main).
+  const ownIds = a => a.serverIds || [];
   const matchedOf = a => a.matched || doc.apps?.find(x => x.id === a.id)?.matched || []; // computed in main (apps:list)
   const idsOf = a => [...new Set([...ownIds(a), ...matchedOf(a)])];
-  const setIds = (a, ids) => {
-    const l = a.listId && doc.lists.find(x => x.id === a.listId);
-    persist(l ? { ...doc, lists: doc.lists.map(x => (x === l ? { ...l, serverIds: ids } : x)) }
-      : { ...doc, types: doc.types.map(x => (x.id === a.id ? { ...x, serverIds: ids } : x)) });
-  };
+  const setIds = (a, ids) => persist({ ...doc, types: doc.types.map(x => (x.id === a.id ? { ...x, serverIds: ids } : x)) });
   const stateOk = s => { // same states as All Servers
     const st = avail[s.id]?.server;
     return ui.state === 'all' || (ui.state === 'up' ? st === 'up' : ui.state === 'down' ? st && st !== 'up' : !st);
@@ -420,7 +415,6 @@ function initApplications(panel) {
 
     const col1 = list.map(x => item('appit' + (x.id === ui.app ? ' on' : ''), [
       el('span', { className: 'g', textContent: x.name }),
-      x.listId ? el('small', { className: 'apps-lbadge', textContent: '☰', title: `Uses the list ${doc.lists.find(l => l.id === x.listId)?.name || '?'}` }) : null,
       el('small', { className: 'cnt', textContent: String(srvOf(x).length) }), el('span', { className: 'chev', textContent: '›' }),
       acts(iconBtn('⟳', 'Check now', () => check(x)), iconBtn('✎', 'Edit', () => open('types', x)), iconBtn('⧉', 'Duplicate (no servers)', () => duplicate('types', x)),
         iconBtn('🗑', 'Delete', () => remove('types', x), 'icon danger'))],

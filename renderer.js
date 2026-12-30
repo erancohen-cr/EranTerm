@@ -100,16 +100,55 @@ function toast(msg, isErr = false, links = []) {
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
-// Footer, right side: this version, and a link when a newer one was found (opens the update message: Download / Later).
+// Footer, right side: this version and the update status; clicking it (or Help → Check for Updates…) opens the window.
 {
   api.settings.get().then(s => { $('#ftVer').textContent = `v${s.version}`; });
-  const paint = u => {
-    $('#ftUpd').hidden = !u;
-    if (u) $('#ftUpd').textContent = u.downloaded ? `v${u.version} ready to install` : `v${u.version} available`;
+  const dlg = $('#updDlg'), main = $('#updMain'), stop = $('#updCancel');
+  const mb = n => `${(n / 1048576).toFixed(1)} MB`;
+  // phase -> footer text, window headline, next steps, step reached (1 check, 2 download, 3 install), buttons
+  const VIEW = {
+    idle: () => ({ head: 'Not checked yet in this session.', main: ['Check now', 'check'] }),
+    dev: () => ({ head: 'Updates work only in the installed app.', help: 'This is a development build.' }),
+    checking: () => ({ foot: 'Checking for updates…', head: 'Checking for a newer version…', step: 1 }),
+    current: () => ({ head: 'You are up to date.', main: ['Check again', 'check'] }),
+    available: u => ({ foot: `v${u.version} available`, head: `Version ${u.version} is available.`, step: 2, main: [u.inApp ? 'Update' : 'Download', 'download'],
+      help: u.inApp ? 'Press Update: EranTerm downloads it, then you choose when to restart the application.'
+        : 'Press Download to open the release page, get the new .dmg, quit EranTerm and drag it into Applications.' }),
+    downloading: u => ({ foot: `Downloading v${u.version}: ${u.percent}%`, head: `Downloading version ${u.version}: ${u.percent}%`, step: 2, stop: 'Cancel download',
+      help: 'You can close this window and keep working; the download continues in the background. When it finishes, you choose when to restart the application.' }),
+    ready: u => ({ foot: `v${u.version} ready to install`, head: `Version ${u.version} is downloaded and ready.`, step: 3, main: ['Restart Application', 'install'], stop: "Don't install on quit",
+      help: 'Press Restart Application to install (only EranTerm restarts, not your computer; open sessions close), or keep working: it installs when you quit.' }),
+    deferred: u => ({ foot: `v${u.version} not installed`, head: `Version ${u.version} is downloaded but will not install on quit.`, step: 3, main: ['Restart Application', 'install'],
+      help: 'Press Restart Application whenever you want to install it.' }),
+    cancelled: u => ({ foot: 'Update cancelled', head: `The download of version ${u.version} was cancelled.`, main: ['Download again', 'download'],
+      help: 'Automatic checks will not download it again until you restart EranTerm.' }),
+    error: u => ({ foot: 'Update failed', head: u.version ? `The download of version ${u.version} failed.` : 'Could not check for updates.',
+      main: u.version ? ['Try again', 'download'] : ['Check again', 'check'], help: u.error }),
   };
+  const paint = u => {
+    const v = VIEW[u.phase](u);
+    // A running download always shows; other notices follow Settings → Updates → Application footer.
+    $('#ftUpd').hidden = !v.foot || (!u.footer && u.phase !== 'downloading');
+    $('#ftUpd').textContent = v.foot || '';
+    $('#updHead').textContent = v.head;
+    $('#updNow').textContent = `Installed version: ${u.current}`;
+    $('#updBar').hidden = $('#updSize').hidden = u.phase !== 'downloading';
+    $('#updBar').value = u.percent || 0;
+    $('#updSize').textContent = u.total ? `${mb(u.transferred)} of ${mb(u.total)} · ${mb(u.speed)}/s` : 'Starting…';
+    $('#updSteps').hidden = !v.step;
+    [...$('#updSteps').children].forEach((li, i) => { li.className = i + 1 < v.step ? 'done' : i + 1 === v.step ? 'now' : ''; });
+    $('#updHelp').textContent = v.help || '';
+    stop.hidden = !v.stop;
+    stop.textContent = v.stop || '';
+    main.hidden = !v.main;
+    if (v.main) { main.textContent = v.main[0]; main.onclick = () => api.update[v.main[1]](); }
+  };
+  const open = () => { api.update.get().then(paint); if (!dlg.open) dlg.showModal(); };
   api.update.get().then(paint);
-  api.update.onAvailable(paint);
-  $('#ftUpd').onclick = () => api.update.offer();
+  api.update.onState(paint);
+  api.update.onOpen(open);
+  stop.onclick = () => api.update.cancel();
+  $('#ftUpd').onclick = open;
 }
 
 // What's new: the splash on the first open after an upgrade, and Help → Version (same list).
@@ -2603,7 +2642,7 @@ const BK_LABELS = { aiProvider: 'AI provider', autoUpdate: 'Automatic updates', 
 function renderBkSettings() {
   const f = bkData.files || {}, n = v => (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 0);
   const counts = [['Servers', f['servers.json']], ['Groups', f['groups.json']], ['Environments', f['environments.json']?.envs], ['Saved users', f['users.json']],
-    ['Scripts', f['scripts.json']], ['Script parameters', f['scriptvars.json']], ['Deployments', f['deployments.json']], ['Application lists', f['applications.json']?.lists]];
+    ['Scripts', f['scripts.json']], ['Script parameters', f['scriptvars.json']], ['Deployments', f['deployments.json']]];
   const flat = (o, pre = '') => Object.entries(o || {}).flatMap(([k, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? flat(v, pre + k + '.') : [[pre + k, v]]));
   const label = k => BK_LABELS[k] || (/^ai\.(.+)\.model$/.exec(k) ? `AI model (${RegExp.$1})` : k.split('.').pop().replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()));
   const val = (k, v) => (typeof v === 'boolean' ? el('span', { className: 'pill ' + (v ? 'on' : 'off'), textContent: v ? 'On' : 'Off' })
@@ -4656,23 +4695,29 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     }
     v.paintApps();
   }
-  // Adds this server to an application's own servers, then checks it here only (main's save queues just this server). Apps on a shared Servers List are
-  // left out: adding to the list would bind every app that uses it.
+  // Adds this server to an application's servers, then checks it here only (main's save queues just the newly bound server).
   async function assignApp(doc, mine) {
-    const free = doc.apps.filter(a => !mine.includes(a)).sort((x, y) => x.name.localeCompare(y.name));
-    if (!free.length) return toast(doc.apps.length ? 'Every application is already bound to this server.' : 'No applications yet. Add one in Applications.');
-    const pick = el('select', {}, ...free.map(a => {
-      const list = a.listId && (doc.lists || []).find(l => l.id === a.listId);
-      return el('option', { value: a.id, disabled: !!list, textContent: a.name + (list ? ` (uses the list "${list.name}")` : '') });
-    }));
-    pick.value = free.find(a => !a.listId)?.id || '';
-    if (!pick.value) return toast('Those applications use a Servers List: add the server to the list in Applications.', true);
-    if (!(await ask({ title: `Assign ${s.name} to an application`, ok: 'Assign', body: [pick, 'Only this server is added and checked.'] }))) return;
+    if (!doc.apps.length) return toast('No applications yet. Add one in Applications.');
+    const all = [...doc.apps].sort((x, y) => x.name.localeCompare(y.name));
+    const pick = el('select', { size: Math.min(Math.max(all.length, 3), 8) }, ...all.map(a => el('option', { value: a.id, disabled: mine.includes(a), textContent: a.name + (mine.includes(a) ? ' (already on this server)' : '') })));
+    pick.value = all.find(a => !mine.includes(a))?.id || '';
+    if (!(await ask({ title: `Assign ${s.name} to an application`, ok: 'Assign', okDisabled: !pick.value, body: [pick, 'Only this server is added and checked.'] })) || !pick.value) return;
     const id = pick.value;
     try {
       await api.apps.save({ ...doc, types: doc.types.map(t => (t.id === id ? { ...t, serverIds: [...new Set([...(t.serverIds || []), s.id])] } : t)) });
     } catch (e) { return toast(cleanErr(e), true); }
-    toast(`${s.name} assigned to ${free.find(a => a.id === id).name}. Checking it…`); // the save queues a check of this server only
+    toast(`${s.name} assigned to ${all.find(a => a.id === id).name}. Checking it…`); // the save queues a check of this server only
+    v.paintApps();
+  }
+  // Removes this server from an application (main then drops its status here). One the app's rules pick can't be removed this way: it would just come back.
+  async function unassignApp(doc, a) {
+    if ((a.matched || []).includes(s.id)) return toast(`${a.name} picks ${s.name} by its rules: change them in Applications.`, true);
+    if (!(await ask({ title: `Unassign ${s.name} from ${a.name}`, ok: 'Unassign', danger: true, body: ['Only this server is removed. Its status for this application is cleared.'] }))) return;
+    try {
+      await api.apps.save({ ...doc, types: doc.types.map(t => (t.id === a.id ? { ...t, serverIds: (t.serverIds || []).filter(id => id !== s.id) } : t)) });
+    } catch (e) { return toast(cleanErr(e), true); }
+    toast(`${s.name} unassigned from ${a.name}.`);
+    await refreshServers(); // the stored status is gone
     v.paintApps();
   }
   // Registry section of a card: a sub section per folder (click its name to copy), its values with an info button each.
@@ -4695,9 +4740,9 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   }
   v.paintApps = async () => {
     if (!featureOn('apps') || s.local || q('.panel.sapps').hidden) return; // painted when shown
-    const doc = await api.apps.list().catch(() => null) || { apps: [], types: [], lists: [] };
+    const doc = await api.apps.list().catch(() => null) || { apps: [], types: [] };
     const cur = servers.find(x => x.id === s.id) || s;
-    const ids = a => [...((a.listId ? (doc.lists || []).find(l => l.id === a.listId)?.serverIds : a.serverIds) || []), ...(a.matched || [])]; // + rule matches
+    const ids = a => [...(a.serverIds || []), ...(a.matched || [])]; // + rule matches
     const mine = doc.apps.filter(a => ids(a).includes(s.id)).sort((x, y) => x.name.localeCompare(y.name));
     const names = Object.fromEntries(doc.apps.map(a => [a.id, a.name]));
     q('.sacount').textContent = mine.length ? `${mine.length} on this server` : '';
@@ -4733,7 +4778,8 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
           el('span', { className: 'sadot' }),
           el('div', { className: 'satitle' }, el('b', { textContent: a.name }), el('small', { textContent: i.os ? APP_OS_NAME[i.os] || i.os : '' })),
           el('span', { className: 'apill ' + (i.status || 'none'), textContent: i.status || 'not checked' }),
-          iconBtn('⟳', 'Check now', () => checkApps([a.id]), 'icon saref')),
+          iconBtn('⟳', 'Check now', () => checkApps([a.id]), 'icon saref'),
+          iconBtn('✕', 'Unassign this server', () => unassignApp(doc, a), 'icon saref')),
         issues.length ? el('div', { className: 'saissues' }, ...issues.map(t => el('span', { textContent: t }))) : null,
         // Tiles only for what this application has configured (its type + this app's overrides).
         i.at ? el('div', { className: 'satiles' },

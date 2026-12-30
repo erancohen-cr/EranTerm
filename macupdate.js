@@ -3,7 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
+const { EventEmitter } = require('events');
 const { pipeline } = require('stream/promises');
 const { Readable } = require('stream');
 
@@ -18,14 +19,23 @@ function bundlePath(execPath) {
 }
 
 // Download and unpack next to the app (same volume, so the swap is a rename). Returns what swap() needs.
-async function stage(url, sha512, app) {
+async function stage(url, sha512, app, { signal, onProgress } = {}) {
   const dir = fs.mkdtempSync(path.join(path.dirname(app), '.eranterm-update-'));
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, { signal });
     if (!r.ok) throw new Error(`Download failed (HTTP ${r.status})`);
     const zip = path.join(dir, 'update.zip');
     const hash = crypto.createHash('sha512');
-    await pipeline(Readable.fromWeb(r.body), async function* (src) { for await (const c of src) { hash.update(c); yield c; } }, fs.createWriteStream(zip));
+    const total = Number(r.headers.get('content-length')) || 0, began = Date.now();
+    let got = 0, shown = -1;
+    await pipeline(Readable.fromWeb(r.body), async function* (src) {
+      for await (const c of src) {
+        hash.update(c); got += c.length;
+        const percent = total ? Math.floor(got / total * 100) : 0;
+        if (percent !== shown) { shown = percent; onProgress?.({ percent, transferred: got, total, bytesPerSecond: got / Math.max(Date.now() - began, 1) * 1000 }); }
+        yield c;
+      }
+    }, fs.createWriteStream(zip), { signal });
     if (hash.digest('base64') !== sha512) throw new Error('The download is damaged (checksum mismatch).');
     await run('/usr/bin/ditto', ['-x', '-k', zip, dir]);
     const next = path.join(dir, 'EranTerm.app');
@@ -46,4 +56,38 @@ function swap({ app, dir, next }, relaunch) {
     'sh', String(process.pid), dir, app, relaunch ? '1' : ''], { detached: true, stdio: 'ignore' }).unref();
 }
 
-module.exports = { bundlePath, stage, swap };
+// The same events and methods updater.js uses on electron-updater: versions come from its feed, the download
+// and install are ours.
+function adapter({ feed, app, bundle, base }) {
+  const u = new EventEmitter();
+  let info = null, staged = null, relaunch = false;
+  const drop = s => execFileSync('/bin/rm', ['-rf', s.dir]);
+  feed.autoDownload = false;
+  feed.on('error', e => u.emit('error', e));
+  u.autoInstallOnAppQuit = true;
+  u.checkForUpdates = async () => {
+    const r = await feed.checkForUpdates();
+    if (r?.isUpdateAvailable) info = r.updateInfo;
+    return r;
+  };
+  u.downloadUpdate = async token => {
+    const { version, files } = info;
+    const file = files.find(f => f.url.endsWith('-arm64-mac.zip'));
+    if (!file) throw new Error('This release has no macOS package.');
+    const abort = new AbortController();
+    token.once('cancel', () => abort.abort());
+    const next = await stage(`${base}/v${version}/${file.url}`, file.sha512, bundle, { signal: abort.signal, onProgress: p => u.emit('download-progress', p) });
+    if (token.cancelled) return drop(next); // cancelled while unpacking
+    if (staged) drop(staged);
+    staged = next;
+    u.emit('update-downloaded', { version });
+  };
+  u.quitAndInstall = () => { relaunch = true; app.quit(); };
+  app.on('will-quit', () => {
+    if (!staged) return;
+    try { if (u.autoInstallOnAppQuit) swap(staged, relaunch); else drop(staged); } catch (e) { u.emit('error', e); }
+  });
+  return u;
+}
+
+module.exports = { bundlePath, stage, swap, adapter };
