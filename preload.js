@@ -73,6 +73,11 @@ contextBridge.exposeInMainWorld('api', {
     pickVncViewer: () => ipcRenderer.invoke('settings:pickVncViewer'),
     setVncViewer: p => ipcRenderer.invoke('settings:setVncViewer', p), // '' = system default
   },
+  mcp: {
+    get: () => ipcRenderer.invoke('mcp:get'), // { on, url, error }
+    set: on => ipcRenderer.invoke('mcp:set', on),
+    copyCommand: () => ipcRenderer.invoke('mcp:copyCommand'),
+  },
   envs: {
     list: () => ipcRenderer.invoke('envs:list'), // { list: [{ id, key, name, color, shared, builtin, readOnly, vars }], groups: { name: envId }, parents: { name: parent group } }
     save: env => ipcRenderer.invoke('envs:save', env), // returns the id

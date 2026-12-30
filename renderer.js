@@ -2347,6 +2347,15 @@ darkMq.addEventListener('change', applyTheme);
 applyTheme();
 
 // ================= settings =================
+// MCP switch (AI tab): applies at once, not on Save.
+async function paintMcp() {
+  const m = await api.mcp.get();
+  $('#mcpOn').checked = m.on;
+  $('#mcpStatus').textContent = !m.on ? 'Off.' : m.error ? `Not running: ${m.error}.` : `Listening on ${m.url} (this computer only).`;
+  $('#mcpCopy').hidden = !m.on;
+}
+$('#mcpOn').onchange = async e => { await api.mcp.set(e.target.checked); setTimeout(paintMcp, 200); }; // a busy port reports just after the call
+$('#mcpCopy').onclick = async () => { await api.mcp.copyCommand(); toast('Command copied. It contains the access token: paste it only into your own terminal.'); };
 let aiSettings = null; // last settings:get, so switching provider in the dialog shows that provider's state
 function showProvider(p) {
   const f = $('#settingsForm').elements;
@@ -2385,6 +2394,7 @@ async function openSettings(focusKey = false) {
   f.elements.availOs.checked = aiSettings.avail.notifyOs;
   f.elements.availEnv.checked = aiSettings.avail.followEnv;
   f.elements.availAwake.value = aiSettings.avail.awakeMin;
+  paintMcp();
   paintKa();
   f.elements.notify.checked = notifyOn();
   f.elements.defaultPanel.value = defaultPanel();

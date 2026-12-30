@@ -412,6 +412,14 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li><b>Cursor</b> runs the Cursor CLI on this computer (<code>cursor-agent</code>; install with <code>curl https://cursor.com/install -fsS | bash</code>). The API key is optional: without one it uses your <code>cursor-agent login</code>. Model <code>auto</code> lets Cursor choose.</li>
     <li>Text is sent to the provider only when you click Ask AI or request a command.</li>
   </ul>
+  <h3>Access for AI tools (MCP)</h3>
+  <ul>
+    <li>Turn on <b>Settings → AI → Let AI tools on this computer read your servers</b>. It is off by default and works while EranTerm is open.</li>
+    <li>Click <b>Copy Claude Code command</b> and run it in your terminal. Another MCP client needs the address <code>http://127.0.0.1:47600/mcp</code> and the token from that command, sent as <code>Authorization: Bearer …</code>.</li>
+    <li>Then ask, for example: "which QA servers are down?" or "collect disk, memory and service state of lab-03 for a bug".</li>
+    <li>The AI tool can only read: the server list, up/down status, CPU, memory, disk, processes and services. It never gets your passwords. What it reads goes to that tool's AI provider.</li>
+    <li>A server whose host key changed is refused until you connect to it in EranTerm and check the warning. Turning the switch off revokes access.</li>
+  </ul>
 
   <h2 id="settings">Settings &amp; updates</h2>
   <p>Settings is split into tabs.</p>

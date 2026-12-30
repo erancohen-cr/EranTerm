@@ -14,6 +14,7 @@ const util = require('node:util');
 const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop, IO_CMD, parseIo, PING_CMD, PING_TARGET, parsePing } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_MARK } = require('./maint');
 const winlogs = require('./winlogs');
+const mcp = require('./mcp');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
 const sniffer = require('./sniffer');
@@ -252,6 +253,8 @@ const AUDIT = {
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
   'settings:setVncViewer': p => ({ action: 'settings.macDesktopClient', detail: p || 'default' }),
   'settings:setVcHist': a => ({ action: 'settings.vcHistory', detail: a.on ? `on · last ${a.by === 'days' ? a.days + ' days' : a.count + ' commands'}` : 'off' }),
+  'mcp:set': on => ({ action: 'settings.mcp', detail: on ? 'on' : 'off' }),
+  'mcp:copyCommand': () => ({ action: 'mcp.copyCommand' }),
   'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s · notify ${[a.notifyApp && 'app', a.notifyOs && 'OS'].filter(Boolean).join('+') || 'none'}${a.followEnv ? ' · selected environment only' : ''} · awake after lock ${awakeMinutes(a.awakeMin) || 'off'}${awakeMinutes(a.awakeMin) ? ' min' : ''}` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
   'account:backupNow': () => ({ action: 'account.backup' }),
@@ -1109,12 +1112,14 @@ async function detectOs(conn) {
 }
 
 // Opens a registered connection (used by server pages and deployments).
-const openConn = serverId => new Promise((resolve, reject) => {
+// bare (MCP): resolves the ssh2 client itself, unregistered and without the post-connect lookups, and
+// refuses a changed host key instead of accepting it: nobody is watching for the warning.
+const openConn = (serverId, { bare = false } = {}) => new Promise((resolve, reject) => {
   const s = withCreds(servers().find(x => x.id === serverId));
   if (!s) return reject(new Error('Server not found'));
   const connId = crypto.randomUUID();
   const conn = new Client();
-  let keyReplaced = null;
+  let keyReplaced = null, keyRefused = false;
 
   const cfg = {
     host: s.host, ...sshTarget(s), readyTimeout: 15000, keepaliveInterval: 15000,
@@ -1125,6 +1130,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
     hostVerifier: fp => {
       const kh = readJson('known_hosts.json', {});
       const d = hostKeyDecision(kh[serverId], `${s.host}:${sshTarget(s).port}`, fp);
+      if (bare && d.replaced) { keyRefused = true; return false; }
       if (d.first || d.replaced || kh[serverId]?.addr !== d.store.addr) { kh[serverId] = d.store; writeJson('known_hosts.json', kh); }
       if (d.replaced) keyReplaced = d;
       return true;
@@ -1140,6 +1146,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
   console.info(`SSH connecting to ${who} using ${cfg.privateKey ? 'key' : cfg.password ? 'password' : cfg.agent ? 'agent' : 'no credentials'}`);
   conn.on('ready', () => {
     console.info(`SSH connected to ${who}`);
+    if (bare) { loginState(serverId); return resolve(conn); }
     const c = { conn, serverId, uname: '', sftp: null, err: null };
     conns.set(connId, c);
     patchServer(serverId, { lastSeen: Date.now() });
@@ -1168,6 +1175,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
   });
   conn.on('error', err => {
     console.error(`SSH error for ${who}: ${err.message}`);
+    if (keyRefused) return reject(new Error(`The host key of ${s.name || s.host} changed. Connect to it in EranTerm first and check the warning.`));
     if (conns.has(connId)) conns.get(connId).err = err.message;
     else { loginState(serverId, err); reject(err); }
   });
@@ -2072,6 +2080,69 @@ ipcMain.handle('settings:setRdpClient', (_e, c) => {
 ipcMain.handle('settings:setAvail', (_e, { on, intervalSec, notifyApp, notifyOs, followEnv, awakeMin }) => {
   writeJson('settings.json', { ...readJson('settings.json', {}), avail: { on: !!on, intervalSec: Math.max(10, Number(intervalSec) || 60), notifyApp: !!notifyApp, notifyOs: !!notifyOs, followEnv: !!followEnv, awakeMin: awakeMinutes(awakeMin) } });
   scheduleAvail();
+});
+
+// ---------- MCP (read-only access for AI clients, see mcp.js) ----------
+// mcp.json { tokenEnc } exists only while the feature is on. It stays on this computer (not in cloud.SYNCED).
+const MCP_PORT = 47600;
+const MCP_URL = `http://127.0.0.1:${MCP_PORT}/mcp`;
+let mcpServer = null, mcpError = '';
+const mcpToken = () => { const t = readJson('mcp.json', {}).tokenEnc; return t ? dec(t) : ''; };
+
+function mcpList() {
+  const ed = envData();
+  const envName = s => {
+    if (s.team) return 'Team';
+    const id = s.group ? ed.groups[s.group] : s.env;
+    return ed.envs.find(e => e.id === id)?.name || ed.local.name || 'Local';
+  };
+  return servers().map(s => ({ id: s.id, name: s.name, host: s.host, type: s.type || 'ssh', group: s.group || '', environment: envName(s),
+    os: s.os || '', osInfo: s.osInfo || '', lastSeen: s.lastSeen ? new Date(s.lastSeen).toISOString() : '', noProbe: !!s.noProbe }));
+}
+
+async function mcpOpen(id) {
+  const conn = await openConn(id, { bare: true });
+  const timer = setTimeout(() => conn.end(), 60000); // a hung command must not keep the session open
+  const close = () => { clearTimeout(timer); conn.end(); };
+  try {
+    const os = await detectOs(conn), win = os === 'windows';
+    const inventory = async name => parseInv(name, win, await exec(conn, invCmd(name, win), true));
+    const run = async name => {
+      if (name === 'metrics') return win ? { note: 'Not available on Windows' } : parseMetrics(await exec(conn, METRICS_CMD));
+      if (name === 'top') return win ? inventory('processes') : parseTop(await exec(conn, TOP_CMD('cpu')));
+      return inventory(name);
+    };
+    return { os, run, close };
+  } catch (err) { close(); throw err; }
+}
+
+const mcpDeps = {
+  version: app.getVersion(), list: mcpList, probe: probeServer, open: mcpOpen,
+  audit: (tool, args, err) => audit({ action: `mcp.${tool}`, target: String(args.server || args.group || args.environment || (args.servers || []).join(', ')),
+    detail: (args.sections || []).join(', '), ...(err ? { ok: false, error: String(err.message).slice(0, 300) } : {}) }),
+};
+
+function startMcp() {
+  mcpServer?.close();
+  mcpServer?.closeAllConnections();
+  mcpServer = null; mcpError = '';
+  const token = mcpToken();
+  if (!token) return;
+  mcpServer = mcp.serve({ port: MCP_PORT, token, deps: mcpDeps });
+  mcpServer.on('error', err => { mcpError = err.code === 'EADDRINUSE' ? `Port ${MCP_PORT} is in use` : err.message; console.error(`MCP server: ${mcpError}`); });
+}
+
+ipcMain.handle('mcp:get', () => ({ on: !!readJson('mcp.json', {}).tokenEnc, url: MCP_URL, error: mcpError }));
+// Off forgets the token, so clients set up before lose access.
+ipcMain.handle('mcp:set', (_e, on) => {
+  writeJson('mcp.json', on ? { tokenEnc: enc(mcpToken() || crypto.randomBytes(32).toString('base64url')) } : {});
+  startMcp();
+});
+// The command goes straight to the clipboard: the window never sees the token.
+ipcMain.handle('mcp:copyCommand', () => {
+  const token = mcpToken();
+  if (!token) throw new Error('Turn MCP access on first');
+  clipboard.writeText(`claude mcp add --transport http eranterm ${MCP_URL} --header "Authorization: Bearer ${token}"`);
 });
 
 // ---------- scripts (run through the terminal) ----------
@@ -3326,6 +3397,7 @@ app.whenReady().then(async () => {
   }
   createWindow();
   scheduleAvail();
+  startMcp();
   if (updatePrefs().on && (updatePrefs().every === 'start' || updateDue())) setTimeout(checkUpdates, 10e3); // after startup settles
 });
 app.on('window-all-closed', () => { for (const c of conns.values()) c.conn.end(); app.quit(); });
