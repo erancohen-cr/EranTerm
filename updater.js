@@ -1,6 +1,7 @@
 // Background update: the one state the footer and the progress window draw, plus cancel and app-log lines.
 // phase: idle | dev | checking | current | available (macOS) | downloading | ready | deferred | cancelled | error
-function createUpdater({ updater, Token, isMac, packaged, log, changed }) {
+// auto: download as soon as a version is found; canDownload: false = this copy can only point at the download page.
+function createUpdater({ updater, Token, auto, canDownload, packaged, log, changed }) {
   let st = { phase: 'idle' }, token = null, running = null, skip = '', logged = 0;
   const set = next => { st = next; changed(st); };
   const msg = e => String(e?.message || e).split('\n')[0];
@@ -22,7 +23,7 @@ function createUpdater({ updater, Token, isMac, packaged, log, changed }) {
 
   async function download() {
     const { version } = st;
-    if (isMac || !version || st.phase === 'downloading') return;
+    if (!canDownload || !version || st.phase === 'downloading') return;
     const mine = token = new Token();
     skip = ''; logged = 0;
     updater.autoInstallOnAppQuit = true;
@@ -52,7 +53,7 @@ function createUpdater({ updater, Token, isMac, packaged, log, changed }) {
       } else if (downloaded(prev) && prev.version === version) set(prev);
       else {
         log(`v${version} is available`);
-        if (isMac) set({ phase: 'available', version });
+        if (!auto) set({ phase: 'available', version, inApp: canDownload });
         else if (version === skip && !manual) set({ phase: 'cancelled', version });
         else { set({ phase: 'available', version }); download(); }
       }

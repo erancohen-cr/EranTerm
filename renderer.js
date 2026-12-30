@@ -111,8 +111,9 @@ function toast(msg, isErr = false, links = []) {
     dev: () => ({ head: 'Updates work only in the installed app.', help: 'This is a development build.' }),
     checking: () => ({ foot: 'Checking for updates…', head: 'Checking for a newer version…', step: 1 }),
     current: () => ({ head: 'You are up to date.', main: ['Check again', 'check'] }),
-    available: u => ({ foot: `v${u.version} available`, head: `Version ${u.version} is available.`, step: 2, main: ['Download', 'download'],
-      help: 'Press Download to open the release page, get the new .dmg, quit EranTerm and drag it into Applications.' }),
+    available: u => ({ foot: `v${u.version} available`, head: `Version ${u.version} is available.`, step: 2, main: [u.inApp ? 'Update' : 'Download', 'download'],
+      help: u.inApp ? 'Press Update: EranTerm downloads it, then you choose when to restart the application.'
+        : 'Press Download to open the release page, get the new .dmg, quit EranTerm and drag it into Applications.' }),
     downloading: u => ({ foot: `Downloading v${u.version}: ${u.percent}%`, head: `Downloading version ${u.version}: ${u.percent}%`, step: 2, stop: 'Cancel download',
       help: 'You can close this window and keep working; the download continues in the background. When it finishes, you choose when to restart the application.' }),
     ready: u => ({ foot: `v${u.version} ready to install`, head: `Version ${u.version} is downloaded and ready.`, step: 3, main: ['Restart Application', 'install'], stop: "Don't install on quit",
@@ -557,6 +558,7 @@ async function askUploadPerms() {
   if (remember.checked) setUploadPerms('keep');
   return { keep: true };
 }
+const termTimes = () => { try { const v = localStorage.getItem('termTimes'); return ['hover', 'always'].includes(v) ? v : 'off'; } catch { return 'off'; } }; // times beside terminal lines
 const fmSingleClick = () => { try { return localStorage.getItem('fmClick') !== 'double'; } catch { return true; } };
 const restoreTabsOn = () => { try { return localStorage.getItem('restoreTabs') === 'on'; } catch { return false; } };
 
@@ -2834,7 +2836,7 @@ $('#settingsForm').addEventListener('submit', async e => {
       if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
     }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
-    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); setUploadPerms(f.upPerms.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
+    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('termTimes', f.termTimes.value); setUploadPerms(f.upPerms.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
       localStorage.setItem('menuHidden', JSON.stringify(MENU_ITEMS.filter(id => !f['menu_' + id].checked)));
       localStorage.setItem('menuStart', f.menuStart.value); localStorage.setItem('menuAuto', f.menuAuto.checked ? 'on' : 'off'); localStorage.setItem('menuAutoSec', f.menuAutoSec.value);
       applyMenu(); if (MENU_ITEMS.some(id => !f['menu_' + id].checked && $('#' + id).classList.contains('active'))) setMode('all');

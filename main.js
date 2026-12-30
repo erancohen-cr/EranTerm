@@ -22,6 +22,8 @@ const parallels = require('./parallels');
 const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
+const { NOTES, splashFor } = require('./releasenotes');
+const macupdate = require('./macupdate');
 const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -285,7 +287,7 @@ ipcMain.handle = (ch, fn) => handle(ch, async (e, ...args) => {
   try {
     const r = await fn(e, ...args);
     if (rec && r?.permsFailed?.length) rec.detail += ` · permissions not set on: ${r.permsFailed.join(', ')}`;
-    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
+    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download' || ch === 'sniff:save') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
     return r;
   } catch (err) {
     if (rec) audit({ ...rec, ...timing(), ok: false, error: String(err.message || err).replace(/^NO_API_KEY:\s*/, '').slice(0, 300) });
@@ -509,8 +511,8 @@ function buildMenu() {
 
 // ---------- updates ----------
 // Feed = GitHub Releases (latest*.yml published by CI). Windows downloads in the background and installs on
-// quit / restart (updater.js). ponytail: macOS can only self-install signed apps, so unsigned Mac builds just
-// offer the download page; pass isMac: false there once builds are signed + notarized.
+// quit / restart (updater.js). electron-updater can only install signed apps on macOS, so there macupdate.js
+// does it (on request); drop it and pass auto: true on Mac once builds are signed + notarized.
 const RELEASES_URL = 'https://github.com/erancohen-cr/EranTerm/releases/latest';
 const isMac = process.platform === 'darwin';
 let offered = ''; // version already offered, so the periodic check doesn't nag
@@ -522,8 +524,12 @@ const updatePrefs = () => {
 };
 const updateInfo = () => ({ ...updates.state(), current: app.getVersion(), footer: updatePrefs().footer });
 const sendUpdate = () => send('update:state', updateInfo());
+// null: this Mac copy can't replace itself (runs from the .dmg, no write access), so only the download page is offered.
+const macBundle = isMac && app.isPackaged ? macupdate.bundlePath(process.execPath) : null;
+const canDownload = !isMac || !!macBundle;
 const updates = createUpdater({
-  updater: autoUpdater, Token: CancellationToken, isMac, packaged: app.isPackaged,
+  updater: macBundle ? macupdate.adapter({ feed: autoUpdater, app, bundle: macBundle, base: RELEASES_URL.replace(/latest$/, 'download') }) : autoUpdater,
+  Token: CancellationToken, auto: !isMac, canDownload, packaged: app.isPackaged,
   log: m => console.info(`update: ${m}`),
   changed: s => {
     sendUpdate();
@@ -536,8 +542,8 @@ ipcMain.handle('update:get', () => updateInfo());
 ipcMain.handle('update:check', async () => { send('ui:update'); await checkUpdates(true); return readJson('settings.json', {}).latestVersion || null; }); // Settings → Updates "Check now"
 ipcMain.handle('update:cancel', () => updates.cancel());
 ipcMain.handle('update:install', () => updates.install());
-ipcMain.handle('update:download', () => { // macOS: the download page; Windows: start again after a cancel or a failure
-  if (!isMac) { updates.download(); return; }
+ipcMain.handle('update:download', () => { // start (macOS "Update") or retry; the download page if this copy can't update itself
+  if (canDownload) { updates.download(); return; }
   console.info('update: download page opened');
   return shell.openExternal(RELEASES_URL);
 });

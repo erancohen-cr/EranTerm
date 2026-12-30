@@ -419,7 +419,71 @@ function menuOrder(items) {
   return sorted.flatMap((it, i) => (i && rank(it)[0] !== rank(sorted[i - 1])[0] ? [{ sep: true }, it] : [it]));
 }
 
-if (typeof module !== 'undefined') module.exports = { permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, menuOrder,
+// Scripts panel "Show only OS-related": the tags that fit these servers' OS. null = an OS is unknown, so show all.
+const LINUX_DISTROS = ['ubuntu', 'debian', 'rhel', 'redhat', 'centos', 'rocky', 'almalinux', 'fedora', 'amzn', 'ol', 'sles', 'suse', 'opensuse', 'alpine', 'arch'];
+const OS_SCRIPT_TAGS = { linux: ['linux'], windows: ['windows', 'win'], macos: ['mac', 'macos', 'osx', 'darwin'] };
+function osScriptTags(list) {
+  if (!list.length || !list.every(s => OS_SCRIPT_TAGS[s?.os])) return null;
+  return new Set(list.flatMap(s => {
+    if (s.os !== 'linux') return OS_SCRIPT_TAGS[s.os];
+    // its own distro and the ones it is like; a distro not detected yet matches any
+    const own = `${s.osFlavor || ''} ${s.osLike || ''}`.toLowerCase().split(/\s+/).filter(Boolean);
+    return ['linux', ...(own.length ? own : LINUX_DISTROS)];
+  }));
+}
+// When each terminal line arrived. A mark { y, t } covers every line after the previous mark up to line y (the cursor when output
+// ended), one per second at most. y counts from the first line ever; `gone` lines have since left the top of the scrollback.
+class LineTimes {
+  constructor() { this.marks = []; this.gone = 0; }
+  add(row, t, empty = false) { // output just ended with the cursor on buffer row `row`; empty: nothing on that row yet
+    const m = this.marks;
+    let y = row + this.gone;
+    while (m.length && m[m.length - 1].y >= y) m.pop(); // the cursor went back up: those lines are written again
+    const last = m[m.length - 1];
+    if (empty && (--y < this.gone || last?.y === y)) return; // the row gets its time when something is written on it
+    if (last && Math.floor(last.t / 1000) === Math.floor(t / 1000)) last.y = y; else m.push({ y, t });
+  }
+  drop(n) { // n lines left the top of the scrollback
+    this.gone += n;
+    if (this.marks.length && this.marks[0].y < this.gone) this.marks.splice(0, this.find(this.gone));
+  }
+  find(y) { // index of the first mark at or after line y
+    let lo = 0, hi = this.marks.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.marks[mid].y < y) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+  at(row) { return this.marks[this.find(row + this.gone)]?.t ?? null; } // null: below the last output
+  // A new width wraps lines differently, but keeps the unwrapped ones: take the marks as "n unwrapped lines above the cursor"…
+  pack(wrapped, cursor) {
+    const out = [];
+    for (let i = this.marks.length - 1, y = cursor, n = 0; i >= 0; i--) {
+      for (const to = this.marks[i].y - this.gone; y > to && y > 0; y--) if (!wrapped(y)) n++;
+      out.push({ n, t: this.marks[i].t });
+    }
+    return out;
+  }
+  // …and put each back on the last row of its line.
+  unpack(packed, wrapped, cursor) {
+    const marks = [];
+    let y = cursor, n = 0;
+    for (const p of packed) {
+      while (n < p.n && y >= 0) { if (!wrapped(y)) n++; y--; }
+      if (y < 0) break;
+      if (marks.length && marks[marks.length - 1].y === y) continue; // same line: the later time stays
+      marks.push({ y, t: p.t });
+    }
+    this.gone = 0;
+    this.marks = marks.reverse();
+  }
+}
+// 14:03:22, with the date in front when it isn't today's
+function lineTimeText(t, now = Date.now()) {
+  const d = new Date(t), p = n => String(n).padStart(2, '0');
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return d.toDateString() === new Date(now).toDateString() ? time : `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${time}`;
+}
+
+if (typeof module !== 'undefined') module.exports = { LineTimes, lineTimeText, osScriptTags, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, menuOrder,
   arrange, moveId,
   cleanParents, groupPath, groupsUnder, groupTree,
   histPolicy, pruneHist, mergeVcHist, histRows, histView, histCsv,

@@ -8,6 +8,12 @@ Local-first desktop SSH manager for your servers: terminals, an SFTP file manage
 - **Terminal**: full xterm shell + AI command suggestions (approve before run)
 - **Logs**: multiple sources per server, Live tail on/off, INFO/WARN/ERROR colours, 200–5000 lines, highlight or filter search, download
 
+## Install (macOS, Apple silicon)
+```bash
+curl -fsSL https://raw.githubusercontent.com/erancohen-cr/EranTerm/main/install.sh | bash
+```
+The builds are not signed. If you install from the `.dmg` instead, run `xattr -cr /Applications/EranTerm.app` once.
+
 ## Run
 ```bash
 npm install
