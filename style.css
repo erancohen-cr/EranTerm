@@ -1243,6 +1243,9 @@ body.folded .navgrp.closed { display: flex; } /* icon-only menu keeps every icon
 .srule { position: absolute; top: 0; bottom: 0; right: 0; width: 14px; pointer-events: none; z-index: 5; }
 .srule i { position: absolute; left: 1px; right: 1px; height: 2px; background: #ff3b30; }
 
+.ltimes { position: absolute; right: 20px; pointer-events: none; z-index: 4; text-align: right; font-family: Menlo, monospace; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ltimes[hidden] { display: none; }
+.ltimes div:not(:empty) { padding: 0 6px; background: var(--panel2); }
 .shl { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
 .shl i { position: absolute; background: rgba(255, 211, 61, .45); outline: 1px solid #ffd33d; border-radius: 2px; }
 .shl i.cur { background: rgba(255, 140, 0, .55); outline-color: #ff8c00; }
@@ -1660,6 +1663,12 @@ button.icon:has(.tbi):hover { color: var(--accent); }
 .grid.tree.nested .grprow td::before { content: ''; position: absolute; left: 14px; top: 50%; width: 14px; border-top: 1.5px solid var(--line2); }
 /* nested groups: each level (--d) is 24px to the right, with a guide line for every group above */
 .grid:not(.tree) .grprow.sub td { padding-left: calc(12px + var(--d) * 20px); }
+/* list view: groups sit one step under their environment, servers one step under their group */
+#srvTable:not(.tree) { --in: 0px; } #srvTable.nested:not(.tree) { --in: 20px; }
+#srvTable:not(.tree) .grprow td { padding-left: calc(12px + var(--in) + var(--d, 0) * 20px); }
+#srvTable:not(.tree) .srow td:first-child { text-align: left; padding-left: calc(32px + var(--in) + var(--d, 0) * 20px); }
+#srvTable:not(.tree) .srow .sname > :first-child { margin-left: calc((var(--d, 0) - var(--dmax, 0)) * 20px); } /* as in the tree: the name stays next to its dot */
+#srvTable:not(.tree):not([data-f~="state"]) .srow .sname { padding-left: calc(32px + var(--in) + var(--dmax, 0) * 20px); } /* no State column: the name itself is indented */
 .grid.tree { --g0: 20px; } .grid.tree.nested { --g0: 44px; }
 .grid.tree .srow td:first-child, .grid.tree.nested .srow td:first-child { text-align: left; padding-left: calc(var(--g0) + 20px + var(--d, 0) * 24px); }
 .grid.tree .srow td:nth-child(2) > :first-child { margin-left: calc((var(--d, 0) - var(--dmax, 0)) * 24px); } /* the state column is as wide as the deepest row: bring the name back next to its dot */
@@ -2269,3 +2278,10 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 .prlnote { margin: 0; font-size: 12px; color: var(--warn); }
 .prlnote:empty { display: none; }
 .prlnote.err { color: var(--error); }
+
+/* upload permissions: Owner / Group / Others × Read / Write / Execute */
+.permgrid { display: grid; grid-template-columns: auto repeat(3, 64px); gap: 4px 10px; align-items: center; justify-items: start; margin: 2px 0 6px 24px; }
+.permgrid input { width: auto; margin: 0; }
+.permgrid.off { opacity: .45; }
+.permgrid .permoct { grid-column: 2 / -1; }
+label.row.off { opacity: .45; }

@@ -226,6 +226,7 @@ api.hist.onRequest((sid, op) => views.get(sid)?.histOp?.(op)); // History page a
 // ================= keyboard shortcuts (Settings → Keyboard) =================
 // Combos are strings like "Ctrl+Shift+Tab"; "#" in goTab stands for any digit 1-9. Overrides live in localStorage.
 const IS_MAC = /Mac/i.test(navigator.platform);
+const IS_WIN = /Win/i.test(navigator.platform);
 const SHORTCUTS = [
   { id: 'find', label: 'Search in the terminal', def: IS_MAC ? 'Cmd+F' : 'Ctrl+F' },
   { id: 'nextTab', label: 'Next tab', note: 'Terminal sessions when a terminal has focus, otherwise the server tabs', def: 'Ctrl+Tab' },
@@ -516,6 +517,46 @@ $('#groupTab').onclick = async () => {
 const tabIds = () => [...$('#tabs').querySelectorAll('.tab[data-sid]')].map(t => t.dataset.sid);
 const saveTabs = () => { try { localStorage.setItem('openTabs', JSON.stringify(tabIds())); } catch { /* not remembered */ } };
 // File Manager: open folders / download files with one click (default) or a double click. Settings → General.
+// Upload permissions (file manager, non-Windows servers): 'ask' shows a popup on upload, 'keep' keeps each file's own
+// permissions. Only 'keep' can be remembered: one fixed mode doesn't suit every kind of file (scripts, keys, texts).
+// On a Windows computer it is always 'ask': files there have no Unix permissions to keep.
+const uploadPerms = () => { try { return !IS_WIN && localStorage.getItem('uploadPerms') === 'keep' ? 'keep' : 'ask'; } catch { return 'ask'; } };
+const setUploadPerms = v => { try { localStorage.setItem('uploadPerms', v); } catch { /* not remembered */ } };
+// Owner / Group / Others × Read / Write / Execute ticks with the octal beside them. .value() → '644'.
+function permPicker(mode = '644') {
+  const bits = parseInt(mode, 8), who = ['Owner', 'Group', 'Others'], what = [['Read', 4], ['Write', 2], ['Execute', 1]];
+  const boxes = who.map((_, i) => what.map(([, b]) => el('input', { type: 'checkbox', checked: !!(bits & (b << (3 * (2 - i)))) })));
+  const value = () => boxes.map(row => row.reduce((n, cb, j) => n + (cb.checked ? what[j][1] : 0), 0)).join('');
+  const oct = el('code', { className: 'permoct', textContent: value() });
+  const box = el('div', { className: 'permgrid' }, el('span'), ...what.map(([w]) => el('small', { className: 'muted', textContent: w })),
+    ...who.flatMap((w, i) => [el('span', { textContent: w }), ...boxes[i]]), el('span', { className: 'muted', textContent: 'Octal' }), oct);
+  box.addEventListener('change', () => { oct.textContent = value(); });
+  return Object.assign(box, { value });
+}
+// Before an upload to a non-Windows server: { keep } / { mode } for main, or undefined when the popup is cancelled.
+async function askUploadPerms() {
+  if (uploadPerms() === 'keep') return { keep: true };
+  const keep = el('input', { type: 'radio', name: 'upPerm', checked: !IS_WIN }), set = el('input', { type: 'radio', name: 'upPerm', checked: IS_WIN });
+  const picker = permPicker(), remember = el('input', { type: 'checkbox' });
+  const rememberRow = el('label', { className: 'row' }, remember, 'Remember my choice for next uploads (change it in Settings → General)');
+  const paint = () => {
+    picker.classList.toggle('off', !set.checked);
+    remember.disabled = set.checked; if (set.checked) remember.checked = false; // chosen permissions are for this upload only
+    rememberRow.classList.toggle('off', set.checked);
+    rememberRow.title = set.checked ? 'Chosen permissions apply to this upload only, because other files may need different ones.' : '';
+  };
+  keep.onchange = set.onchange = paint; paint();
+  picker.addEventListener('change', () => { set.checked = true; paint(); });
+  if (!await ask({ title: 'Permissions on the server', ok: 'Upload', body: [
+    ...(IS_WIN ? [] : [el('label', { className: 'row' }, keep, 'Keep the permissions the files have on this computer'),
+      el('label', { className: 'row' }, set, 'Set these permissions, for this upload only')]), picker,
+    el('p', { className: 'hint', textContent: 'Folders also get Execute wherever Read is ticked, so they can be opened.' }),
+    ...(IS_WIN ? [] : [rememberRow]),
+  ] })) return undefined;
+  if (set.checked) return { mode: picker.value() };
+  if (remember.checked) setUploadPerms('keep');
+  return { keep: true };
+}
 const fmSingleClick = () => { try { return localStorage.getItem('fmClick') !== 'double'; } catch { return true; } };
 const restoreTabsOn = () => { try { return localStorage.getItem('restoreTabs') === 'on'; } catch { return false; } };
 
@@ -2329,7 +2370,9 @@ async function openSettings(focusKey = false) {
   const vh = aiSettings.vcHist;
   f.elements.vcHistOn.checked = vh.on; f.elements.vcHistBy.value = vh.by; f.elements.vcHistCount.value = vh.count; f.elements.vcHistDays.value = vh.days;
   paintVcHist();
+  f.elements.termTimes.value = termTimes();
   f.elements.fmClick.value = fmSingleClick() ? 'single' : 'double';
+  f.elements.upPerms.value = uploadPerms(); $('#upPermsRow').hidden = IS_WIN;
   f.elements.rdpClient.value = aiSettings.rdp.client;
   $('#rdpHint').textContent = aiSettings.rdp.installing ? 'FreeRDP is installing in the background…'
     : aiSettings.rdp.installed ? 'FreeRDP is installed (Homebrew).'
@@ -2791,7 +2834,7 @@ $('#settingsForm').addEventListener('submit', async e => {
       if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
     }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
-    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
+    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); setUploadPerms(f.upPerms.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
       localStorage.setItem('menuHidden', JSON.stringify(MENU_ITEMS.filter(id => !f['menu_' + id].checked)));
       localStorage.setItem('menuStart', f.menuStart.value); localStorage.setItem('menuAuto', f.menuAuto.checked ? 'on' : 'off'); localStorage.setItem('menuAutoSec', f.menuAutoSec.value);
       applyMenu(); if (MENU_ITEMS.some(id => !f['menu_' + id].checked && $('#' + id).classList.contains('active'))) setMode('all');
@@ -3103,6 +3146,52 @@ try { document.body.classList.toggle('noLogSrc', localStorage.getItem('logSrc') 
 document.addEventListener('click', e => { if (e.target.closest('.lsrcHide')) setLogSrc(false); else if (e.target.closest('.lsrcShow')) setLogSrc(true); });
 const pasteAsScript = term => navigator.clipboard.readText().then(t => t && term.paste('```\n' + t.replace(/\n+$/, '') + '\n```')); // paste() goes through onData: Broadcast gets it too
 
+// Remembers when each line arrived and shows it at the right: never (the default), while the pointer is on the scrollbar, or always (Settings → General).
+function lineTimes(term, host) {
+  const lt = new LineTimes(), buf = term.buffer.normal; // full-screen programs (the alternate screen) have no scrollback
+  const col = el('div', { className: 'ltimes', hidden: true });
+  host.append(col);
+  const wrapped = y => !!buf.getLine(y)?.isWrapped;
+  const cursor = () => buf.baseY + buf.cursorY;
+  // xterm doesn't tell how many lines left a full scrollback; a marker moves up with them. It sits just above the screen,
+  // because clearing the screen removes the markers on it.
+  let pin = null, pinRow = 0, pinBase = 0;
+  const repin = () => { pin?.dispose(); pinBase = buf.baseY; pinRow = Math.max(0, buf.baseY - 1); pin = term.registerMarker(pinRow - cursor()); };
+  const sync = () => {
+    if (!pin) return;
+    if (pin.line >= 0) { if (pin.line < pinRow) lt.drop(pinRow - pin.line); } else if (pinBase) lt.drop(pinBase); // the whole scrollback was cleared
+  };
+  term.onWriteParsed(() => {
+    if (term.buffer.active.type !== 'normal') return;
+    sync(); lt.add(cursor(), Date.now(), !buf.getLine(cursor())?.translateToString(true)); repin();
+  });
+  let over = false;
+  const paint = () => {
+    const mode = termTimes(), on = (mode === 'always' || (mode === 'hover' && over)) && term.buffer.active.type === 'normal' && term.options.fontSize !== MINI_FONT;
+    col.hidden = !on;
+    if (!on) return;
+    const hr = host.getBoundingClientRect(), sr = term.element.querySelector('.xterm-screen').getBoundingClientRect(), ch = sr.height / term.rows, end = cursor(), now = Date.now();
+    col.style.cssText = `top:${sr.top - hr.top}px;font-size:${term.options.fontSize - 1}px;line-height:${ch}px`;
+    col.replaceChildren(...Array.from({ length: term.rows }, (_, i) => {
+      const y = buf.viewportY + i, t = y <= end ? lt.at(y) : null;
+      return el('div', { textContent: t ? lineTimeText(t, now) : '', style: `height:${ch}px` });
+    }));
+  };
+  const hover = on => { if (on !== over) { over = on; paint(); } };
+  host.addEventListener('pointermove', e => { if (!e.buttons) hover(e.clientX >= host.getBoundingClientRect().right - 20); }); // a drag that began on the scrollbar keeps them
+  host.addEventListener('pointerleave', () => hover(false));
+  term.onRender(() => { if (!col.hidden || termTimes() === 'always') paint(); }); // new output, scrolling, resizing
+  return {
+    rewrap(resize) {
+      sync();
+      const packed = lt.pack(wrapped, cursor());
+      resize();
+      lt.unpack(packed, wrapped, cursor());
+      if (term.buffer.active.type === 'normal') repin();
+      else { pinRow = Math.max(0, pin?.line ?? 0); pinBase = pin?.line >= 0 ? buf.baseY : 0; } // markers can't be set now; this one was moved along
+    },
+  };
+}
 // opts.input(data): where typed keys go (Broadcast sends them to many shells); default: this shell.
 function makeTerm(host, connId, cwd, serverId, opts = {}) {
   const term = new Terminal({
@@ -3116,7 +3205,12 @@ function makeTerm(host, connId, cwd, serverId, opts = {}) {
   term.open(host);
   const t = { term, id: null };
   const send = d => (opts.input ? opts.input(d) : api.ssh.write(t.id, d));
-  const refit = () => { if (host.offsetParent) fit.fit(); };
+  const refit = () => {
+    if (!host.offsetParent) return;
+    const cols = fit.proposeDimensions()?.cols;
+    if (cols && cols !== term.cols) times.rewrap(() => fit.fit()); else fit.fit();
+  };
+  const times = lineTimes(term, host);
   const ro = new ResizeObserver(refit); // handles window resize and hidden->shown
   ro.observe(host);
   refit();
@@ -4458,8 +4552,14 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     if (!locals?.length) locals = await api.deploy.pickFiles(); // chosen here (not in main) so Resume can reuse the same files
     if (!locals.length) return;
     const dir = fm.path; // a resume goes to the same folder even if you browse elsewhere meanwhile
-    const n = await transfer('up', { resumable: true, run: (id, resume) => api.sftp.upload(v.connId, dir, locals, id, resume) })(false);
-    if (n) toast(`Uploaded ${n} item${n === 1 ? '' : 's'} to ${dir}`);
+    const perms = s.os === 'windows' ? null : await askUploadPerms(); // fixed here, so Resume uploads the same way
+    if (perms === undefined) return;
+    const r = await transfer('up', { resumable: true, run: (id, resume) => api.sftp.upload(v.connId, dir, locals, id, resume, perms) })(false);
+    if (r) {
+      const done = `Uploaded ${r.count} item${r.count === 1 ? '' : 's'} to ${dir}`, bad = r.permsFailed;
+      if (bad.length) toast(`${done}, but the server refused to set permissions on: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}`, true);
+      else toast(done);
+    }
     loadDir(fm.path);
   }
 

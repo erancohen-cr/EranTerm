@@ -212,7 +212,7 @@ contextBridge.exposeInMainWorld('api', {
     mkdir: (connId, dir) => ipcRenderer.invoke('sftp:mkdir', connId, dir),
     delete: (connId, p) => ipcRenderer.invoke('sftp:delete', connId, p),
     download: (connId, p, isDir, xferId, resumeTo) => ipcRenderer.invoke('sftp:download', connId, p, isDir, xferId, resumeTo),
-    upload: (connId, dir, locals, xferId, resume) => ipcRenderer.invoke('sftp:upload', connId, dir, locals, xferId, resume),
+    upload: (connId, dir, locals, xferId, resume, perms) => ipcRenderer.invoke('sftp:upload', connId, dir, locals, xferId, resume, perms), // perms: null | { keep } | { mode: '644' }
     cancel: xferId => ipcRenderer.invoke('sftp:cancel', xferId),
     openLocal: f => ipcRenderer.invoke('sftp:openLocal', f),
     revealLocal: f => ipcRenderer.invoke('sftp:revealLocal', f),

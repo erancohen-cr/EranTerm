@@ -263,12 +263,51 @@ test('mergeVcHist: a task seen again replaces itself, newest first, kept by coun
   assert.deepStrictEqual(mergeVcHist(old, rows, { by: 'days', days: 3 }, now).map(r => r.k), ['c', 'b']);
 });
 
-test('script OS tags', () => {
-  const { osScriptTags } = require('./util');
-  assert.strictEqual(osScriptTags([]), null);
-  assert.strictEqual(osScriptTags([{ os: 'linux' }, { os: '' }]), null);
-  const u = osScriptTags([{ os: 'linux', osFlavor: 'ubuntu', osLike: 'debian' }]);
-  assert.ok(u.has('linux') && u.has('ubuntu') && u.has('debian') && !u.has('rhel') && !u.has('windows'));
-  assert.ok(osScriptTags([{ os: 'linux' }]).has('ubuntu'));
-  assert.ok(osScriptTags([{ os: 'windows' }]).has('windows'));
+test('upload permissions: commands and Action Log note', () => {
+  const { untarCmd, chmodCmd, dirMode, permMode, permsNote } = require('./util');
+  assert.equal(untarCmd('/opt/app', null), "mkdir -p '/opt/app' && tar xzf - -C '/opt/app'");
+  assert.equal(untarCmd('~/x', { keep: true }), `mkdir -p "$HOME"/'x' && tar xzpf - -C "$HOME"/'x'`);
+  assert.equal(untarCmd('/opt', { mode: '640' }), "mkdir -p '/opt' && tar xzf - -C '/opt'");
+  assert.equal(chmodCmd("/it's", 0o640), "cd '/it'\\''s' && xargs -0 chmod 640");
+  assert.equal(chmodCmd('/opt', 0o044), "cd '/opt' && xargs -0 chmod 044");
+  assert.equal(dirMode(0o644).toString(8), '755');
+  assert.equal(dirMode(0o600).toString(8), '700');
+  assert.equal(permMode({ mode: '9; rm' }), null); // only 3 octal digits reach chmod
+  assert.equal(permMode({ mode: '7777' }), null);
+  assert.equal(permsNote({ keep: true }), ' (permissions kept)');
+  assert.equal(permsNote({ mode: '755' }), ' (permissions 755)');
+  assert.equal(permsNote(null), '');
+});
+
+test('upload permissions: a Windows computer has none to keep', () => {
+  const { usablePerms } = require('./util');
+  assert.equal(usablePerms({ keep: true }, 'win32'), null);
+  assert.deepEqual(usablePerms({ mode: '640' }, 'win32'), { mode: '640' });
+  assert.deepEqual(usablePerms({ keep: true }, 'darwin'), { keep: true });
+  assert.equal(usablePerms(null, 'win32'), null);
+});
+
+test('upload permissions: a folder upload changes only what it uploaded', { skip: process.platform === 'win32' }, () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { untarCmd, uploadEntries, chmodCmd, dirMode } = require('./util');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'eranterm-perms-'));
+  try {
+    const src = path.join(tmp, 'local', 'my app'), srv = path.join(tmp, "srv it's"), mode = f => fs.statSync(path.join(srv, 'my app', f)).mode & 0o777;
+    fs.mkdirSync(path.join(src, 'sub', 'deep'), { recursive: true });
+    fs.mkdirSync(path.join(srv, 'my app'), { recursive: true });
+    for (const f of ['a.txt', 'sub/new\nline.txt', 'sub/deep/$(x).txt']) fs.writeFileSync(path.join(src, f), 'x', { mode: 0o600 });
+    fs.writeFileSync(path.join(srv, 'my app', 'run.sh'), 'x'); fs.chmodSync(path.join(srv, 'my app', 'run.sh'), 0o755); // already on the server
+    fs.symlinkSync('run.sh', path.join(src, 'link')); // chmod through it would hit run.sh
+    const { files, dirs } = uploadEntries(src);
+    assert.deepEqual([...files].sort(), ['./my app/a.txt', './my app/sub/deep/$(x).txt', './my app/sub/new\nline.txt']);
+    assert.deepEqual(dirs, ['./my app/sub/deep', './my app/sub', './my app']);
+    const sh = (cmd, input) => execFileSync('sh', ['-c', cmd], { input });
+    sh(untarCmd(srv, { mode: '640' }), execFileSync('tar', ['czf', '-', '-C', path.dirname(src), 'my app']));
+    sh(chmodCmd(srv, 0o640), files.join('\0') + '\0');
+    sh(chmodCmd(srv, dirMode(0o640)), dirs.join('\0') + '\0');
+    for (const f of ['a.txt', 'sub/new\nline.txt', 'sub/deep/$(x).txt']) assert.equal(mode(f), 0o640);
+    for (const d of ['.', 'sub', 'sub/deep']) assert.equal(mode(d), 0o750);
+    assert.equal(mode('run.sh'), 0o755);
+    assert.deepEqual(uploadEntries(path.join(src, 'link')), { files: [], dirs: [] });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
