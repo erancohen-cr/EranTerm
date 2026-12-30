@@ -5,6 +5,7 @@ const NOTES = {
   version: '0.1.34',
   items: [
     { icon: '⇄', isNew: true, title: 'Sniffer plugin', text: "Capture a server's packets from its tab. Decodes common protocols, follows TCP streams, saves .pcap or opens in Wireshark. Turn on in Plugins > Sniffer." },
+    { icon: '↓', title: 'Update progress you can see and stop', text: 'The footer shows the download percentage. Help > Check for Updates… opens the status and next steps, with cancel. Everything is written to the app log.' },
     { icon: '▦', title: 'Applications: import and export', text: "Share application definitions as a JSON file. Nothing existing is overwritten. Log paths are folders now, and the editor's Save bar stays on top." },
     { icon: '≡', title: 'Scripts filtered by OS', text: '"Show only OS-related" matches scripts to your servers. Built-in scripts are now off until you tick them.' },
   ],

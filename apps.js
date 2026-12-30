@@ -332,9 +332,14 @@ function ruleMatch(rules, server) {
     && (!names.length || names.some(x => (x.mode === 'exact' ? nm === x.value.trim().toLowerCase() : nm.includes(x.value.trim().toLowerCase()))))
     && (!ips.length || ips.some(r => ipMatch(r, server.host)));
 }
-// Servers of an assign set: its own / its list's, plus every SSH server its rules match.
+// Older files let apps share a "Servers List" (app.listId): each app now holds those servers itself.
+function foldLists(doc) {
+  const { lists = [], ...rest } = doc;
+  return { ...rest, types: rest.types.map(({ listId, ...t }) => (listId ? { ...t, serverIds: lists.find(l => l.id === listId)?.serverIds || [] } : t)) };
+}
+// Servers of an app: its own, plus every SSH server its rules match.
 const assignedIds = (doc, a, servers) => [...new Set([
-  ...((a.listId ? (doc.lists || []).find(l => l.id === a.listId)?.serverIds : a.serverIds) || []),
+  ...(a.serverIds || []),
   ...servers.filter(s => s.type !== 'rdp' && ruleMatch(a.rules, s)).map(s => s.id),
 ])];
 
@@ -397,4 +402,4 @@ function mergeTypes(have, incoming, newId) {
   return { types: all, added: added.length, skipped: incoming.length - added.length };
 }
 
-module.exports = { appsFile, readAppsFile, mergeTypes, commandsOf, hasRules, upgradeType, ipMatch, ruleMatch, assignedIds, KNOWN_OS, appliesTo, pick, osFactsCmd, osFactsWinCmd, parseOsFacts, resolve, checkScript, parseCheck, evaluate, matchLine };
+module.exports = { foldLists, appsFile, readAppsFile, mergeTypes, commandsOf, hasRules, upgradeType, ipMatch, ruleMatch, assignedIds, KNOWN_OS, appliesTo, pick, osFactsCmd, osFactsWinCmd, parseOsFacts, resolve, checkScript, parseCheck, evaluate, matchLine };

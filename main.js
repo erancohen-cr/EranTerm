@@ -1,5 +1,7 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, safeStorage, dialog, shell, clipboard, Menu, Notification, screen, powerMonitor, powerSaveBlocker } = require('electron');
 const { autoUpdater } = require('electron-updater');
+const { CancellationToken } = require('builder-util-runtime'); // comes with electron-updater
+const { createUpdater } = require('./updater');
 const { Client } = require('ssh2');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -500,75 +502,49 @@ function buildMenu() {
       { label: 'Terms & Conditions', click: () => openManual('', 'terms.html') },
       { label: 'Log Console', accelerator: 'CmdOrCtrl+Shift+L', click: openDebugConsole },
       { type: 'separator' },
-      { label: 'Check for Updates…', click: () => checkUpdates(true) },
+      { label: 'Check for Updates…', click: () => { send('ui:update'); checkUpdates(true); } },
     ] },
   ]));
 }
 
 // ---------- updates ----------
 // Feed = GitHub Releases (latest*.yml published by CI). Windows downloads in the background and installs on
-// quit / restart. ponytail: macOS can only self-install signed apps, so unsigned Mac builds just offer the
-// download page; set autoDownload = true on Mac once builds are signed + notarized.
+// quit / restart (updater.js). ponytail: macOS can only self-install signed apps, so unsigned Mac builds just
+// offer the download page; pass isMac: false there once builds are signed + notarized.
 const RELEASES_URL = 'https://github.com/erancohen-cr/EranTerm/releases/latest';
 const isMac = process.platform === 'darwin';
-autoUpdater.autoDownload = !isMac;
-autoUpdater.on('error', e => console.error('update:', e?.message || e)); // no listener = crash on 'error'
-let offered = ''; // version already offered, so the 6-hourly check doesn't nag
-let pendingUpdate = null; // newest version found: { version, downloaded } — shown in the footer, which can reopen the offer
+let offered = ''; // version already offered, so the periodic check doesn't nag
 // Settings → Upgrades: on/off, how often, and how to tell the user (popup and/or the footer link).
 const UPDATE_EVERY = { '12h': 12 * 3600e3, '24h': 24 * 3600e3, start: 0 };
 const updatePrefs = () => {
   const s = readJson('settings.json', {});
   return { on: s.autoUpdate !== false, every: s.updateEvery in UPDATE_EVERY ? s.updateEvery : '12h', popup: s.updateNotify?.popup !== false, footer: s.updateNotify?.footer !== false };
 };
-const sendUpdate = () => send('update:available', updatePrefs().footer ? pendingUpdate : null);
-let manualAsk = false; // "Check for Updates…" was clicked: show the message even if popups are off
-const offerDownload = async version => {
-  const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is available`,
-    detail: `You have ${app.getVersion()}. Download the new .dmg and drag it into Applications.`, buttons: ['Download', 'Later'] });
-  if (r.response === 0) shell.openExternal(RELEASES_URL);
-};
-const offerRestart = async version => {
-  const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is ready to install`,
-    detail: 'Restart now to update, or it installs the next time you quit.', buttons: ['Restart now', 'Later'] });
-  if (r.response === 0) autoUpdater.quitAndInstall();
-};
-autoUpdater.on('update-available', async i => {
-  pendingUpdate = { version: i.version, downloaded: false };
-  sendUpdate();
-  if (!isMac || offered === i.version || !(manualAsk || updatePrefs().popup)) return;
-  offered = i.version;
-  offerDownload(i.version);
+const updateInfo = () => ({ ...updates.state(), current: app.getVersion(), footer: updatePrefs().footer });
+const sendUpdate = () => send('update:state', updateInfo());
+const updates = createUpdater({
+  updater: autoUpdater, Token: CancellationToken, isMac, packaged: app.isPackaged,
+  log: m => console.info(`update: ${m}`),
+  changed: s => {
+    sendUpdate();
+    if ((s.phase !== 'ready' && !(isMac && s.phase === 'available')) || offered === s.version || !updatePrefs().popup) return;
+    offered = s.version;
+    send('ui:update');
+  },
 });
-autoUpdater.on('update-downloaded', async i => {
-  pendingUpdate = { version: i.version, downloaded: true };
-  sendUpdate();
-  const ask = manualAsk; manualAsk = false;
-  if (offered === i.version || !(ask || updatePrefs().popup)) return;
-  offered = i.version;
-  offerRestart(i.version);
-});
-ipcMain.handle('update:get', () => (updatePrefs().footer ? pendingUpdate : null));
-ipcMain.handle('update:check', async () => { await checkUpdates(true); return readJson('settings.json', {}).latestVersion || null; }); // Settings → Updates "Check now"
-ipcMain.handle('update:offer', () => { // the footer's "available" link
-  if (pendingUpdate) return pendingUpdate.downloaded ? offerRestart(pendingUpdate.version) : offerDownload(pendingUpdate.version);
+ipcMain.handle('update:get', () => updateInfo());
+ipcMain.handle('update:check', async () => { send('ui:update'); await checkUpdates(true); return readJson('settings.json', {}).latestVersion || null; }); // Settings → Updates "Check now"
+ipcMain.handle('update:cancel', () => updates.cancel());
+ipcMain.handle('update:install', () => updates.install());
+ipcMain.handle('update:download', () => { // macOS: the download page; Windows: start again after a cancel or a failure
+  if (!isMac) { updates.download(); return; }
+  console.info('update: download page opened');
+  return shell.openExternal(RELEASES_URL);
 });
 async function checkUpdates(manual = false) {
-  if (!app.isPackaged) {
-    if (manual) dialog.showMessageBox(win, { message: 'Updates work only in the installed app.', detail: `This is a development build (${app.getVersion()}).` });
-    return;
-  }
-  if (manual) offered = ''; // asked explicitly: show the prompt again even if dismissed before
-  manualAsk = manual;
-  writeJson('settings.json', { ...readJson('settings.json', {}), lastUpdateCheck: Date.now() });
-  try {
-    const r = await autoUpdater.checkForUpdates();
-    if (r?.updateInfo?.version) writeJson('settings.json', { ...readJson('settings.json', {}), latestVersion: r.updateInfo.version }); // shown in Settings → Updates
-    if (!r?.isUpdateAvailable || isMac) manualAsk = false;
-    if (manual && !r?.isUpdateAvailable) dialog.showMessageBox(win, { message: `You're up to date (${app.getVersion()}).` });
-  } catch (e) {
-    if (manual) dialog.showMessageBox(win, { type: 'error', message: 'Could not check for updates.', detail: String(e?.message || e) });
-  }
+  if (app.isPackaged) writeJson('settings.json', { ...readJson('settings.json', {}), lastUpdateCheck: Date.now() });
+  const version = await updates.check(manual);
+  if (version) writeJson('settings.json', { ...readJson('settings.json', {}), latestVersion: version }); // shown in Settings → Updates
 }
 // 12 h / 24 h: check when the last check is older than that (at startup, then every 30 min); "start": only at startup.
 const updateDue = () => { const p = updatePrefs(); return p.on && Date.now() - (readJson('settings.json', {}).lastUpdateCheck || 0) >= UPDATE_EVERY[p.every]; };
@@ -2596,11 +2572,11 @@ ipcMain.handle('logs:attach', (_e, tailId, viewId) => {
 });
 
 // ---------- Applications: checks, scheduler, background log tails ----------
-// Servers map straight to an Application (stored in types: serverIds / listId / rules).
+// Servers map straight to an Application (stored in types: serverIds / rules).
 // `apps` is derived here, one per Application with the same id, so checks / logs / scheduler work on it unchanged.
 // One-time migration: the old per-app "assign sets" fold into their Application (servers merged; overrides dropped).
 function appsData() {
-  const raw = { types: [], lists: [], ...readJson('applications.json', {}) };
+  const raw = { types: [], ...readJson('applications.json', {}) };
   if (raw.apps?.length) {
     const own = a => (a.listId ? raw.lists.find(l => l.id === a.listId)?.serverIds : a.serverIds) || [];
     raw.types = raw.types.map(t => {
@@ -2614,12 +2590,18 @@ function appsData() {
     console.info('Applications: assign sets folded into their applications');
   }
   delete raw.apps;
+  if (raw.lists) {
+    Object.assign(raw, apps.foldLists(raw));
+    delete raw.lists;
+    writeJson('applications.json', raw);
+    console.info('Applications: servers lists folded into their applications');
+  }
   raw.types = raw.types.map(apps.upgradeType); // name / version sources: one row per OS
-  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, serverIds: t.serverIds || [], listId: t.listId || '', rules: t.rules, overrides: {} })) };
+  return { ...raw, apps: raw.types.map(t => ({ id: t.id, name: t.name, typeId: t.id, serverIds: t.serverIds || [], rules: t.rules, overrides: {} })) };
 }
-// An app's servers: its own (direct) or those of the Servers List it uses.
+// An app's servers: its own plus the ones its rules match.
 // list: a servers() snapshot when calling it in a loop (servers() reads and merges files on every call).
-const appServerIds = (doc, a, list = servers()) => apps.assignedIds(doc, a, list); // own / list servers + the ones its rules match
+const appServerIds = (doc, a, list = servers()) => apps.assignedIds(doc, a, list); // own servers + the ones its rules match
 const writeApps = doc => writeJson('applications.json', doc);
 const sysOfServer = (s, os) => ({ os: os || s?.os || '', osFlavor: s?.osFlavor || '', osLike: s?.osLike || '', osVersion: s?.osVersion || '' });
 // OS facts of an open connection: stored on the server, fetched (and stored) when missing.
