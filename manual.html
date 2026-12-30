@@ -92,6 +92,7 @@
     <li>Optionally set tags, details, and mark it as a favorite. Then click <b>Save</b>.</li>
     <li>Click <b>▶ SSH</b> on the server. Each connection opens in its own tab at the top of the window, on the module chosen in <a href="#settings">Settings</a> (File Manager by default). <b>⌂ Home</b> always takes you back. Drag tabs to reorder them. If a connection fails or drops, <b>⟳ Reconnect failed</b> appears at the right of the tab row and reconnects all of them in place. A server's group is shown above its name at the top of its page.</li>
   </ol>
+  <p><b>Tabs in their own windows</b>: drag a server tab out of the EranTerm window (or right-click it → <b>Open in new window</b>) and it gets a window of its own; the connection, terminals and recordings carry on. Drag tabs from window to window to put them together. Closing such a window, or right-click → <b>Move back to main window</b>, returns its tabs to the main one without disconnecting. A tab leaves its tab group when it leaves the main window, and at the next start all reopened tabs are in the main window.</p>
   <p><b>Tab groups</b>: collect several server tabs under one colored chip, as in Chrome. Click the folder button next to <b>+</b> and choose <b>New tab group from open tabs…</b> or one of your environments; or right-click a tab (<b>New tab group…</b>) or an environment (<b>Open as a tab group…</b>). Pick the name, the color and the servers; servers that aren't open yet get connected. Click the chip to expand or collapse the group; collapsed, it shows how many tabs are inside, in red when one of them isn't connected. Drag a tab into a group or out of it, or drag the chip to move the whole group. Right-click the chip to rename it, ungroup the tabs, or close them all. A group disappears with its last tab; with <b>Reopen the open server tabs when the app starts</b> on, groups come back too.</p>
   <p>The <b>+</b> at the right of the tab row opens a <b>localhost</b> tab: a terminal on this computer (your login shell), with terminal sessions, scripts and AI like any server. It has no File Manager, Logs or Metrics. Available on macOS and Linux.</p>
   <p class="note">The first time you connect, EranTerm remembers the server's host key. If that key changes later, EranTerm accepts the new one and warns you, so you can check it was expected (for example after a reinstall).</p>
@@ -410,6 +411,17 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
     <li>Set it up in <b>Settings → AI</b>: choose a provider (Anthropic, OpenAI, Gemini or Cursor), paste an API key, and pick a model (<b>Load models</b> asks the provider for its current list). <b>Test</b> checks the key without saving it.</li>
     <li><b>Cursor</b> runs the Cursor CLI on this computer (<code>cursor-agent</code>; install with <code>curl https://cursor.com/install -fsS | bash</code>). The API key is optional: without one it uses your <code>cursor-agent login</code>. Model <code>auto</code> lets Cursor choose.</li>
     <li>Text is sent to the provider only when you click Ask AI or request a command.</li>
+  </ul>
+  <h3>Access for AI tools (MCP)</h3>
+  <ul>
+    <li>Turn on <b>Settings → AI → Let AI tools on this computer read your servers</b>. It is off by default and works while EranTerm is open.</li>
+    <li>Click <b>Copy Claude Code command</b> and run it in your terminal. Another MCP client needs the address <code>http://127.0.0.1:47600/mcp</code> and the token from that command, sent as <code>Authorization: Bearer …</code>.</li>
+    <li>Then ask, for example: "which QA servers are down?" or "collect everything about lab-03 for a bug" or "show the last errors of the api container on lab-03".</li>
+    <li>With only the first switch on, the AI tool can only read: the server list, up/down status, CPU, memory, disk, processes, services, Docker containers and logs. It never gets your passwords and never uses sudo. What it reads goes to that tool's AI provider.</li>
+    <li>Turn on <b>Also let them run commands and saved scripts</b> to let it act. Each run opens a box in EranTerm with the server, the full text and the AI's reason. <b>Don't run</b> is the default, and no answer within 2 minutes refuses it. Read the text before you click <b>Run</b>: it runs with your login on that server.</li>
+    <li>Runs use no sudo and no input. Scripts that run as root, ask questions or never end (<code>top</code>, live log tails) do not work this way. A command still going after its time limit may keep running on the server.</li>
+    <li>Logs it may read: the usual system logs, container logs and the paths saved in a server's Logs tab. Logs that record sign-ins or typed commands (<code>auth.log</code>, <code>secure</code>, Windows Security and PowerShell) are refused unless you save them there. Logs can contain tokens or customer data.</li>
+    <li>A server whose host key changed is refused until you connect to it in EranTerm and check the warning. Turning the switch off revokes access.</li>
   </ul>
 
   <h2 id="settings">Settings &amp; updates</h2>

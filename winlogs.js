@@ -85,6 +85,9 @@ function removeCmd(target) {
   if (!p || /^[A-Za-z]:$/.test(p) || p === '/' || p === '\\') throw new Error(`Refusing to delete ${target || 'an empty path'}`);
   return psCommand(PRELUDE + `Remove-Item -LiteralPath ${psQuote(p)} -Recurse -Force`);
 }
+function copyCmd(src, dest) {
+  return psCommand(PRELUDE + `Copy-Item -LiteralPath ${psQuote(winPath(src))} -Destination ${psQuote(winPath(dest))} -Recurse`);
+}
 // Folder → tar.gz on stdout with Windows' built-in tar.exe (Windows 10 1803+ / Server 2019+). Run through
 // `cmd /c` so the bytes pass through untouched whether the SSH shell is cmd or PowerShell.
 function tarDirCmd(dir) {
@@ -95,4 +98,4 @@ function tarDirCmd(dir) {
   return `cmd /c tar -czf - -C "${parent}" "${name}"`;
 }
 
-module.exports = { readCmd, tailCmd, stripHeartbeat, isEventLog, winPath, psQuote, psEncode, psCommand, removeCmd, tarDirCmd, HEARTBEAT };
+module.exports = { readCmd, tailCmd, stripHeartbeat, isEventLog, winPath, psQuote, psEncode, psCommand, removeCmd, copyCmd, tarDirCmd, HEARTBEAT };

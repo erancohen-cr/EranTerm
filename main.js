@@ -14,6 +14,7 @@ const util = require('node:util');
 const { METRICS_CMD, parseMetrics, TOP_CMD, parseTop, IO_CMD, parseIo, PING_CMD, PING_TARGET, parsePing } = require('./metrics');
 const { killCmd, DROP_CACHES_CMD, SCAN_CMD, parseScan, cleanCmd, execPty, SUDO_MARK } = require('./maint');
 const winlogs = require('./winlogs');
+const mcp = require('./mcp');
 const { invCmd, parseInv, svcCmd, winKillCmd } = require('./inventory');
 const docker = require('./docker');
 const sniffer = require('./sniffer');
@@ -24,7 +25,7 @@ const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
 const { NOTES, splashFor } = require('./releasenotes');
 const macupdate = require('./macupdate');
-const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
+const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist, copyName, decodeText } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
 const vcenter = require('./vcenter');
@@ -73,6 +74,8 @@ const dec = s => safeStorage.decryptString(Buffer.from(s, 'base64'));
 
 let win;
 // The window can be gone while SSH sockets etc. still close (on quit): then there is no one to tell.
+// Menus and file dialogs belong to the window in use: server tabs can have windows of their own.
+const asking = e => BrowserWindow.getFocusedWindow() || BrowserWindow.fromWebContents(e.sender);
 const send = (...a) => { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(...a); };
 const conns = new Map();  // connId -> { conn, serverId, uname, sftp, err }
 const shells = new Map(); // shellId -> stream
@@ -86,7 +89,8 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 880, title: 'EranTerm', backgroundColor: '#0b0d10',
     ...(onScreen ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    // no throttling: undocked tab windows are drawn by this page, also while the main window is minimized
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   if (saved?.max) win.maximize();
   win.loadFile('index.html');
@@ -249,6 +253,8 @@ const AUDIT = {
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
   'settings:setVncViewer': p => ({ action: 'settings.macDesktopClient', detail: p || 'default' }),
   'settings:setVcHist': a => ({ action: 'settings.vcHistory', detail: a.on ? `on · last ${a.by === 'days' ? a.days + ' days' : a.count + ' commands'}` : 'off' }),
+  'mcp:set': (on, run) => ({ action: 'settings.mcp', detail: on ? (run ? 'on · may run commands' : 'on · read-only') : 'off' }),
+  'mcp:copyCommand': () => ({ action: 'mcp.copyCommand' }),
   'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s · notify ${[a.notifyApp && 'app', a.notifyOs && 'OS'].filter(Boolean).join('+') || 'none'}${a.followEnv ? ' · selected environment only' : ''} · awake after lock ${awakeMinutes(a.awakeMin) || 'off'}${awakeMinutes(a.awakeMin) ? ' min' : ''}` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
   'account:backupNow': () => ({ action: 'account.backup' }),
@@ -265,6 +271,10 @@ const AUDIT = {
   'remote:open': id => ({ action: 'desktop.open', target: srvName(id) }),
   'sftp:mkdir': (c, dir) => ({ action: 'file.mkdir', target: connName(c), detail: dir }),
   'sftp:delete': (c, t) => ({ action: 'file.delete', target: connName(c), detail: typeof t === 'string' ? t : JSON.stringify(t) }),
+  'sftp:read': (c, f) => ({ action: 'file.view', target: connName(c), detail: f }),
+  'sftp:rename': (c, from, to) => ({ action: 'file.rename', target: connName(c), detail: `${from} → ${to}` }),
+  'sftp:copy': (c, src, dir) => ({ action: 'file.copy', target: connName(c), detail: `${src} → ${dir}` }),
+  'sftp:chmod': (c, f, mode) => ({ action: 'file.chmod', target: connName(c), detail: `${mode} ${f}` }),
   'sftp:upload': (c, dir, locals, _x, resume, perms) => ({ action: 'file.upload', target: connName(c),
     detail: `${(locals || []).map(lp => { let n = null; try { n = localSize(lp); } catch {} return `${path.basename(lp)} (${fmtSize(n)})`; }).join(', ')} → ${dir}${resume ? ' (resumed)' : ''}${permsNote(usablePerms(perms, process.platform))}` }),
   'sftp:download': (c, remote, _d, _x, resumeTo) => ({ action: 'file.download', target: connName(c), detail: remote + (resumeTo ? ' (resumed)' : '') }),
@@ -303,7 +313,7 @@ ipcMain.handle('actions:clear', () => {
   audit({ action: 'actions.clear' }); // the trail starts with who cleared it
 });
 ipcMain.handle('actions:download', async (e, csv) => {
-  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, {
+  const { canceled, filePath } = await dialog.showSaveDialog(asking(e) || win, {
     defaultPath: path.join(app.getPath('downloads'), `eranterm-actions-${new Date().toISOString().slice(0, 10)}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (canceled || !filePath) return null;
   fs.writeFileSync(filePath, String(csv));
@@ -458,7 +468,7 @@ ipcMain.handle('menu:popup', (e, items) => new Promise(res => {
   let picked = null;
   Menu.buildFromTemplate(items.map(i => (i.sep ? { type: 'separator' }
     : { label: i.label, enabled: i.enabled !== false, click: () => { picked = i.id; } })))
-    .popup({ window: BrowserWindow.fromWebContents(e.sender), callback: () => setImmediate(() => res(picked)) });
+    .popup({ window: asking(e), callback: () => setImmediate(() => res(picked)) });
 }));
 // Help → Version and the after-upgrade splash: one window in the page. version.json is this computer's own
 // (not settings.json: nothing here belongs in the Google backup).
@@ -1011,12 +1021,12 @@ ipcMain.handle('settings:setLog', (_e, { logToFile, logDir, logMaxMB = 20, logKe
   console.info(logToFile ? `Logging to ${logFileIn(logDir)}` : 'Logging to file turned off');
 });
 ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
+  const r = await dialog.showOpenDialog(asking(_e), {
     title: 'Folder for eranterm.log and terminal recordings', defaultPath: cur, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('settings:pickKeyFile', async (_e, cur) => {
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
+  const r = await dialog.showOpenDialog(asking(_e), {
     title: 'Select private key file', defaultPath: cur || path.join(os.homedir(), '.ssh'), properties: ['openFile', 'showHiddenFiles'] });
   return r.canceled ? null : r.filePaths[0];
 });
@@ -1102,12 +1112,14 @@ async function detectOs(conn) {
 }
 
 // Opens a registered connection (used by server pages and deployments).
-const openConn = serverId => new Promise((resolve, reject) => {
+// bare (MCP): resolves the ssh2 client itself, unregistered and without the post-connect lookups, and
+// refuses a changed host key instead of accepting it: nobody is watching for the warning.
+const openConn = (serverId, { bare = false } = {}) => new Promise((resolve, reject) => {
   const s = withCreds(servers().find(x => x.id === serverId));
   if (!s) return reject(new Error('Server not found'));
   const connId = crypto.randomUUID();
   const conn = new Client();
-  let keyReplaced = null;
+  let keyReplaced = null, keyRefused = false;
 
   const cfg = {
     host: s.host, ...sshTarget(s), readyTimeout: 15000, keepaliveInterval: 15000,
@@ -1118,6 +1130,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
     hostVerifier: fp => {
       const kh = readJson('known_hosts.json', {});
       const d = hostKeyDecision(kh[serverId], `${s.host}:${sshTarget(s).port}`, fp);
+      if (bare && d.replaced) { keyRefused = true; return false; }
       if (d.first || d.replaced || kh[serverId]?.addr !== d.store.addr) { kh[serverId] = d.store; writeJson('known_hosts.json', kh); }
       if (d.replaced) keyReplaced = d;
       return true;
@@ -1133,6 +1146,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
   console.info(`SSH connecting to ${who} using ${cfg.privateKey ? 'key' : cfg.password ? 'password' : cfg.agent ? 'agent' : 'no credentials'}`);
   conn.on('ready', () => {
     console.info(`SSH connected to ${who}`);
+    if (bare) { loginState(serverId); return resolve(conn); }
     const c = { conn, serverId, uname: '', sftp: null, err: null };
     conns.set(connId, c);
     patchServer(serverId, { lastSeen: Date.now() });
@@ -1161,6 +1175,7 @@ const openConn = serverId => new Promise((resolve, reject) => {
   });
   conn.on('error', err => {
     console.error(`SSH error for ${who}: ${err.message}`);
+    if (keyRefused) return reject(new Error(`The host key of ${s.name || s.host} changed. Connect to it in EranTerm first and check the warning.`));
     if (conns.has(connId)) conns.get(connId).err = err.message;
     else { loginState(serverId, err); reject(err); }
   });
@@ -1791,7 +1806,7 @@ async function openVnc(host, username = '') {
 }
 ipcMain.handle('settings:pickVncViewer', async e => {
   const mac = process.platform === 'darwin';
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+  const r = await dialog.showOpenDialog(asking(e), {
     title: 'Select a VNC viewer', defaultPath: mac ? '/Applications' : process.env.ProgramFiles, properties: ['openFile'],
     filters: mac ? [{ name: 'Applications', extensions: ['app'] }] : [{ name: 'Programs', extensions: ['exe'] }] });
   return r.canceled ? null : r.filePaths[0];
@@ -2067,6 +2082,108 @@ ipcMain.handle('settings:setAvail', (_e, { on, intervalSec, notifyApp, notifyOs,
   scheduleAvail();
 });
 
+// ---------- MCP (access for AI clients, see mcp.js) ----------
+// mcp.json { tokenEnc, run } exists only while the feature is on. It stays on this computer (not in cloud.SYNCED).
+const MCP_PORT = 47600;
+const MCP_URL = `http://127.0.0.1:${MCP_PORT}/mcp`;
+let mcpServer = null, mcpError = '';
+const mcpToken = () => { const t = readJson('mcp.json', {}).tokenEnc; return t ? dec(t) : ''; };
+
+function mcpList() {
+  const ed = envData();
+  const envName = s => {
+    if (s.team) return 'Team';
+    const id = s.group ? ed.groups[s.group] : s.env;
+    return ed.envs.find(e => e.id === id)?.name || ed.local.name || 'Local';
+  };
+  return servers().map(s => ({ id: s.id, name: s.name, host: s.host, type: s.type || 'ssh', group: s.group || '', environment: envName(s),
+    os: s.os || '', osInfo: s.osInfo || '', logPaths: s.logPaths || [], lastSeen: s.lastSeen ? new Date(s.lastSeen).toISOString() : '', noProbe: !!s.noProbe }));
+}
+
+async function mcpOpen(id, ms = 60000) {
+  const conn = await openConn(id, { bare: true });
+  const timer = setTimeout(() => conn.end(), ms); // a hung command must not keep the session open
+  const close = () => { clearTimeout(timer); conn.end(); };
+  try {
+    const os = await detectOs(conn), win = os === 'windows';
+    const inventory = async name => parseInv(name, win, await exec(conn, invCmd(name, win), true));
+    const run = async name => {
+      if (name === 'metrics') return win ? { note: 'Not available on Windows' } : parseMetrics(await exec(conn, METRICS_CMD));
+      if (name === 'top') return win ? inventory('processes') : parseTop(await exec(conn, TOP_CMD('cpu')));
+      return inventory(name);
+    };
+    // the OS version as it is now, not as of the last connect from the app
+    const osInfo = async () => (await exec(conn, win ? 'cmd /c ver' : OS_INFO_CMD)).trim().replace(/\s+/g, ' ');
+    return { os, osInfo, run, close, exec: (cmd, stdin, seconds) => mcp.capture(conn, cmd, stdin, seconds), sh: (cmd, check = true) => exec(conn, cmd, check) };
+  } catch (err) { close(); throw err; }
+}
+
+// The one gate for running anything: a native box the AI client cannot click, "Don't run" by default,
+// refused after two minutes without an answer.
+let mcpAsking = false;
+async function mcpApprove(id, { title, text, reason }, gone) {
+  if (mcpAsking) throw new Error('Another run is waiting for the user\'s approval');
+  const s = withCreds(servers().find(x => x.id === id));
+  const { port, username } = sshTarget(s);
+  mcpAsking = true;
+  try {
+    win?.show();
+    app.focus({ steal: true });
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Don\'t run', 'Run'], defaultId: 0, cancelId: 0, noLink: true,
+      message: `An AI tool wants to run a ${title} on ${s.name || s.host}`,
+      detail: `${username || ''}@${s.host}:${port || 22}\n\n${text}\n\nReason given by the AI: ${reason || '(none)'}`,
+      signal: AbortSignal.any([gone, AbortSignal.timeout(120000)].filter(Boolean)),
+    });
+    return response === 1;
+  } finally { mcpAsking = false; }
+}
+
+function mcpVars(id) {
+  const s = servers().find(x => x.id === id), ed = envData();
+  const gid = s.group ? ed.groups[s.group] : s.env;
+  const own = ed.envs.find(e => e.id === gid);
+  const local = { key: 'local', name: ed.local.name || acct()?.email?.split('@')[0] || 'Local', vars: readJson('scriptvars.json', {}) };
+  const team = { key: 'team', name: 'Team', vars: teamVars() };
+  const env = s.team ? team : own || local;
+  return {
+    global: { ...teamVars(), ...readJson('scriptvars.json', {}) },
+    env: { ...env.vars, ENV: env.name },
+    byKey: Object.fromEntries([local, ...ed.envs, ...(teamCache().team ? [team] : [])].map(e => [e.key, e.vars || {}])),
+  };
+}
+
+const mcpDeps = {
+  version: app.getVersion(), list: mcpList, probe: probeServer, open: mcpOpen,
+  canRun: () => !!readJson('mcp.json', {}).run, approve: mcpApprove, vars: mcpVars,
+  scripts: () => cloud.mergeTeam(userScripts(), teamItems('script')),
+  audit: (tool, args, err) => audit({ action: `mcp.${tool}`, target: String(args.server || args.group || args.environment || (args.servers || []).join(', ')),
+    detail: String(args.command || args.script || (args.sections || [args.source].filter(Boolean)).join(', ')).slice(0, 500), ...(err ? { ok: false, error: String(err.message).slice(0, 300) } : {}) }),
+};
+
+function startMcp() {
+  mcpServer?.close();
+  mcpServer?.closeAllConnections();
+  mcpServer = null; mcpError = '';
+  const token = mcpToken();
+  if (!token) return;
+  mcpServer = mcp.serve({ port: MCP_PORT, token, deps: mcpDeps });
+  mcpServer.on('error', err => { mcpError = err.code === 'EADDRINUSE' ? `Port ${MCP_PORT} is in use` : err.message; console.error(`MCP server: ${mcpError}`); });
+}
+
+ipcMain.handle('mcp:get', () => ({ on: !!readJson('mcp.json', {}).tokenEnc, run: !!readJson('mcp.json', {}).run, url: MCP_URL, error: mcpError }));
+// Off forgets the token, so clients set up before lose access.
+ipcMain.handle('mcp:set', (_e, on, run) => {
+  writeJson('mcp.json', on ? { tokenEnc: enc(mcpToken() || crypto.randomBytes(32).toString('base64url')), run: !!run } : {});
+  startMcp();
+});
+// The command goes straight to the clipboard: the window never sees the token.
+ipcMain.handle('mcp:copyCommand', () => {
+  const token = mcpToken();
+  if (!token) throw new Error('Turn MCP access on first');
+  clipboard.writeText(`claude mcp add --scope user --transport http eranterm ${MCP_URL} --header "Authorization: Bearer ${token}"`);
+});
+
 // ---------- scripts (run through the terminal) ----------
 // Built-ins are copied into scripts.json once, so they can be edited, re-tagged, reordered or deleted
 // like any other script. "Restore built-ins" re-adds the ones (by name) that were deleted.
@@ -2224,6 +2341,46 @@ ipcMain.handle('sftp:delete', async (_e, connId, target) => {
   const { conn } = getConn(connId);
   if (await isWin(connId)) return exec(conn, winlogs.removeCmd(target), true); // refuses drive roots
   return exec(conn, `rm -rf -- ${shq(target)}`, true);
+});
+
+const exists = (sftp, f) => p(cb => sftp.lstat(f, cb)).then(() => true, () => false);
+
+ipcMain.handle('sftp:rename', async (_e, connId, from, to) => {
+  const sftp = await sftpOf(connId);
+  if (await exists(sftp, to)) throw new Error(`${rpath.basename(to)} already exists`);
+  await p(cb => sftp.rename(from, to, cb));
+});
+
+// Copy a file or folder into `dir` on the same server; a taken name gets " copy". Returns the new name.
+// ponytail: one remote command, no progress or cancel; stream it like the transfers if big copies matter.
+ipcMain.handle('sftp:copy', async (_e, connId, src, dir) => {
+  const sftp = await sftpOf(connId);
+  if (dir === src || dir.startsWith(`${src}/`)) throw new Error('Cannot copy a folder into itself');
+  let n = 0, name = rpath.basename(src);
+  while (await exists(sftp, rpath.join(dir, name))) name = copyName(rpath.basename(src), ++n);
+  const dest = rpath.join(dir, name), { conn } = getConn(connId);
+  await exec(conn, (await isWin(connId)) ? winlogs.copyCmd(src, dest) : `cp -a -- ${shq(src)} ${shq(dest)}`, true);
+  return name;
+});
+
+ipcMain.handle('sftp:chmod', async (_e, connId, file, mode) => {
+  if (!/^[0-7]{3,4}$/.test(mode)) throw new Error(`Invalid mode: ${mode}`);
+  const sftp = await sftpOf(connId);
+  await p(cb => sftp.chmod(file, parseInt(mode, 8), cb));
+});
+
+// File Manager "View": the text of a file; a big one gives its last VIEW_MAX bytes.
+const VIEW_MAX = 2 * 1024 * 1024;
+ipcMain.handle('sftp:read', async (_e, connId, file) => {
+  const sftp = await sftpOf(connId);
+  const st = await p(cb => sftp.stat(file, cb));
+  if ((st.mode & S_IFMT) !== 0o100000) throw new Error('Not a regular file');
+  const start = Math.max(0, st.size - VIEW_MAX);
+  const chunks = []; // `end` also stops files that report size 0 but don't end (/proc)
+  for await (const c of sftp.createReadStream(file, { start, end: start + VIEW_MAX - 1 })) chunks.push(c);
+  const text = decodeText(Buffer.concat(chunks));
+  if (text === null) throw new Error('This is not a text file. Download it instead.');
+  return { text, size: st.size, truncated: start > 0 };
 });
 
 // Transfer progress for the File Manager: `sftp:progress` events (throttled) with bytes done / total.
@@ -3279,6 +3436,7 @@ app.whenReady().then(async () => {
   }
   createWindow();
   scheduleAvail();
+  startMcp();
   if (updatePrefs().on && (updatePrefs().every === 'start' || updateDue())) setTimeout(checkUpdates, 10e3); // after startup settles
 });
 app.on('window-all-closed', () => { for (const c of conns.values()) c.conn.end(); app.quit(); });
