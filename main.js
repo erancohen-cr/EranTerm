@@ -20,6 +20,7 @@ const parallels = require('./parallels');
 const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
+const { NOTES, splashFor } = require('./releasenotes');
 const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
