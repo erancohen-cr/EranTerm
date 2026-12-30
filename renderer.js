@@ -4476,6 +4476,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
       const act = () => (isDir ? loadDir(e.path) : download(e));
       if (fmSingleClick()) tr.onclick = ev => { if (!ev.target.closest('.actions') && !String(getSelection())) act(); };
       else tr.ondblclick = act;
+      tr.oncontextmenu = ev => { ev.preventDefault(); ev.stopPropagation(); fileMenu(e); };
       return tr;
     }));
     const dirs = list.filter(e => e.type === 'dir').length;
@@ -4582,6 +4583,115 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     if (!confirm(`Delete ${e.path}${e.type === 'dir' ? ' and everything inside it' : ''}? This cannot be undone.`)) return;
     try { await api.sftp.delete(v.connId, e.path); toast(`Deleted ${e.name}`); } catch (err) { toast(`Delete failed: ${cleanErr(err)}`, true); }
     loadDir(fm.path);
+  }
+
+  // ---- right-click menu ----
+  const copyText = t => navigator.clipboard.writeText(t).then(() => toast(`Copied ${t}`), err => toast(cleanErr(err), true));
+  const joinPath = (dir, name) => `${dir.replace(/\/$/, '')}/${name}`;
+  async function popup(items) { // native menu; an item's fn runs when it is picked
+    const picked = await api.menu(items.map((i, n) => (i.sep ? i : { id: String(n), label: i.label, enabled: i.enabled })));
+    if (picked != null) items[picked].fn();
+  }
+  async function fileMenu(e) {
+    const isDir = e.type === 'dir', cwd = isDir ? e.path : fm.path, logged = !isDir && v.inLogs(e.path);
+    await popup([
+      isDir ? { label: 'Open', fn: () => loadDir(e.path) } : { label: 'View', fn: () => viewFile(e) },
+      { label: isDir ? 'Download as .tar.gz' : 'Download', fn: () => download(e) },
+      { sep: true },
+      { label: 'Copy', fn: () => { fm.clip = e; toast(`Copied ${e.name}. Right-click a folder to paste it.`); } },
+      { label: isDir ? 'Paste into folder' : 'Paste', enabled: !!fm.clip, fn: () => paste(cwd) },
+      { label: 'Copy name', fn: () => copyText(e.name) },
+      { label: 'Copy path', fn: () => copyText(e.path) },
+      { sep: true },
+      { label: 'Rename…', fn: () => rename(e) },
+      ...(s.os === 'windows' ? [] : [{ label: 'Permissions…', fn: () => chmod(e) }]),
+      ...(isDir ? [] : [{ label: logged ? 'Open in Logs' : 'Add to Logs', fn: () => (logged ? v.openInLogs : v.addToLogs)(e.path) }]),
+      { sep: true },
+      { label: 'Open in side terminal', fn: () => openSide(cwd) },
+      { label: 'Open in terminal', fn: () => openInTerminal(cwd) },
+      { sep: true },
+      { label: 'Delete…', fn: () => remove(e) },
+    ]);
+  }
+  q('.droparea').oncontextmenu = ev => { // empty space: actions on the folder itself
+    ev.preventDefault();
+    if (!fm.loaded) return;
+    popup([
+      { label: 'Paste', enabled: !!fm.clip, fn: () => paste(fm.path) },
+      { sep: true },
+      { label: 'New folder…', fn: () => q('.mkdir').click() },
+      { label: 'Upload…', fn: () => upload() },
+      { sep: true },
+      { label: 'Copy folder path', fn: () => copyText(fm.path) },
+      { label: 'Open in side terminal', fn: () => openSide(fm.path) },
+      { label: 'Refresh', fn: () => loadDir(fm.path) },
+    ]);
+  };
+  async function paste(dir) {
+    const src = fm.clip;
+    toast(`Copying ${src.name}…`);
+    try { toast(`Pasted ${await api.sftp.copy(v.connId, src.path, dir)} into ${dir}`); }
+    catch (err) { toast(`Paste failed: ${cleanErr(err)}`, true); }
+    loadDir(fm.path);
+  }
+  async function rename(e) {
+    const name = await askName(`Rename ${e.name}`, e.name);
+    if (!name || name === e.name) return;
+    if (/^\.\.?$|\//.test(name) || (s.os === 'windows' && name.includes('\\'))) return toast('A name cannot contain a path', true);
+    try { await api.sftp.rename(v.connId, e.path, joinPath(dirname(e.path), name)); } catch (err) { toast(`Rename failed: ${cleanErr(err)}`, true); }
+    loadDir(fm.path);
+  }
+  async function chmod(e) {
+    const picker = permPicker(((e.mode ?? 0o644) & 0o777).toString(8).padStart(3, '0'));
+    if (!await ask({ title: `Permissions of ${e.name}`, ok: 'Apply', body: [picker,
+      ...(e.type === 'dir' ? [el('p', { className: 'hint', textContent: 'Changes the folder only, not what is inside it.' })] : [])] })) return;
+    // setuid / setgid / sticky bits are kept
+    const mode = (((e.mode ?? 0) & 0o7000) | parseInt(picker.value(), 8)).toString(8).padStart(3, '0');
+    try { await api.sftp.chmod(v.connId, e.path, mode); toast(`Permissions of ${e.name}: ${mode}`); } catch (err) { toast(cleanErr(err), true); }
+    loadDir(fm.path);
+  }
+
+  // ---- text viewer ----
+  async function viewFile(e) {
+    let r;
+    try { r = await api.sftp.read(v.connId, e.path); } catch (err) { return toast(`Cannot view ${e.name}: ${cleanErr(err)}`, true); }
+    const lines = r.text.split(/\r?\n/);
+    if (lines.length > 1 && !lines.at(-1)) lines.pop();
+    const body = el('div', { className: 'vbody mono', tabIndex: 0 }, ...lines.map(l => el('div', { textContent: l })));
+    let hits = [], cur = -1;
+    const count = el('small', { className: 'muted mono' });
+    const go = step => {
+      if (!hits.length) return;
+      hits[cur]?.classList.remove('cur');
+      cur = (cur + step + hits.length) % hits.length;
+      hits[cur].classList.add('cur');
+      hits[cur].scrollIntoView({ block: 'center' });
+      count.textContent = `${cur + 1}/${hits.length}`;
+    };
+    const search = el('input', { className: 'search', placeholder: 'Search… (Enter: next, Shift+Enter: previous)', spellcheck: false,
+      oninput: () => {
+        const term = search.value.toLowerCase();
+        hits.forEach(d => d.classList.remove('hit', 'cur'));
+        hits = term ? [...body.children].filter(d => d.textContent.toLowerCase().includes(term)) : [];
+        hits.forEach(d => d.classList.add('hit'));
+        cur = -1;
+        count.textContent = term && !hits.length ? 'No matches' : '';
+        go(1);
+      },
+      onkeydown: ev => { if (ev.key === 'Enter') { ev.preventDefault(); go(ev.shiftKey ? -1 : 1); } } });
+    const wrap = el('button', { textContent: 'Wrap', onclick: () => wrap.classList.toggle('on', body.classList.toggle('wrap')) });
+    const dlg = el('dialog', { id: 'viewDlg' },
+      el('header', {}, el('b', { className: 'mono', textContent: e.path, title: e.path }),
+        el('small', { className: 'muted', textContent: r.truncated ? `${fmtSize(r.size)} · showing the end of the file only` : fmtSize(r.size) }),
+        iconBtn('×', 'Close', () => dlg.close())),
+      el('div', { className: 'toolbar' }, search, count, el('span', { className: 'grow' }), wrap,
+        el('button', { textContent: 'Copy', onclick: () => navigator.clipboard.writeText(r.text).then(() => toast('Copied the text'), err => toast(cleanErr(err), true)) }),
+        el('button', { textContent: 'Download', onclick: () => { dlg.close(); download(e); } })),
+      body);
+    dlg.onclose = () => dlg.remove();
+    document.body.append(dlg);
+    dlg.showModal();
+    search.focus();
   }
 
   async function upload(locals) {

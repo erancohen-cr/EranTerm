@@ -2,7 +2,16 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const { shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir, buildAiRequest, parseAiResponse,
-  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId, menuOrder } = require('./util');
+  normModel, validModel, buildModelsRequest, parseModels, hostKeyDecision, screenCmd, wordSteps, arrange, moveId, menuOrder, copyName, decodeText } = require('./util');
+
+test('file manager: paste names and text detection', () => {
+  assert.strictEqual(copyName('a.txt', 1), 'a copy.txt');
+  assert.strictEqual(copyName('a.txt', 2), 'a copy 2.txt');
+  assert.strictEqual(copyName('.env', 1), '.env copy');
+  assert.strictEqual(decodeText(Buffer.from('héllo')), 'héllo');
+  assert.strictEqual(decodeText(Buffer.from('\ufeffhi', 'utf16le')), 'hi');
+  assert.strictEqual(decodeText(Buffer.from([1, 0, 2])), null);
+});
 
 test('manual server order: arranged groups only, new servers last', () => {
   const s = (id, g) => ({ id, g }), orders = { x: ['c', 'a', 'gone'] };

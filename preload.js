@@ -214,6 +214,10 @@ contextBridge.exposeInMainWorld('api', {
     delete: (connId, p) => ipcRenderer.invoke('sftp:delete', connId, p),
     download: (connId, p, isDir, xferId, resumeTo) => ipcRenderer.invoke('sftp:download', connId, p, isDir, xferId, resumeTo),
     upload: (connId, dir, locals, xferId, resume, perms) => ipcRenderer.invoke('sftp:upload', connId, dir, locals, xferId, resume, perms), // perms: null | { keep } | { mode: '644' }
+    read: (connId, file) => ipcRenderer.invoke('sftp:read', connId, file),
+    rename: (connId, from, to) => ipcRenderer.invoke('sftp:rename', connId, from, to),
+    copy: (connId, src, dir) => ipcRenderer.invoke('sftp:copy', connId, src, dir),
+    chmod: (connId, file, mode) => ipcRenderer.invoke('sftp:chmod', connId, file, mode),
     cancel: xferId => ipcRenderer.invoke('sftp:cancel', xferId),
     openLocal: f => ipcRenderer.invoke('sftp:openLocal', f),
     revealLocal: f => ipcRenderer.invoke('sftp:revealLocal', f),

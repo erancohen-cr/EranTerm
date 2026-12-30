@@ -24,7 +24,7 @@ const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
 const { NOTES, splashFor } = require('./releasenotes');
 const macupdate = require('./macupdate');
-const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
+const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist, copyName, decodeText } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
 const vcenter = require('./vcenter');
@@ -268,6 +268,10 @@ const AUDIT = {
   'remote:open': id => ({ action: 'desktop.open', target: srvName(id) }),
   'sftp:mkdir': (c, dir) => ({ action: 'file.mkdir', target: connName(c), detail: dir }),
   'sftp:delete': (c, t) => ({ action: 'file.delete', target: connName(c), detail: typeof t === 'string' ? t : JSON.stringify(t) }),
+  'sftp:read': (c, f) => ({ action: 'file.view', target: connName(c), detail: f }),
+  'sftp:rename': (c, from, to) => ({ action: 'file.rename', target: connName(c), detail: `${from} → ${to}` }),
+  'sftp:copy': (c, src, dir) => ({ action: 'file.copy', target: connName(c), detail: `${src} → ${dir}` }),
+  'sftp:chmod': (c, f, mode) => ({ action: 'file.chmod', target: connName(c), detail: `${mode} ${f}` }),
   'sftp:upload': (c, dir, locals, _x, resume, perms) => ({ action: 'file.upload', target: connName(c),
     detail: `${(locals || []).map(lp => { let n = null; try { n = localSize(lp); } catch {} return `${path.basename(lp)} (${fmtSize(n)})`; }).join(', ')} → ${dir}${resume ? ' (resumed)' : ''}${permsNote(usablePerms(perms, process.platform))}` }),
   'sftp:download': (c, remote, _d, _x, resumeTo) => ({ action: 'file.download', target: connName(c), detail: remote + (resumeTo ? ' (resumed)' : '') }),
@@ -2227,6 +2231,46 @@ ipcMain.handle('sftp:delete', async (_e, connId, target) => {
   const { conn } = getConn(connId);
   if (await isWin(connId)) return exec(conn, winlogs.removeCmd(target), true); // refuses drive roots
   return exec(conn, `rm -rf -- ${shq(target)}`, true);
+});
+
+const exists = (sftp, f) => p(cb => sftp.lstat(f, cb)).then(() => true, () => false);
+
+ipcMain.handle('sftp:rename', async (_e, connId, from, to) => {
+  const sftp = await sftpOf(connId);
+  if (await exists(sftp, to)) throw new Error(`${rpath.basename(to)} already exists`);
+  await p(cb => sftp.rename(from, to, cb));
+});
+
+// Copy a file or folder into `dir` on the same server; a taken name gets " copy". Returns the new name.
+// ponytail: one remote command, no progress or cancel; stream it like the transfers if big copies matter.
+ipcMain.handle('sftp:copy', async (_e, connId, src, dir) => {
+  const sftp = await sftpOf(connId);
+  if (dir === src || dir.startsWith(`${src}/`)) throw new Error('Cannot copy a folder into itself');
+  let n = 0, name = rpath.basename(src);
+  while (await exists(sftp, rpath.join(dir, name))) name = copyName(rpath.basename(src), ++n);
+  const dest = rpath.join(dir, name), { conn } = getConn(connId);
+  await exec(conn, (await isWin(connId)) ? winlogs.copyCmd(src, dest) : `cp -a -- ${shq(src)} ${shq(dest)}`, true);
+  return name;
+});
+
+ipcMain.handle('sftp:chmod', async (_e, connId, file, mode) => {
+  if (!/^[0-7]{3,4}$/.test(mode)) throw new Error(`Invalid mode: ${mode}`);
+  const sftp = await sftpOf(connId);
+  await p(cb => sftp.chmod(file, parseInt(mode, 8), cb));
+});
+
+// File Manager "View": the text of a file; a big one gives its last VIEW_MAX bytes.
+const VIEW_MAX = 2 * 1024 * 1024;
+ipcMain.handle('sftp:read', async (_e, connId, file) => {
+  const sftp = await sftpOf(connId);
+  const st = await p(cb => sftp.stat(file, cb));
+  if ((st.mode & S_IFMT) !== 0o100000) throw new Error('Not a regular file');
+  const start = Math.max(0, st.size - VIEW_MAX);
+  const chunks = []; // `end` also stops files that report size 0 but don't end (/proc)
+  for await (const c of sftp.createReadStream(file, { start, end: start + VIEW_MAX - 1 })) chunks.push(c);
+  const text = decodeText(Buffer.concat(chunks));
+  if (text === null) throw new Error('This is not a text file. Download it instead.');
+  return { text, size: st.size, truncated: start > 0 };
 });
 
 // Transfer progress for the File Manager: `sftp:progress` events (throttled) with bytes done / total.

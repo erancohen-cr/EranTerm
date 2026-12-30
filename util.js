@@ -92,6 +92,17 @@ function fileKind({ name, type, mode, link }) {
   return 'file';
 }
 
+// File Manager paste onto a taken name: "a.txt" -> "a copy.txt", then "a copy 2.txt".
+function copyName(name, n) {
+  const dot = name.lastIndexOf('.'), i = dot > 0 ? dot : name.length;
+  return `${name.slice(0, i)} copy${n > 1 ? ` ${n}` : ''}${name.slice(i)}`;
+}
+// File bytes -> text for the File Manager viewer; null when it looks binary. UTF-16 (common on Windows) needs its BOM.
+function decodeText(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+  return buf.includes(0) ? null : new TextDecoder().decode(buf);
+}
+
 // ---------- AI providers ----------
 // models = starting suggestions only. Catalogs change often: Settings → "Load models" asks the provider
 // for its current list, and any model name can be typed.
@@ -488,6 +499,6 @@ if (typeof module !== 'undefined') module.exports = { LineTimes, lineTimeText, o
   cleanParents, groupPath, groupsUnder, groupTree,
   histPolicy, pruneHist, mergeVcHist, histRows, histView, histCsv,
   screenCmd, wordSteps, parseVars, varsText, fillVars, scriptKeys, fmtSize, entityType,
-  shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, buildRdp, remoteDir,
+  shq, plainText, logLevel, parseLogTime, logRowVisible, fileKind, copyName, decodeText, buildRdp, remoteDir,
   AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision,
 };

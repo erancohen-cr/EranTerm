@@ -107,6 +107,19 @@ table.grid { width: 100%; border-collapse: collapse; }
 .ficon.k-exec { color: var(--blue); }
 .ficon.k-text { color: var(--warn); }
 tr.dir { cursor: default; }
+/* text viewer (File Manager > View) */
+dialog#viewDlg { width: min(1100px, 92vw); height: 85vh; padding: 12px; }
+dialog#viewDlg[open] { display: flex; flex-direction: column; gap: 8px; }
+#viewDlg header { display: flex; align-items: center; gap: 10px; }
+#viewDlg header b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#viewDlg .search { width: 320px; }
+#viewDlg button.on { color: var(--accent); border-color: var(--accent); }
+.vbody { flex: 1; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 0; counter-reset: ln; user-select: text; }
+.vbody div { counter-increment: ln; white-space: pre; min-height: 1.4em; line-height: 1.4; padding-right: 8px; width: max-content; min-width: 100%; }
+.vbody div::before { content: counter(ln); display: inline-block; width: 6ch; margin-right: 12px; text-align: right; color: var(--muted); user-select: none; }
+.vbody.wrap div { white-space: pre-wrap; word-break: break-all; width: auto; }
+.vbody div.hit { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.vbody div.cur { background: color-mix(in srgb, var(--warn) 45%, transparent); }
 .link { color: #4fb3ff; }
 .sidepane { width: 45%; min-width: 320px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
 .sidepane header { display: flex; align-items: center; padding: 4px 4px 4px 10px; background: var(--panel); border-bottom: 1px solid var(--line); color: var(--muted); }
