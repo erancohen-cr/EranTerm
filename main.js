@@ -73,6 +73,8 @@ const dec = s => safeStorage.decryptString(Buffer.from(s, 'base64'));
 
 let win;
 // The window can be gone while SSH sockets etc. still close (on quit): then there is no one to tell.
+// Menus and file dialogs belong to the window in use: server tabs can have windows of their own.
+const asking = e => BrowserWindow.getFocusedWindow() || BrowserWindow.fromWebContents(e.sender);
 const send = (...a) => { if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(...a); };
 const conns = new Map();  // connId -> { conn, serverId, uname, sftp, err }
 const shells = new Map(); // shellId -> stream
@@ -86,7 +88,8 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 880, title: 'EranTerm', backgroundColor: '#0b0d10',
     ...(onScreen ? { x: saved.x, y: saved.y, width: saved.width, height: saved.height } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+    // no throttling: undocked tab windows are drawn by this page, also while the main window is minimized
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   if (saved?.max) win.maximize();
   win.loadFile('index.html');
@@ -303,7 +306,7 @@ ipcMain.handle('actions:clear', () => {
   audit({ action: 'actions.clear' }); // the trail starts with who cleared it
 });
 ipcMain.handle('actions:download', async (e, csv) => {
-  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(e.sender) || win, {
+  const { canceled, filePath } = await dialog.showSaveDialog(asking(e) || win, {
     defaultPath: path.join(app.getPath('downloads'), `eranterm-actions-${new Date().toISOString().slice(0, 10)}.csv`), filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (canceled || !filePath) return null;
   fs.writeFileSync(filePath, String(csv));
@@ -458,7 +461,7 @@ ipcMain.handle('menu:popup', (e, items) => new Promise(res => {
   let picked = null;
   Menu.buildFromTemplate(items.map(i => (i.sep ? { type: 'separator' }
     : { label: i.label, enabled: i.enabled !== false, click: () => { picked = i.id; } })))
-    .popup({ window: BrowserWindow.fromWebContents(e.sender), callback: () => setImmediate(() => res(picked)) });
+    .popup({ window: asking(e), callback: () => setImmediate(() => res(picked)) });
 }));
 // Help → Version and the after-upgrade splash: one window in the page. version.json is this computer's own
 // (not settings.json: nothing here belongs in the Google backup).
@@ -1011,12 +1014,12 @@ ipcMain.handle('settings:setLog', (_e, { logToFile, logDir, logMaxMB = 20, logKe
   console.info(logToFile ? `Logging to ${logFileIn(logDir)}` : 'Logging to file turned off');
 });
 ipcMain.handle('settings:pickLogDir', async (_e, cur) => {
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
+  const r = await dialog.showOpenDialog(asking(_e), {
     title: 'Folder for eranterm.log and terminal recordings', defaultPath: cur, properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('settings:pickKeyFile', async (_e, cur) => {
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(_e.sender), {
+  const r = await dialog.showOpenDialog(asking(_e), {
     title: 'Select private key file', defaultPath: cur || path.join(os.homedir(), '.ssh'), properties: ['openFile', 'showHiddenFiles'] });
   return r.canceled ? null : r.filePaths[0];
 });
@@ -1791,7 +1794,7 @@ async function openVnc(host, username = '') {
 }
 ipcMain.handle('settings:pickVncViewer', async e => {
   const mac = process.platform === 'darwin';
-  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+  const r = await dialog.showOpenDialog(asking(e), {
     title: 'Select a VNC viewer', defaultPath: mac ? '/Applications' : process.env.ProgramFiles, properties: ['openFile'],
     filters: mac ? [{ name: 'Applications', extensions: ['app'] }] : [{ name: 'Programs', extensions: ['exe'] }] });
   return r.canceled ? null : r.filePaths[0];

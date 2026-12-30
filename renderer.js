@@ -23,7 +23,13 @@ function fileIcon(kind) {
   svg.append(title, path);
   return svg;
 }
-const $ = s => document.querySelector(s);
+// Server tabs can live in windows of their own (tabwin.js): lookups and page-wide listeners cover those too.
+const frames = []; // { win, doc, strip, box, shown }
+const popDocs = new Set(), docHooks = [];
+const onDocs = (type, fn, opt) => { docHooks.push([type, fn, opt]); document.addEventListener(type, fn, opt); };
+const actDoc = () => [...popDocs].find(d => d.hasFocus()) || document; // the window being used
+const $ = s => document.querySelector(s) || [...popDocs].map(d => d.querySelector(s)).find(Boolean) || null;
+const $$ = s => [document, ...popDocs].flatMap(d => [...d.querySelectorAll(s)]);
 const el = (tag, props = {}, ...kids) => {
   const e = Object.assign(document.createElement(tag), props);
   e.append(...kids.filter(k => k != null && k !== ''));
@@ -49,8 +55,8 @@ function paintRdpBtn(btn) {
   btn.classList.toggle('live', busy);
   btn.title = busy ? 'Remote Desktop is open in FreeRDP. Click to show it.' : btn.dataset.tip;
 }
-api.rdp.onActive(ids => { rdpActive = new Set(ids); document.querySelectorAll('button[data-rdp]').forEach(paintRdpBtn); });
-api.rdp.active().then(ids => { rdpActive = new Set(ids); document.querySelectorAll('button[data-rdp]').forEach(paintRdpBtn); });
+api.rdp.onActive(ids => { rdpActive = new Set(ids); $$('button[data-rdp]').forEach(paintRdpBtn); });
+api.rdp.active().then(ids => { rdpActive = new Set(ids); $$('button[data-rdp]').forEach(paintRdpBtn); });
 const cleanErr = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // ---- Google account / team: shared helpers (Settings → Account / Team; also used by deployments.js) ----
@@ -90,7 +96,8 @@ const dirname = p => p.replace(/\/[^/]*\/?$/, '') || '/';
 let toastTimer;
 // links: [{ label, fn }] shown as clickable links after the message (the toast stays up longer).
 function toast(msg, isErr = false, links = []) {
-  const t = $('#toast');
+  const t = $('#toast'), doc = actDoc();
+  if (t.ownerDocument !== doc) doc.body.append(t);
   t.replaceChildren(msg, ...links.map(l => el('a', { href: '#', className: 'tlink', textContent: l.label,
     onclick: ev => { ev.preventDefault(); Promise.resolve(l.fn()).catch(err => toast(cleanErr(err), true)); } })));
   t.className = isErr ? 'err' : '';
@@ -200,8 +207,8 @@ function askName(title, value = '') {
 }
 
 // Dropping a file outside a drop zone must not navigate the window away.
-document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => e.preventDefault());
+onDocs('dragover', e => e.preventDefault());
+onDocs('drop', e => e.preventDefault());
 
 // ================= top tabs =================
 const views = new Map(); // serverId -> server view
@@ -211,11 +218,14 @@ let vmPanel; // home vCenter panel, built on first visit
 
 let shownId = 'home';
 function show(id, keep = false) { // keep: going back to the page we were on, so its collapsed tab group stays collapsed
+  const f = views.get(id)?.frame;
+  if (f) return showInFrame(f, id);
   shownId = id;
   if (!keep) unfoldTabGroup(id);
   $('#home').hidden = id !== 'home';
   $('#homeTab').classList.toggle('active', id === 'home');
   for (const [sid, v] of views) {
+    if (v.frame) continue;
     v.root.hidden = sid !== id;
     v.tabEl.classList.toggle('active', sid === id);
   }
@@ -224,6 +234,19 @@ function show(id, keep = false) { // keep: going back to the page we were on, so
   else views.get(id)?.onShow();
 }
 $('#homeTab').onclick = () => show('home');
+function showInFrame(f, id) {
+  f.shown = id;
+  for (const [sid, v] of views) {
+    if (v.frame !== f) continue;
+    v.root.hidden = sid !== id;
+    v.tabEl.classList.toggle('active', sid === id);
+  }
+  views.get(id).onShow?.();
+  f.win.focus();
+}
+const frameTabIds = f => [...f.strip.querySelectorAll('.tab[data-sid]')].map(t => t.dataset.sid);
+// The server on screen in the window of this document.
+const curId = doc => (doc === document ? shownId : frames.find(f => f.doc === doc)?.shown);
 api.hist.onRequest((sid, op) => views.get(sid)?.histOp?.(op)); // History page asked to dock / undock / close
 
 // ================= keyboard shortcuts (Settings → Keyboard) =================
@@ -257,37 +280,38 @@ let scRecording = false; // Settings is capturing a new combo: don't run shortcu
 // Next / previous / numbered tab. Context follows focus: inside a server's Terminal panel it moves between
 // terminal sessions, anywhere else between the top tabs (Home, then servers, left to right).
 let topNav = false; // tab shortcuts last moved the server tabs: stay on them even though arriving on a server focuses its terminal
-function goTab(step, n) {
-  const v = views.get(shownId);
-  const inTerm = !topNav && v?.sess && document.activeElement?.closest('.panel.term') && v.sess.list().length > 0;
-  const items = inTerm ? v.sess.list() : [...document.querySelectorAll('#tabs > .tab')].filter(t => !t.hidden || (!n && t.classList.contains('active'))); // tabs in a collapsed group are skipped
+function goTab(step, n, doc) {
+  const v = views.get(curId(doc));
+  const inTerm = !topNav && v?.sess && doc.activeElement?.closest('.panel.term') && v.sess.list().length > 0;
+  const items = inTerm ? v.sess.list() : [...doc.querySelectorAll('#tabs > .tab')].filter(t => !t.hidden || (!n && t.classList.contains('active'))); // tabs in a collapsed group are skipped
   const at = inTerm ? items.indexOf(v.sess.cur()) : items.findIndex(t => t.classList.contains('active'));
   const to = n ? Math.min(n, items.length) - 1 : (at + step + items.length) % items.length;
   if (!items[to] || to === at) return;
   if (inTerm) v.sess.go(items[to]); else { topNav = true; items[to].click(); }
 }
-document.addEventListener('mousedown', e => { if (e.target.closest?.('.panel.term')) topNav = false; }, true); // clicking into a terminal
-document.addEventListener('keydown', e => {
+onDocs('mousedown', e => { if (e.target.closest?.('.panel.term')) topNav = false; }, true); // clicking into a terminal
+onDocs('keydown', e => {
+  const doc = e.currentTarget;
   if (scRecording || e.isComposing) return;
   const c = comboOf(e);
   if (!c) return;
   const hit = id => scCombo(id) === c;
   const num = /^\d$/.test(c.slice(-1)) && c.slice(-1) !== '0' ? scCombo('goTab') === c.slice(0, -1) + '#' : false;
   if (hit('find')) {
-    const v = views.get(shownId);
-    if (!v?.focusSearch || (v.panel !== 'term' && !document.activeElement?.closest('.panel.term'))) return; // Logs + split terminal: only when the terminal has focus
+    const v = views.get(curId(doc));
+    if (!v?.focusSearch || (v.panel !== 'term' && !doc.activeElement?.closest('.panel.term'))) return; // Logs + split terminal: only when the terminal has focus
     v.focusSearch();
-  } else if (hit('nextTab')) goTab(1);
-  else if (hit('prevTab')) goTab(-1);
-  else if (num) goTab(0, Number(c.slice(-1)));
-  else if (hit('openTree')) toggleTreePop();
+  } else if (hit('nextTab')) goTab(1, 0, doc);
+  else if (hit('prevTab')) goTab(-1, 0, doc);
+  else if (num) goTab(0, Number(c.slice(-1)), doc);
+  else if (hit('openTree')) { window.focus(); toggleTreePop(); }
   else if (hit('pasteCode')) {
-    const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
+    const term = [...allTerms.keys()].find(t => t.element?.contains(doc.activeElement));
     if (!term) return;
     pasteAsScript(term);
   }
   else if (hit('killLine')) {
-    const term = [...allTerms.keys()].find(t => t.element?.contains(document.activeElement));
+    const term = [...allTerms.keys()].find(t => t.element?.contains(doc.activeElement));
     if (!term) return;
     term.input('\x05\x15'); // Ctrl-E then Ctrl-U: end of line, then kill to its start (bash and zsh); goes through onData, so Broadcast gets it too
   }
@@ -518,7 +542,7 @@ $('#groupTab').onclick = async () => {
 
 // Open server tabs (in tab order) are remembered; Settings → General → reopen them at startup.
 const tabIds = () => [...$('#tabs').querySelectorAll('.tab[data-sid]')].map(t => t.dataset.sid);
-const saveTabs = () => { try { localStorage.setItem('openTabs', JSON.stringify(tabIds())); } catch { /* not remembered */ } };
+const saveTabs = () => { try { localStorage.setItem('openTabs', JSON.stringify([...tabIds(), ...frames.flatMap(frameTabIds)])); } catch { /* not remembered */ } };
 // File Manager: open folders / download files with one click (default) or a double click. Settings → General.
 // Upload permissions (file manager, non-Windows servers): 'ask' shows a popup on upload, 'keep' keeps each file's own
 // permissions. Only 'keep' can be remembered: one fixed mode doesn't suit every kind of file (scripts, keys, texts).
@@ -583,11 +607,11 @@ $('#reconnAll').onclick = () => { for (const [sid] of failedViews()) reconnect(s
 function reconnect(sid) {
   const v = views.get(sid);
   if (!v) return;
-  const s = servers.find(x => x.id === sid) || v.server, next = v.tabEl.nextSibling, cur = shownId;
+  const s = servers.find(x => x.id === sid) || v.server, next = v.tabEl.nextSibling, cur = shownId, f = v.frame;
   v.dispose();
   views.delete(sid);
   const p = openServer(s); // adds the tab and shows it synchronously, then connects
-  next.before(views.get(sid).tabEl);
+  if (f) moveTab(sid, f, next); else next.before(views.get(sid).tabEl);
   layoutTabGroups();
   show(cur, true);
   saveTabs();
@@ -930,13 +954,13 @@ const withAv = (btn, id, key) => {
 };
 // Green = answered, red = failed check (refused or no answer), grey = not checked yet / checking off.
 function paintAvail() {
-  for (const e of document.querySelectorAll('[data-ud]')) {
+  for (const e of $$('[data-ud]')) {
     const ids = e.dataset.ud ? e.dataset.ud.split(',') : [];
     const up = ids.filter(id => avail[id]?.server === 'up').length, down = ids.filter(id => avail[id] && avail[id].server !== 'up').length;
     e.replaceChildren(el('span', { className: 'on', textContent: `● ${up}` }), el('span', { className: 'off', textContent: `● ${down}` }));
     e.title = `${up} online · ${down} offline · ${ids.length - up - down} not checked`;
   }
-  for (const e of document.querySelectorAll('[data-av]')) {
+  for (const e of $$('[data-av]')) {
     const [id, key] = e.dataset.av.split(':');
     const a = avail[id];
     const st = !a ? 'none' : a[key] === 'up' ? 'up' : 'down';
@@ -2992,8 +3016,8 @@ localHist(); // expired commands go at startup, not only when a terminal is used
 // and remembered (localStorage lhPanel).
 function paintHistPanels() {
   const open = !document.body.classList.contains('noLhPanel');
-  for (const b of document.querySelectorAll('.lhnav')) { b.classList.toggle('active', open); b.ariaPressed = String(open); }
-  for (const p of document.querySelectorAll('.lhpanel')) p.paint();
+  for (const b of $$('.lhnav')) { b.classList.toggle('active', open); b.ariaPressed = String(open); }
+  for (const p of $$('.lhpanel')) p.paint();
 }
 const toggleHistPanel = () => {
   const open = !document.body.classList.toggle('noLhPanel');
@@ -3114,7 +3138,7 @@ function setSrvHist(serverId, list) {
   const h = list.filter(x => x.p || n++ < SRV_HIST_MAX);
   histCache.set(serverId, h);
   try { localStorage.setItem('hist:' + serverId, JSON.stringify(h)); } catch { /* ignore */ }
-  for (const p of document.querySelectorAll('.lhpanel.srv')) if (p.dataset.sid === serverId) p.paint();
+  for (const p of $$('.lhpanel.srv')) if (p.dataset.sid === serverId) p.paint();
 }
 // Imported commands go after the ones already listed (those were run here, so they are newer); returns how many were new.
 async function importSrvHist(serverId, connId) {
@@ -3148,11 +3172,11 @@ $('#settingsForm').elements.aiOn.onchange = e => { $('#aiOpts').hidden = !e.targ
 // Terminal Ask AI bar: hidden/shown for all servers at once, remembered (localStorage termAi).
 const setTermAi = on => { document.body.classList.toggle('noTermAi', !on); try { localStorage.setItem('termAi', on ? 'on' : 'off'); } catch { /* not remembered */ } };
 try { document.body.classList.toggle('noTermAi', localStorage.getItem('termAi') === 'off'); } catch { /* shown */ }
-document.addEventListener('click', e => { if (e.target.closest('.tAiHide')) setTermAi(false); else if (e.target.closest('.tAiShow')) setTermAi(true); });
+onDocs('click', e => { if (e.target.closest('.tAiHide')) setTermAi(false); else if (e.target.closest('.tAiShow')) setTermAi(true); });
 // Log sources list: folded/shown for all servers at once, remembered (localStorage logSrc).
 const setLogSrc = on => { document.body.classList.toggle('noLogSrc', !on); try { localStorage.setItem('logSrc', on ? 'on' : 'off'); } catch { /* not remembered */ } };
 try { document.body.classList.toggle('noLogSrc', localStorage.getItem('logSrc') === 'off'); } catch { /* shown */ }
-document.addEventListener('click', e => { if (e.target.closest('.lsrcHide')) setLogSrc(false); else if (e.target.closest('.lsrcShow')) setLogSrc(true); });
+onDocs('click', e => { if (e.target.closest('.lsrcHide')) setLogSrc(false); else if (e.target.closest('.lsrcShow')) setLogSrc(true); });
 const pasteAsScript = term => navigator.clipboard.readText().then(t => t && term.paste('```\n' + t.replace(/\n+$/, '') + '\n```')); // paste() goes through onData: Broadcast gets it too
 
 // Remembers when each line arrived and shows it at the right: never (the default), while the pointer is on the scrollbar, or always (Settings → General).
@@ -3824,7 +3848,7 @@ $('#bcastAddBtn').onclick = () => {
   bcastOptions();
   $('#bcastQ').focus();
 };
-document.addEventListener('mousedown', e => { if (!e.target.closest('.bcadd')) $('#bcastMenu').hidden = true; });
+onDocs('mousedown', e => { if (!e.target.closest('.bcadd')) $('#bcastMenu').hidden = true; });
 $('#bcastLocal').onclick = () => bcastAddPane({ ...LOCAL_SERVER, name: `localhost ${++bcast.localNo}` });
 
 function bcastAddPane(s, { connect = true, on = true } = {}) {
@@ -3953,12 +3977,13 @@ api.ssh.onConnClosed((connId, msg) => {
 async function closeServer(serverId) {
   const v = views.get(serverId);
   if (!v || !(await recFinish(v.recs(), `Close ${v.server.name}`)) || !views.has(serverId)) return;
+  const f = v.frame;
   v.dispose();
   views.delete(serverId);
   paintReconnect();
   pruneTabGroups();
   saveTabs();
-  show('home');
+  if (f) tidyFrame(f); else show('home');
 }
 
 // Right-click on a server tab.
@@ -4062,10 +4087,11 @@ const desktopLabel = s => (rdpBusy(s.id) ? 'Show Remote Desktop' : typeOf(s) ===
   : s.os === 'macos' ? 'Open Screen Sharing' : s.os ? 'Open Screen Sharing (VNC)' : 'Open Remote Desktop / Screen Sharing');
 async function tabMenu(sid) {
   const v = views.get(sid), s = servers.find(x => x.id === sid) || v.server;
-  const ids = tabIds(), i = ids.indexOf(sid), failed = failedViews().length, tg = tabGroupOf(sid);
+  const ids = v.frame ? frameTabIds(v.frame) : tabIds(), i = ids.indexOf(sid), failed = failedViews().length, tg = tabGroupOf(sid);
   const pick = await api.menu(menuOrder([
-    { id: 'tgNew', label: 'New tab group…' },
-    ...tabGroups.list.filter(g => g !== tg).map(g => ({ id: 'tg:' + g.id, label: `Move to tab group "${g.name}"` })),
+    { id: 'win', label: v.frame ? 'Move back to main window' : 'Open in new window' },
+    ...(v.frame ? [] : [{ id: 'tgNew', label: 'New tab group…' }]),
+    ...(v.frame ? [] : tabGroups.list.filter(g => g !== tg)).map(g => ({ id: 'tg:' + g.id, label: `Move to tab group "${g.name}"` })),
     ...(tg ? [{ id: 'tgOut', label: `Remove from tab group "${tg.name}"` }] : []),
     { sep: true },
     ...(s.local ? [] : [{ id: 'desktop', label: desktopLabel(s) }, { sep: true }]),
@@ -4093,6 +4119,7 @@ async function tabMenu(sid) {
   ]));
   if (pick?.startsWith('tg:')) return setTabGroup([sid], tabGroups.list.find(g => g.id === pick.slice(3)));
   ({
+    win: () => (v.frame ? moveTab(sid, null) : undockTab(sid)),
     tgNew: () => newTabGroupFromTabs(sid),
     tgOut: () => setTabGroup([sid], null),
     edit: () => editServer(s),
@@ -5946,7 +5973,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   const histMeta = () => ({ name: s.name, host: s.host });
   function syncHist() { // the docked page is a native view laid over .histdock, so tell main where that box is
     const r = hd.getBoundingClientRect();
-    const show = v.hist.open && !v.hist.undocked && !root.hidden && r.width > 0 && !histDrag; // hidden while dragging: a native view would swallow the mouse
+    const show = v.hist.open && !v.hist.undocked && !v.frame && !root.hidden && r.width > 0 && !histDrag; // hidden while dragging: a native view would swallow the mouse
     api.hist.bounds(s.id, show ? { x: r.left, y: r.top, width: r.width, height: r.height } : null, histMeta());
   }
   const grip = q('.histgrip');
@@ -5958,11 +5985,11 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     const move = ev => { hd.style.height = `${Math.round(Math.min(max, Math.max(100, h0 + y0 - ev.clientY)))}px`; };
     const up = () => {
       histDrag = false; syncHist();
-      document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.classList.remove('vresizing');
+      hd.ownerDocument.removeEventListener('mousemove', move); hd.ownerDocument.removeEventListener('mouseup', up); document.body.classList.remove('vresizing');
       try { localStorage.setItem('histH', parseInt(hd.style.height, 10)); } catch { /* not remembered */ }
     };
     document.body.classList.add('vresizing');
-    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    hd.ownerDocument.addEventListener('mousemove', move); hd.ownerDocument.addEventListener('mouseup', up);
   };
   function paintHist() {
     hd.hidden = grip.hidden = !(v.hist.open && !v.hist.undocked);
@@ -5972,6 +5999,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
   hnav.onclick = () => {
     v.hist.open = !v.hist.open;
     if (!v.hist.open) { v.hist.undocked = false; api.hist.closeWin(s.id); }
+    else if (v.frame) return v.histOp('undock'); // no docked view outside the main window
     paintHist();
   };
   new ResizeObserver(syncHist).observe(hd);
@@ -6046,12 +6074,12 @@ function applyMenu() {
   if (autoFolded && !menuAutoOn()) { autoFolded = false; document.body.classList.remove('folded'); }
   armAutoHide();
 }
-document.addEventListener('pointerover', e => {
+onDocs('pointerover', e => {
   if (!e.target.closest?.('.side')) return;
   clearTimeout(idleT);
   if (autoFolded) { autoFolded = false; document.body.classList.remove('folded'); }
 });
-document.addEventListener('pointerout', e => {
+onDocs('pointerout', e => {
   const side = e.target.closest?.('.side');
   if (side && !side.contains(e.relatedTarget)) armAutoHide();
 });
@@ -6066,7 +6094,7 @@ applyMenu();
 // Resizable side menus: drag the right edge (the .side::after strip); one width for all menus.
 const setSideW = w => document.body.style.setProperty('--side-w', Math.min(480, Math.max(160, w)) + 'px');
 try { const w = +localStorage.getItem('sideW'); if (w) setSideW(w); } catch { /* default width */ }
-document.addEventListener('pointerdown', e => {
+onDocs('pointerdown', e => {
   const side = e.target;
   if (!side.classList?.contains('side') || document.body.classList.contains('folded')) return;
   const { left, right } = side.getBoundingClientRect();
@@ -6074,14 +6102,15 @@ document.addEventListener('pointerdown', e => {
   e.preventDefault();
   document.body.classList.add('resizing');
   const move = ev => setSideW(ev.clientX - left);
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', () => {
-    removeEventListener('pointermove', move);
+  const win = e.view;
+  win.addEventListener('pointermove', move);
+  win.addEventListener('pointerup', () => {
+    win.removeEventListener('pointermove', move);
     document.body.classList.remove('resizing');
     try { localStorage.setItem('sideW', parseInt(document.body.style.getPropertyValue('--side-w'))); } catch { /* not remembered */ }
   }, { once: true });
 });
-document.addEventListener('click', e => {
+onDocs('click', e => {
   if (e.target.closest('.fold')) setFolded(!document.body.classList.contains('folded'));
 });
 
@@ -6356,7 +6385,7 @@ function devFlags() { // after every account change: signing out of the dev acco
   applyFeatures();
 }
 function applyFeatures() {
-  for (const e of document.querySelectorAll('[data-feature]')) e.hidden = !featureOn(e.dataset.feature);
+  for (const e of $$('[data-feature]')) e.hidden = !featureOn(e.dataset.feature);
   if (!featureOn('envs') && homeMode === 'envs') setMode('all');
   if (!featureOn('apps') && homeMode === 'apps') setMode('all');
   if (!featureOn('vcenter') && homeMode === 'vcenter') setMode('all');
@@ -6401,21 +6430,23 @@ function renderFlags() {
   document.body.append(tip);
   let cur = null;
   const hide = () => { tip.hidden = true; cur = null; };
-  document.addEventListener('mouseover', e => {
+  onDocs('mouseover', e => {
     const t = e.target.closest?.('[title], [data-title]');
     if (!t || t === cur) return;
     if (t.hasAttribute('title')) { t.dataset.title = t.getAttribute('title'); t.removeAttribute('title'); }
     const text = t.dataset.title;
     if (!text) return hide();
     cur = t;
+    if (tip.ownerDocument !== t.ownerDocument) t.ownerDocument.body.append(tip);
+    const { innerWidth, innerHeight } = t.ownerDocument.defaultView;
     tip.textContent = text;
     tip.hidden = false;
     const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
     tip.style.left = Math.max(4, Math.min(innerWidth - w - 4, r.left + r.width / 2 - w / 2)) + 'px';
     tip.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 6 : Math.max(4, r.top - h - 6)) + 'px';
   });
-  document.addEventListener('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
-  document.addEventListener('mousedown', hide);
+  onDocs('mouseout', e => { if (cur && !cur.contains(e.relatedTarget)) hide(); });
+  onDocs('mousedown', hide);
 }
 
 // ponytail: application alerts (feature 'apps'): toast + OS notification, then repaint the open server panel / info tab.
