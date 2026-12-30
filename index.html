@@ -1156,7 +1156,8 @@
       <datalist id="aiModelList"></datalist>
       </div>
       <h4>Access for AI tools (MCP)</h4>
-      <label class="row"><input id="mcpOn" type="checkbox"> Let AI tools on this computer read your servers <span class="qhelp" tabindex="-1" data-tip="An AI tool such as Claude Code can list your servers, check them, and log in to read CPU, memory, disk, processes and services. It cannot change anything and never gets your passwords. What it reads goes to that tool's AI provider. Works while EranTerm is open. Applies at once; turning it off revokes access.">i</span></label>
+      <label class="row"><input id="mcpOn" type="checkbox"> Let AI tools on this computer read your servers <span class="qhelp" tabindex="-1" data-tip="An AI tool such as Claude Code can list your servers, check them, and log in to read CPU, memory, disk, processes, services, containers and logs. Reading changes nothing, and it never gets your passwords. What it reads goes to that tool's AI provider. Works while EranTerm is open. Applies at once; turning it off revokes access.">i</span></label>
+      <label class="row" id="mcpRunRow"><input id="mcpRun" type="checkbox"> Also let them run commands and saved scripts <span class="qhelp" tabindex="-1" data-tip="Every run opens a box in EranTerm with the server and the full text. Nothing runs unless you click Run there. No sudo.">i</span></label>
       <p id="mcpStatus" class="hint"></p>
       <button type="button" id="mcpCopy">Copy Claude Code command</button>
       </section>

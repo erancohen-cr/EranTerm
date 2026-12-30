@@ -2353,8 +2353,10 @@ async function paintMcp() {
   $('#mcpOn').checked = m.on;
   $('#mcpStatus').textContent = !m.on ? 'Off.' : m.error ? `Not running: ${m.error}.` : `Listening on ${m.url} (this computer only).`;
   $('#mcpCopy').hidden = !m.on;
+  $('#mcpRun').checked = m.run;
+  $('#mcpRunRow').hidden = !m.on;
 }
-$('#mcpOn').onchange = async e => { await api.mcp.set(e.target.checked); setTimeout(paintMcp, 200); }; // a busy port reports just after the call
+$('#mcpOn').onchange = $('#mcpRun').onchange = async () => { await api.mcp.set($('#mcpOn').checked, $('#mcpRun').checked); setTimeout(paintMcp, 200); }; // a busy port reports just after the call
 $('#mcpCopy').onclick = async () => { await api.mcp.copyCommand(); toast('Command copied. It contains the access token: paste it only into your own terminal.'); };
 let aiSettings = null; // last settings:get, so switching provider in the dialog shows that provider's state
 function showProvider(p) {

@@ -253,7 +253,7 @@ const AUDIT = {
   'settings:setRdpClient': c => ({ action: 'settings.rdpClient', detail: c }),
   'settings:setVncViewer': p => ({ action: 'settings.macDesktopClient', detail: p || 'default' }),
   'settings:setVcHist': a => ({ action: 'settings.vcHistory', detail: a.on ? `on · last ${a.by === 'days' ? a.days + ' days' : a.count + ' commands'}` : 'off' }),
-  'mcp:set': on => ({ action: 'settings.mcp', detail: on ? 'on' : 'off' }),
+  'mcp:set': (on, run) => ({ action: 'settings.mcp', detail: on ? (run ? 'on · may run commands' : 'on · read-only') : 'off' }),
   'mcp:copyCommand': () => ({ action: 'mcp.copyCommand' }),
   'settings:setAvail': a => ({ action: 'settings.keepAlive', detail: `${onOff(a.on)} · every ${a.intervalSec}s · notify ${[a.notifyApp && 'app', a.notifyOs && 'OS'].filter(Boolean).join('+') || 'none'}${a.followEnv ? ' · selected environment only' : ''} · awake after lock ${awakeMinutes(a.awakeMin) || 'off'}${awakeMinutes(a.awakeMin) ? ' min' : ''}` }),
   'account:signIn': () => ({ action: 'account.signIn' }),
@@ -2082,8 +2082,8 @@ ipcMain.handle('settings:setAvail', (_e, { on, intervalSec, notifyApp, notifyOs,
   scheduleAvail();
 });
 
-// ---------- MCP (read-only access for AI clients, see mcp.js) ----------
-// mcp.json { tokenEnc } exists only while the feature is on. It stays on this computer (not in cloud.SYNCED).
+// ---------- MCP (access for AI clients, see mcp.js) ----------
+// mcp.json { tokenEnc, run } exists only while the feature is on. It stays on this computer (not in cloud.SYNCED).
 const MCP_PORT = 47600;
 const MCP_URL = `http://127.0.0.1:${MCP_PORT}/mcp`;
 let mcpServer = null, mcpError = '';
@@ -2097,12 +2097,12 @@ function mcpList() {
     return ed.envs.find(e => e.id === id)?.name || ed.local.name || 'Local';
   };
   return servers().map(s => ({ id: s.id, name: s.name, host: s.host, type: s.type || 'ssh', group: s.group || '', environment: envName(s),
-    os: s.os || '', osInfo: s.osInfo || '', lastSeen: s.lastSeen ? new Date(s.lastSeen).toISOString() : '', noProbe: !!s.noProbe }));
+    os: s.os || '', osInfo: s.osInfo || '', logPaths: s.logPaths || [], lastSeen: s.lastSeen ? new Date(s.lastSeen).toISOString() : '', noProbe: !!s.noProbe }));
 }
 
-async function mcpOpen(id) {
+async function mcpOpen(id, ms = 60000) {
   const conn = await openConn(id, { bare: true });
-  const timer = setTimeout(() => conn.end(), 60000); // a hung command must not keep the session open
+  const timer = setTimeout(() => conn.end(), ms); // a hung command must not keep the session open
   const close = () => { clearTimeout(timer); conn.end(); };
   try {
     const os = await detectOs(conn), win = os === 'windows';
@@ -2112,14 +2112,53 @@ async function mcpOpen(id) {
       if (name === 'top') return win ? inventory('processes') : parseTop(await exec(conn, TOP_CMD('cpu')));
       return inventory(name);
     };
-    return { os, run, close };
+    // the OS version as it is now, not as of the last connect from the app
+    const osInfo = async () => (await exec(conn, win ? 'cmd /c ver' : OS_INFO_CMD)).trim().replace(/\s+/g, ' ');
+    return { os, osInfo, run, close, exec: (cmd, stdin, seconds) => mcp.capture(conn, cmd, stdin, seconds), sh: (cmd, check = true) => exec(conn, cmd, check) };
   } catch (err) { close(); throw err; }
+}
+
+// The one gate for running anything: a native box the AI client cannot click, "Don't run" by default,
+// refused after two minutes without an answer.
+let mcpAsking = false;
+async function mcpApprove(id, { title, text, reason }, gone) {
+  if (mcpAsking) throw new Error('Another run is waiting for the user\'s approval');
+  const s = withCreds(servers().find(x => x.id === id));
+  const { port, username } = sshTarget(s);
+  mcpAsking = true;
+  try {
+    win?.show();
+    app.focus({ steal: true });
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Don\'t run', 'Run'], defaultId: 0, cancelId: 0, noLink: true,
+      message: `An AI tool wants to run a ${title} on ${s.name || s.host}`,
+      detail: `${username || ''}@${s.host}:${port || 22}\n\n${text}\n\nReason given by the AI: ${reason || '(none)'}`,
+      signal: AbortSignal.any([gone, AbortSignal.timeout(120000)].filter(Boolean)),
+    });
+    return response === 1;
+  } finally { mcpAsking = false; }
+}
+
+function mcpVars(id) {
+  const s = servers().find(x => x.id === id), ed = envData();
+  const gid = s.group ? ed.groups[s.group] : s.env;
+  const own = ed.envs.find(e => e.id === gid);
+  const local = { key: 'local', name: ed.local.name || acct()?.email?.split('@')[0] || 'Local', vars: readJson('scriptvars.json', {}) };
+  const team = { key: 'team', name: 'Team', vars: teamVars() };
+  const env = s.team ? team : own || local;
+  return {
+    global: { ...teamVars(), ...readJson('scriptvars.json', {}) },
+    env: { ...env.vars, ENV: env.name },
+    byKey: Object.fromEntries([local, ...ed.envs, ...(teamCache().team ? [team] : [])].map(e => [e.key, e.vars || {}])),
+  };
 }
 
 const mcpDeps = {
   version: app.getVersion(), list: mcpList, probe: probeServer, open: mcpOpen,
+  canRun: () => !!readJson('mcp.json', {}).run, approve: mcpApprove, vars: mcpVars,
+  scripts: () => cloud.mergeTeam(userScripts(), teamItems('script')),
   audit: (tool, args, err) => audit({ action: `mcp.${tool}`, target: String(args.server || args.group || args.environment || (args.servers || []).join(', ')),
-    detail: (args.sections || []).join(', '), ...(err ? { ok: false, error: String(err.message).slice(0, 300) } : {}) }),
+    detail: String(args.command || args.script || (args.sections || [args.source].filter(Boolean)).join(', ')).slice(0, 500), ...(err ? { ok: false, error: String(err.message).slice(0, 300) } : {}) }),
 };
 
 function startMcp() {
@@ -2132,17 +2171,17 @@ function startMcp() {
   mcpServer.on('error', err => { mcpError = err.code === 'EADDRINUSE' ? `Port ${MCP_PORT} is in use` : err.message; console.error(`MCP server: ${mcpError}`); });
 }
 
-ipcMain.handle('mcp:get', () => ({ on: !!readJson('mcp.json', {}).tokenEnc, url: MCP_URL, error: mcpError }));
+ipcMain.handle('mcp:get', () => ({ on: !!readJson('mcp.json', {}).tokenEnc, run: !!readJson('mcp.json', {}).run, url: MCP_URL, error: mcpError }));
 // Off forgets the token, so clients set up before lose access.
-ipcMain.handle('mcp:set', (_e, on) => {
-  writeJson('mcp.json', on ? { tokenEnc: enc(mcpToken() || crypto.randomBytes(32).toString('base64url')) } : {});
+ipcMain.handle('mcp:set', (_e, on, run) => {
+  writeJson('mcp.json', on ? { tokenEnc: enc(mcpToken() || crypto.randomBytes(32).toString('base64url')), run: !!run } : {});
   startMcp();
 });
 // The command goes straight to the clipboard: the window never sees the token.
 ipcMain.handle('mcp:copyCommand', () => {
   const token = mcpToken();
   if (!token) throw new Error('Turn MCP access on first');
-  clipboard.writeText(`claude mcp add --transport http eranterm ${MCP_URL} --header "Authorization: Bearer ${token}"`);
+  clipboard.writeText(`claude mcp add --scope user --transport http eranterm ${MCP_URL} --header "Authorization: Bearer ${token}"`);
 });
 
 // ---------- scripts (run through the terminal) ----------

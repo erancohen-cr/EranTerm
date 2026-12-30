@@ -416,8 +416,11 @@ journalctl -u {{service}} -n {{lines}} --no-pager</code></pre>
   <ul>
     <li>Turn on <b>Settings → AI → Let AI tools on this computer read your servers</b>. It is off by default and works while EranTerm is open.</li>
     <li>Click <b>Copy Claude Code command</b> and run it in your terminal. Another MCP client needs the address <code>http://127.0.0.1:47600/mcp</code> and the token from that command, sent as <code>Authorization: Bearer …</code>.</li>
-    <li>Then ask, for example: "which QA servers are down?" or "collect disk, memory and service state of lab-03 for a bug".</li>
-    <li>The AI tool can only read: the server list, up/down status, CPU, memory, disk, processes and services. It never gets your passwords. What it reads goes to that tool's AI provider.</li>
+    <li>Then ask, for example: "which QA servers are down?" or "collect everything about lab-03 for a bug" or "show the last errors of the api container on lab-03".</li>
+    <li>With only the first switch on, the AI tool can only read: the server list, up/down status, CPU, memory, disk, processes, services, Docker containers and logs. It never gets your passwords and never uses sudo. What it reads goes to that tool's AI provider.</li>
+    <li>Turn on <b>Also let them run commands and saved scripts</b> to let it act. Each run opens a box in EranTerm with the server, the full text and the AI's reason. <b>Don't run</b> is the default, and no answer within 2 minutes refuses it. Read the text before you click <b>Run</b>: it runs with your login on that server.</li>
+    <li>Runs use no sudo and no input. Scripts that run as root, ask questions or never end (<code>top</code>, live log tails) do not work this way. A command still going after its time limit may keep running on the server.</li>
+    <li>Logs it may read: the usual system logs, container logs and the paths saved in a server's Logs tab. Logs that record sign-ins or typed commands (<code>auth.log</code>, <code>secure</code>, Windows Security and PowerShell) are refused unless you save them there. Logs can contain tokens or customer data.</li>
     <li>A server whose host key changed is refused until you connect to it in EranTerm and check the warning. Turning the switch off revokes access.</li>
   </ul>
 

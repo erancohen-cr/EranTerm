@@ -74,8 +74,8 @@ contextBridge.exposeInMainWorld('api', {
     setVncViewer: p => ipcRenderer.invoke('settings:setVncViewer', p), // '' = system default
   },
   mcp: {
-    get: () => ipcRenderer.invoke('mcp:get'), // { on, url, error }
-    set: on => ipcRenderer.invoke('mcp:set', on),
+    get: () => ipcRenderer.invoke('mcp:get'), // { on, run, url, error }
+    set: (on, run) => ipcRenderer.invoke('mcp:set', on, run),
     copyCommand: () => ipcRenderer.invoke('mcp:copyCommand'),
   },
   envs: {
