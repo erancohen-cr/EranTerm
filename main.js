@@ -327,6 +327,7 @@ ipcMain.handle('log:debug', (_e, on) => { if (on !== undefined) { debugOn = !!on
 ipcMain.handle('log:all', () => logBuf);
 ipcMain.on('log:clear', () => { logBuf.length = 0; });
 ipcMain.on('log:openConsole', () => openDebugConsole());
+ipcMain.on('log:toggleConsole', () => (logWC() ? closeLog() : openDebugConsole())); // the footer button
 // Log Console: its own window (undocked) or a panel docked to the bottom / right edge of the main window.
 // Docked = a WebContentsView laid over that edge; the main page gets padding (ui:dock) so nothing is covered.
 let logMode = readJson('console.json', {}).mode;
@@ -2663,7 +2664,14 @@ function addNotes(serverId, app, events, patch = {}) {
   patchServer(serverId, { ...patch, ...(notes.length ? { notifications: [...notes, ...(servers().find(x => x.id === serverId)?.notifications || [])].slice(0, 100) } : {}) });
   for (const n of notes) send('apps:event', { serverId, serverName: srvName(serverId), appId: app.id, appName: app.name, level: n.level, title: n.title, body: n.body, at: n.at });
 }
-async function checkApp(app, server) {
+// ponytail: a second request while one runs gets that run's result, even if the app was edited in between.
+const appsInflight = new Map(); // `${serverId}/${appId}` -> the running check
+function checkApp(app, server) {
+  const key = `${server.id}/${app.id}`;
+  if (!appsInflight.has(key)) appsInflight.set(key, runCheck(app, server).finally(() => appsInflight.delete(key)));
+  return appsInflight.get(key);
+}
+async function runCheck(app, server) {
   if (server.type === 'rdp') return null; // ssh servers only
   const type = appsData().types.find(t => t.id === app.typeId) || {};
   const connId = await openConn(server.id);
@@ -2781,6 +2789,12 @@ function saveApps(next) {
   const { apps: _derived, ...store } = next; // apps (and their matched) are derived, never stored
   writeApps(store);
   const doc = appsData(), all = servers();
+  // Action Log: servers bound to or removed from an application by hand (rule matches change on their own).
+  for (const a of doc.apps) {
+    const had = new Set(prev.apps.find(x => x.id === a.id)?.serverIds), has = new Set(a.serverIds);
+    for (const [action, ids] of [['application.assign', a.serverIds.filter(id => !had.has(id))], ['application.unassign', [...had].filter(id => !has.has(id))]])
+      if (ids.length) audit({ action, target: a.name, detail: ids.map(srvName).join(', '), ok: true });
+  }
   // Configuration changed: re-check every server of the app. Only its servers changed: just the newly bound ones.
   for (const a of doc.apps) {
     const was = prev.apps.find(x => x.id === a.id), ids = appServerIds(doc, a, all);

@@ -140,6 +140,7 @@ contextBridge.exposeInMainWorld('api', {
     clear: () => ipcRenderer.send('log:clear'),
     openFolder: () => ipcRenderer.invoke('log:openFolder'),
     clearFile: () => ipcRenderer.invoke('log:clearFile'),
+    toggleConsole: () => ipcRenderer.send('log:toggleConsole'),
     openConsole: () => ipcRenderer.send('log:openConsole'),
     dockMode: () => ipcRenderer.invoke('log:dockMode'),
     dock: mode => ipcRenderer.invoke('log:dock', mode), // 'undocked' | 'bottom' | 'right'

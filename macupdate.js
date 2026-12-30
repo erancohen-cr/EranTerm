@@ -59,9 +59,19 @@ function swap({ app, dir, next }, relaunch) {
 // The same events and methods updater.js uses on electron-updater: versions come from its feed, the download
 // and install are ours.
 function adapter({ feed, app, bundle, base }) {
-  const u = new EventEmitter();
+  const u = new EventEmitter().on('error', () => {});
   let info = null, staged = null, relaunch = false;
-  const drop = s => execFileSync('/bin/rm', ['-rf', s.dir]);
+  const drop = s => execFileSync('/bin/rm', ['-rf', s.dir]); // not fs.rm: inside Electron it trips over app.asar
+  // A quit or a crash mid-download leaves its staging folder next to the app: remove any but `keep`.
+  const sweep = keep => {
+    const parent = path.dirname(bundle);
+    try {
+      for (const name of fs.readdirSync(parent)) {
+        const dir = path.join(parent, name);
+        if (name.startsWith('.eranterm-update-') && dir !== keep) drop({ dir });
+      }
+    } catch (e) { u.emit('error', e); }
+  };
   feed.autoDownload = false;
   feed.on('error', e => u.emit('error', e));
   u.autoInstallOnAppQuit = true;
@@ -84,9 +94,11 @@ function adapter({ feed, app, bundle, base }) {
   };
   u.quitAndInstall = () => { relaunch = true; app.quit(); };
   app.on('will-quit', () => {
-    if (!staged) return;
-    try { if (u.autoInstallOnAppQuit) swap(staged, relaunch); else drop(staged); } catch (e) { u.emit('error', e); }
+    const install = staged && u.autoInstallOnAppQuit;
+    if (install) try { swap(staged, relaunch); } catch (e) { u.emit('error', e); }
+    sweep(install ? staged.dir : ''); // swap() removes its own folder once we have exited
   });
+  sweep(); // left by a run that was killed
   return u;
 }
 
