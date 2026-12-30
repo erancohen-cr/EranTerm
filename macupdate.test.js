@@ -48,9 +48,12 @@ test('adapter: progress, then installs on quit unless turned off', { skip: proce
   const sha512 = crypto.createHash('sha512').update(body).digest('base64');
   const feed = Object.assign(new EventEmitter(), { checkForUpdates: async () => ({ isUpdateAvailable: true, updateInfo: { version: '9.0.0', files: [{ url: 'x-arm64-mac.zip', sha512 }] } }) });
   const app = new EventEmitter();
+  const left = () => fs.mkdirSync(path.join(path.dirname(bundle), '.eranterm-update-old'));
+  left(); // from a run that was killed
   const u = adapter({ feed, app, bundle, base: `http://127.0.0.1:${server.address().port}` });
   const seen = [];
   u.on('download-progress', p => seen.push(p.percent)).on('update-downloaded', i => seen.push(i.version));
+  assert.deepStrictEqual(fs.readdirSync(path.dirname(bundle)), ['EranTerm.app']);
   await u.checkForUpdates();
 
   const cancelled = new CancellationToken();
@@ -62,6 +65,7 @@ test('adapter: progress, then installs on quit unless turned off', { skip: proce
   await u.downloadUpdate(new CancellationToken());
   assert.deepStrictEqual(seen.slice(-2), [100, '9.0.0']);
   u.autoInstallOnAppQuit = false;
+  left(); // a download cut off by this quit
   app.emit('will-quit');
   assert.strictEqual(fs.readFileSync(path.join(bundle, 'v'), 'utf8'), 'old');
   assert.deepStrictEqual(fs.readdirSync(path.dirname(bundle)), ['EranTerm.app']);

@@ -100,6 +100,7 @@ function toast(msg, isErr = false, links = []) {
 }
 
 // Electron has no window.prompt(); tiny dialog instead.
+let updState = { phase: 'idle' }; // also asked about on quit
 // Footer, right side: this version and the update status; clicking it (or Help → Check for Updates…) opens the window.
 {
   api.settings.get().then(s => { $('#ftVer').textContent = `v${s.version}`; });
@@ -126,6 +127,7 @@ function toast(msg, isErr = false, links = []) {
       main: u.version ? ['Try again', 'download'] : ['Check again', 'check'], help: u.error }),
   };
   const paint = u => {
+    updState = u;
     const v = VIEW[u.phase](u);
     // A running download always shows; other notices follow Settings → Updates → Application footer.
     $('#ftUpd').hidden = !v.foot || (!u.footer && u.phase !== 'downloading');
@@ -2526,7 +2528,7 @@ api.ui.onServersChanged(() => refreshServers()); // e.g. a server took its hostn
 // Log Console docked to an edge: the page leaves room for it.
 api.ui.onDock(d => { const s = document.documentElement.style; s.setProperty('--dock-r', `${d.r || 0}px`); s.setProperty('--dock-b', `${d.b || 0}px`); });
 $('#consoleBtn').onclick = () => api.log.openConsole();
-$('#ftConsole').onclick = () => api.log.openConsole();
+$('#ftConsole').onclick = () => api.log.toggleConsole();
 
 // ---- Settings → Account / Team (buttons act right away; they are not part of Save) ----
 async function acctAction(btn, fn, okMsg) {
@@ -2930,14 +2932,19 @@ function recPaint() {
   for (const v of views.values()) { v.tabEl.classList.toggle('rec', [...recs].some(x => x.v === v)); v.paintRec?.(); }
   paintTabGroups();
 }
-// Quit / close window with recordings running: cancel it, ask Save / Discard / Cancel, then quit for real.
-let recQuitOk = false;
+// Quit / close window during an update download or with recordings running: cancel it, ask, then quit for real.
+let quitOk = false;
+async function confirmQuit() {
+  if (updState.phase === 'downloading' && !await ask({ title: 'Update is still downloading', ok: 'Quit anyway',
+    body: `Version ${updState.version} is ${updState.percent}% downloaded. Quitting stops the download and nothing is installed.` })) return false;
+  return recFinish([...recs], 'Quit EranTerm'); // true at once when nothing is recording
+}
 window.addEventListener('beforeunload', e => {
-  if (!recs.size || recQuitOk) return;
+  if (quitOk || (!recs.size && updState.phase !== 'downloading')) return;
   e.preventDefault();
   e.returnValue = false; // Electron: cancels the close / quit without a dialog of its own
   if ($('#actDlg').open) return;
-  recFinish([...recs], 'Quit EranTerm').then(ok => { if (ok) { recQuitOk = true; api.quit(); } });
+  confirmQuit().then(ok => { if (ok) { quitOk = true; api.quit(); } });
 });
 $('#recAll').onclick = async () => {
   const r = await ask({ title: `Stop all ${recs.size} recording${recs.size > 1 ? 's' : ''}?`, ok: 'Stop and save all', alt: 'Discard all',
@@ -4170,6 +4177,7 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     q('.srvbody').classList.toggle('lsplit-bottom', split === 'bottom');
     root.querySelectorAll('.lsplit').forEach(b => b.classList.toggle('active', b.dataset.split === split));
     root.querySelectorAll('.srvbody > .side .navitem[data-panel]').forEach(b => b.classList.toggle('active', b.dataset.panel === name));
+    if (name === 'sapps') v.paintApps?.(); // needs no connection: assign and unassign work on a failed tab too
     if (!v.connId) return;
     if (name === 'term' || split) {
       if (!sessions.length && !v.termOpened) newSession();
@@ -4179,7 +4187,6 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     if (name === 'files' && !fm.loaded) loadDir('');
     if (name === 'stats') loadStats(); // measure every time the tab is opened
     if (name === 'inv') v.invOpen?.(); // loads the current section the first time
-    if (name === 'sapps') v.paintApps?.();
     if (name === 'docker') loadDocker(); // list every time the tab is opened
     if (name === 'screens') loadScreens();
     if (name === 'prl') loadPrl();
@@ -4688,14 +4695,22 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
 
   // ---- Applications module (feature 'apps'): a card per app bound to this server, then its notifications ----
   q('.navitem[data-panel="sapps"]').hidden = !featureOn('apps') || !!s.local;
+  const checking = new Set(); // app ids being checked from this page, shown on their cards
   async function checkApps(appIds) {
-    const cur = servers.find(x => x.id === s.id) || s;
-    for (const id of appIds) {
-      try { for (const r of await api.apps.check(id, s.id)) if (r.info) (cur.appInfo ||= {})[id] = r.info; else if (r.error) toast(`${s.name}: ${r.error}`, true); } catch (e) { toast(cleanErr(e), true); }
-    }
+    for (const id of appIds) checking.add(id);
     v.paintApps();
+    for (const id of appIds) {
+      try {
+        for (const r of await api.apps.check(id, s.id)) {
+          const cur = servers.find(x => x.id === s.id) || s; // the list is re-read while a check runs
+          if (r.info) (cur.appInfo ||= {})[id] = r.info; else if (r.error) toast(`${s.name}: ${r.error}`, true);
+        }
+      } catch (e) { toast(cleanErr(e), true); }
+      checking.delete(id);
+      v.paintApps();
+    }
   }
-  // Adds this server to an application's servers, then checks it here only (main's save queues just the newly bound server).
+  // Adds this server to an application's servers, then checks it here and shows the result.
   async function assignApp(doc, mine) {
     if (!doc.apps.length) return toast('No applications yet. Add one in Applications.');
     const all = [...doc.apps].sort((x, y) => x.name.localeCompare(y.name));
@@ -4706,8 +4721,8 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
     try {
       await api.apps.save({ ...doc, types: doc.types.map(t => (t.id === id ? { ...t, serverIds: [...new Set([...(t.serverIds || []), s.id])] } : t)) });
     } catch (e) { return toast(cleanErr(e), true); }
-    toast(`${s.name} assigned to ${all.find(a => a.id === id).name}. Checking it…`); // the save queues a check of this server only
-    v.paintApps();
+    toast(`${s.name} assigned to ${all.find(a => a.id === id).name}. Checking it…`);
+    await checkApps([id]); // main joins it with the check the save queued, if that one is already running
   }
   // Removes this server from an application (main then drops its status here). One the app's rules pick can't be removed this way: it would just come back.
   async function unassignApp(doc, a) {
@@ -4777,9 +4792,9 @@ async function openServer(s, { place = true } = {}) { // place: false = keep the
         el('header', {},
           el('span', { className: 'sadot' }),
           el('div', { className: 'satitle' }, el('b', { textContent: a.name }), el('small', { textContent: i.os ? APP_OS_NAME[i.os] || i.os : '' })),
-          el('span', { className: 'apill ' + (i.status || 'none'), textContent: i.status || 'not checked' }),
-          iconBtn('⟳', 'Check now', () => checkApps([a.id]), 'icon saref'),
-          iconBtn('✕', 'Unassign this server', () => unassignApp(doc, a), 'icon saref')),
+          el('span', { className: 'apill ' + (i.status || 'none'), textContent: checking.has(a.id) ? 'checking…' : i.status || 'not checked' }),
+          (b => (b.append(tiSvg('refresh')), b.setAttribute('aria-label', 'Check now'), b))(iconBtn('', 'Check now', () => checkApps([a.id]), 'icon saref')),
+          (b => (b.append(tiSvg('unlink')), b.setAttribute('aria-label', 'Unassign this server'), b))(iconBtn('', 'Unassign this server', () => unassignApp(doc, a), 'icon saref'))),
         issues.length ? el('div', { className: 'saissues' }, ...issues.map(t => el('span', { textContent: t }))) : null,
         // Tiles only for what this application has configured (its type + this app's overrides).
         i.at ? el('div', { className: 'satiles' },

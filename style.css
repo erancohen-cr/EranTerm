@@ -1329,11 +1329,12 @@ tr.srow { cursor: pointer; }
 .dnote[hidden] { display: none; }
 .dnotes { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
 
-/* a long All Servers tree scrolls inside the menu instead of running over the footer */
+/* a short window (or a Log Console docked at the bottom) scrolls the sections instead of squashing them;
+   a long All Servers tree also scrolls on its own, so Tools stays within reach */
 .side { min-height: 0; }
-.navgrp[data-grp="workspace"] { min-height: 0; flex: 0 1 auto; }
-.navgrp[data-grp="workspace"] > .navitem { flex: none; }
-.navtree { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.navscroll { flex: 0 1 auto; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: 2px; }
+.navscroll > *, .navgrp > .navitem { flex: none; }
+.navtree { max-height: 40vh; overflow: hidden auto; }
 .navtree .navitem { flex: none; }
 
 /* app footer: roomier, softer buttons */
@@ -1974,6 +1975,7 @@ dialog.apps-pick label.bcitem b { font-weight: 500; }
 .satitle small { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sacard .saref { width: 28px; height: 28px; padding: 0; border-radius: 8px; opacity: .7; }
 .sacard .saref:hover { opacity: 1; }
+.sacard .saref .ti { width: 24px; height: 24px; vertical-align: middle; }
 .satiles { display: flex; flex-wrap: wrap; gap: 6px; }
 .satiles:empty { display: none; }
 .satile { display: flex; flex-direction: column; gap: 2px; width: fit-content; padding: 7px 9px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
