@@ -21,6 +21,7 @@ const screens = require('./screens');
 const { findViewer, vncCommand } = require('./vncviewer');
 const shellhist = require('./shellhist');
 const { NOTES, splashFor } = require('./releasenotes');
+const macupdate = require('./macupdate');
 const { shq, buildRdp, remoteDir, permMode, dirMode, usablePerms, untarCmd, uploadEntries, chmodCmd, permsNote, AI_PROVIDERS, validModel, normModel, parseCliModels, buildAiRequest, parseAiResponse, buildModelsRequest, parseModels, hostKeyDecision, fmtSize, cleanParents, groupPath, groupsUnder, histPolicy, mergeVcHist } = require('./util');
 const { runDeployment, toSteps } = require('./deploy');
 const cloud = require('./cloud');
@@ -508,8 +509,8 @@ function buildMenu() {
 
 // ---------- updates ----------
 // Feed = GitHub Releases (latest*.yml published by CI). Windows downloads in the background and installs on
-// quit / restart. ponytail: macOS can only self-install signed apps, so unsigned Mac builds just offer the
-// download page; set autoDownload = true on Mac once builds are signed + notarized.
+// quit / restart. electron-updater can only install signed apps on macOS, so there macupdate.js does it (on
+// request); drop it and set autoDownload = true on Mac once builds are signed + notarized.
 const RELEASES_URL = 'https://github.com/erancohen-cr/EranTerm/releases/latest';
 const isMac = process.platform === 'darwin';
 autoUpdater.autoDownload = !isMac;
@@ -524,17 +525,46 @@ const updatePrefs = () => {
 };
 const sendUpdate = () => send('update:available', updatePrefs().footer ? pendingUpdate : null);
 let manualAsk = false; // "Check for Updates…" was clicked: show the message even if popups are off
+let macFeed = null; // the update-available info: zip name and sha512
+let macStaged = null; // downloaded and unpacked, swapped in on quit
+let macBusy = false;
+let macRelaunch = false;
 const offerDownload = async version => {
+  const self = macupdate.bundlePath(process.execPath);
   const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is available`,
-    detail: `You have ${app.getVersion()}. Download the new .dmg and drag it into Applications.`, buttons: ['Download', 'Later'] });
-  if (r.response === 0) shell.openExternal(RELEASES_URL);
+    detail: `You have ${app.getVersion()}. ` + (self ? 'EranTerm downloads it, then asks you to restart.' : 'Download the new .dmg and drag it into Applications.'),
+    buttons: [self ? 'Update' : 'Download', 'Later'] });
+  if (r.response !== 0) return;
+  if (!self) return shell.openExternal(RELEASES_URL);
+  if (macBusy || macStaged) return;
+  macBusy = true;
+  try {
+    const file = macFeed.files.find(f => f.url.endsWith('-arm64-mac.zip'));
+    if (!file) throw new Error('This release has no macOS package.');
+    macStaged = await macupdate.stage(`${RELEASES_URL.replace(/latest$/, 'download')}/v${macFeed.version}/${file.url}`, file.sha512, self);
+    pendingUpdate = { version: macFeed.version, downloaded: true };
+    sendUpdate();
+    offerRestart(macFeed.version);
+  } catch (e) {
+    console.error('update:', e.message);
+    const f = await dialog.showMessageBox(win, { type: 'error', message: 'Could not update EranTerm.', detail: e.message, buttons: ['Open download page', 'Close'] });
+    if (f.response === 0) shell.openExternal(RELEASES_URL);
+  } finally { macBusy = false; }
 };
 const offerRestart = async version => {
   const r = await dialog.showMessageBox(win, { message: `EranTerm ${version} is ready to install`,
     detail: 'Restart now to update, or it installs the next time you quit.', buttons: ['Restart now', 'Later'] });
-  if (r.response === 0) autoUpdater.quitAndInstall();
+  if (r.response !== 0) return;
+  if (!isMac) return autoUpdater.quitAndInstall();
+  macRelaunch = true;
+  app.quit();
 };
+app.on('will-quit', () => {
+  if (macStaged) try { macupdate.swap(macStaged, macRelaunch); } catch (e) { console.error('update:', e.message); }
+});
 autoUpdater.on('update-available', async i => {
+  macFeed = i;
+  if (macStaged) return; // already waiting for the restart
   pendingUpdate = { version: i.version, downloaded: false };
   sendUpdate();
   if (!isMac || offered === i.version || !(manualAsk || updatePrefs().popup)) return;
