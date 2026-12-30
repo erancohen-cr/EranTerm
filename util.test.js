@@ -311,3 +311,41 @@ test('upload permissions: a folder upload changes only what it uploaded', { skip
     assert.deepEqual(uploadEntries(path.join(src, 'link')), { files: [], dirs: [] });
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('script OS tags', () => {
+  const { osScriptTags } = require('./util');
+  assert.strictEqual(osScriptTags([]), null);
+  assert.strictEqual(osScriptTags([{ os: 'linux' }, { os: '' }]), null);
+  const u = osScriptTags([{ os: 'linux', osFlavor: 'ubuntu', osLike: 'debian' }]);
+  assert.ok(u.has('linux') && u.has('ubuntu') && u.has('debian') && !u.has('rhel') && !u.has('windows'));
+  assert.ok(osScriptTags([{ os: 'linux' }]).has('ubuntu'));
+  assert.ok(osScriptTags([{ os: 'windows' }]).has('windows'));
+});
+
+test('terminal line times', () => {
+  const { LineTimes, lineTimeText } = require('./util');
+  const lt = new LineTimes();
+  lt.add(0, 1000); lt.add(5, 1500); lt.add(9, 4000);
+  assert.deepStrictEqual([0, 5, 6, 9, 10].map(y => lt.at(y)), [1000, 1000, 4000, 4000, null]);
+  lt.drop(6); // the oldest 6 lines left the scrollback
+  assert.deepStrictEqual([lt.marks.length, lt.at(0), lt.at(3), lt.at(4)], [1, 4000, 4000, null]);
+  lt.add(1, 9000); // screen cleared: the cursor is higher than before
+  assert.deepStrictEqual([lt.at(0), lt.at(1), lt.at(2)], [9000, 9000, null]);
+
+  const log = new LineTimes(); // each line ends with a newline: the cursor waits on an empty row
+  log.add(1, 1000, true); log.add(2, 5000, true); log.add(2, 9000, true); // the last one wrote nothing
+  assert.deepStrictEqual([log.at(0), log.at(1), log.at(2)], [1000, 5000, null]);
+
+  // lines A (rows 0-1), B (2), C (3-4), cursor on D (5); wider: A 0, B 1, C 2, D 3
+  const w = new LineTimes();
+  w.add(1, 1000); w.add(2, 2000); w.add(4, 3000); w.add(5, 4000);
+  const packed = w.pack(y => y === 1 || y === 4, 5);
+  w.unpack(packed, () => false, 3);
+  assert.deepStrictEqual([0, 1, 2, 3].map(y => w.at(y)), [1000, 2000, 3000, 4000]);
+  w.unpack(w.pack(() => false, 3), y => y === 1 || y === 4, 5); // and back
+  assert.deepStrictEqual([0, 1, 2, 3, 4, 5].map(y => w.at(y)), [1000, 1000, 2000, 3000, 3000, 4000]);
+
+  const noon = new Date(2026, 11, 29, 12, 0, 5).getTime();
+  assert.strictEqual(lineTimeText(noon, noon + 60000), '12:00:05');
+  assert.strictEqual(lineTimeText(noon, noon + 86400000), '2026-12-29 12:00:05');
+});

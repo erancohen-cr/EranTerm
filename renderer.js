@@ -519,6 +519,7 @@ async function askUploadPerms() {
   if (remember.checked) setUploadPerms('keep');
   return { keep: true };
 }
+const termTimes = () => { try { const v = localStorage.getItem('termTimes'); return ['hover', 'always'].includes(v) ? v : 'off'; } catch { return 'off'; } }; // times beside terminal lines
 const fmSingleClick = () => { try { return localStorage.getItem('fmClick') !== 'double'; } catch { return true; } };
 const restoreTabsOn = () => { try { return localStorage.getItem('restoreTabs') === 'on'; } catch { return false; } };
 
@@ -2796,7 +2797,7 @@ $('#settingsForm').addEventListener('submit', async e => {
       if (r.installing) toast('Installing FreeRDP in the background. You will get a notification when it is ready.');
     }
     if (f.notify.checked && Notification.permission === 'default') Notification.requestPermission();
-    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); setUploadPerms(f.upPerms.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
+    try { localStorage.setItem('aiOn', f.aiOn.checked ? 'on' : 'off'); paintAi(); localStorage.setItem('theme', f.theme.value); localStorage.setItem('notify', f.notify.checked ? 'on' : 'off'); localStorage.setItem('defaultPanel', f.defaultPanel.value); localStorage.setItem('invView', f.invView.value); localStorage.setItem('invStart', f.invStart.value); localStorage.setItem('invRefresh', f.invRefresh.value); localStorage.setItem('restoreTabs', f.restoreTabs.checked ? 'on' : 'off'); localStorage.setItem('fmClick', f.fmClick.value); localStorage.setItem('termTimes', f.termTimes.value); setUploadPerms(f.upPerms.value); localStorage.setItem('localHist', JSON.stringify(histPolicy({ by: f.lhBy.value, count: f.lhCount.value, days: f.lhDays.value }))); localHist(); localStorage.setItem('navMode', f.navMode.value); localStorage.setItem('navBg', f.navBg.checked ? 'on' : 'off'); renderNav();
       localStorage.setItem('menuHidden', JSON.stringify(MENU_ITEMS.filter(id => !f['menu_' + id].checked)));
       localStorage.setItem('menuStart', f.menuStart.value); localStorage.setItem('menuAuto', f.menuAuto.checked ? 'on' : 'off'); localStorage.setItem('menuAutoSec', f.menuAutoSec.value);
       applyMenu(); if (MENU_ITEMS.some(id => !f['menu_' + id].checked && $('#' + id).classList.contains('active'))) setMode('all');

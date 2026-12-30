@@ -285,7 +285,7 @@ ipcMain.handle = (ch, fn) => handle(ch, async (e, ...args) => {
   try {
     const r = await fn(e, ...args);
     if (rec && r?.permsFailed?.length) rec.detail += ` · permissions not set on: ${r.permsFailed.join(', ')}`;
-    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
+    if (rec && !((ch.endsWith(':import') || ch === 'sftp:download' || ch === 'sniff:save') && !r)) audit({ ...rec, ...timing() }); // dialog cancelled: nothing happened
     return r;
   } catch (err) {
     if (rec) audit({ ...rec, ...timing(), ok: false, error: String(err.message || err).replace(/^NO_API_KEY:\s*/, '').slice(0, 300) });
